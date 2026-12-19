@@ -46,6 +46,15 @@ def entity_domain(entity_id: str) -> str:
     return entity_id.split(".", 1)[0].strip().lower()
 
 
+def _parse_channels(value: Any, count: int, label: str, eid: str) -> list[int] | None:
+    """Validate a colour tuple with `count` 0..255 channels (RGBW, RGBWW)."""
+    if value is None:
+        return None
+    if not isinstance(value, (list, tuple)) or len(value) != count:
+        raise ValueError(f"Ungültige {label} für {eid}")
+    return [max(0, min(255, int(round(float(c))))) for c in value]
+
+
 @dataclass
 class ProfileItem:
     """Single entity target inside a lighting profile."""
@@ -57,6 +66,8 @@ class ProfileItem:
     brightness: int | None = None  # 1..255
     color_temp_kelvin: int | None = None
     rgb_color: list[int] | None = None
+    rgbw_color: list[int] | None = None
+    rgbww_color: list[int] | None = None
     hs_color: list[float] | None = None
     xy_color: list[float] | None = None
     effect: str | None = None
@@ -82,6 +93,10 @@ class ProfileItem:
             data["color_temp_kelvin"] = self.color_temp_kelvin
         if self.rgb_color is not None:
             data["rgb_color"] = list(self.rgb_color)
+        if self.rgbw_color is not None:
+            data["rgbw_color"] = list(self.rgbw_color)
+        if self.rgbww_color is not None:
+            data["rgbww_color"] = list(self.rgbww_color)
         if self.hs_color is not None:
             data["hs_color"] = list(self.hs_color)
         if self.xy_color is not None:
@@ -125,6 +140,9 @@ class ProfileItem:
                 raise ValueError(f"Ungültige rgb_color für {eid}")
             rgb = [max(0, min(255, int(round(float(c))))) for c in rgb]
 
+        rgbw = _parse_channels(raw.get("rgbw_color"), 4, "rgbw_color", eid)
+        rgbww = _parse_channels(raw.get("rgbww_color"), 5, "rgbww_color", eid)
+
         hs = raw.get("hs_color")
         if hs is not None:
             if not isinstance(hs, (list, tuple)) or len(hs) != 2:
@@ -157,6 +175,8 @@ class ProfileItem:
             brightness=bri,
             color_temp_kelvin=ctk,
             rgb_color=rgb,
+            rgbw_color=rgbw,
+            rgbww_color=rgbww,
             hs_color=hs,
             xy_color=xy,
             effect=effect,
@@ -385,6 +405,9 @@ class Configuration:
             else:
                 self.profiles[pid].builtin = True
         self.profiles[NORMAL_PROFILE_ID].lock_automations = False
+        # Built-in profiles never switch lights themselves.
+        self.profiles[NORMAL_PROFILE_ID].items = []
+        self.profiles[FREE_DESIGN_PROFILE_ID].items = []
 
     def ordered_profiles(self) -> list[LightProfile]:
         return sorted(

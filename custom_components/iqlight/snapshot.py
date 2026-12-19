@@ -52,6 +52,15 @@ def _is_preset_select(entity_id: str, state: State) -> bool:
     return any(token in fn for token in ("voreinstellung", "preset"))
 
 
+def _channels(value: Any, count: int) -> list[int] | None:
+    if isinstance(value, (list, tuple)) and len(value) == count:
+        try:
+            return [int(round(float(c))) for c in value]
+        except (TypeError, ValueError):
+            return None
+    return None
+
+
 def _state_to_item(
     state: State,
     area_id: str | None = None,
@@ -82,10 +91,16 @@ def _state_to_item(
         # Prefer the active color representation to avoid conflicting parameters on turn_on
         use_ctk: int | None = None
         use_rgb: list[int] | None = None
+        use_rgbw: list[int] | None = None
+        use_rgbww: list[int] | None = None
         use_hs: list[float] | None = None
         use_xy: list[float] | None = None
         if color_mode == "color_temp" and ctk is not None:
             use_ctk = int(round(float(ctk)))
+        elif color_mode == "rgbww" and _channels(attrs.get("rgbww_color"), 5):
+            use_rgbww = _channels(attrs.get("rgbww_color"), 5)
+        elif color_mode == "rgbw" and _channels(attrs.get("rgbw_color"), 4):
+            use_rgbw = _channels(attrs.get("rgbw_color"), 4)
         elif color_mode in ("rgb", "rgbw", "rgbww") and rgb is not None:
             use_rgb = [int(round(float(c))) for c in rgb]
         elif color_mode == "xy" and xy is not None:
@@ -105,6 +120,8 @@ def _state_to_item(
             brightness=int(round(float(brightness))) if brightness is not None else None,
             color_temp_kelvin=use_ctk,
             rgb_color=use_rgb,
+            rgbw_color=use_rgbw,
+            rgbww_color=use_rgbww,
             hs_color=use_hs,
             xy_color=use_xy,
             effect=str(effect) if effect else None,

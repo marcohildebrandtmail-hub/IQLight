@@ -183,6 +183,38 @@ class TestEngineAndSnapshot(unittest.TestCase):
             ["light.spot", "light.terrasse_1", "switch.pergola"],
         )
 
+    def test_rgbw_light_keeps_white_channel(self) -> None:
+        hass = FakeHass(
+            [
+                FakeState(
+                    "light.led_band",
+                    "on",
+                    {
+                        "color_mode": "rgbw",
+                        "brightness": 120,
+                        "rgb_color": [255, 120, 80],
+                        "rgbw_color": [255, 0, 0, 90],
+                    },
+                ),
+            ]
+        )
+        items = snapshot.capture_live_items(hass, entities=["light.led_band"])
+        self.assertEqual(items[0].rgbw_color, [255, 0, 0, 90])
+        self.assertIsNone(items[0].rgb_color)
+
+        roundtrip = models.ProfileItem.from_dict(items[0].to_dict())
+        self.assertEqual(roundtrip.rgbw_color, [255, 0, 0, 90])
+
+        asyncio.run(engine.apply_items(hass, "p", [roundtrip], transition=0))
+        self.assertEqual(
+            hass.services.calls[-1],
+            (
+                "light",
+                "turn_on",
+                {"entity_id": "light.led_band", "brightness": 120, "rgbw_color": [255, 0, 0, 90]},
+            ),
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

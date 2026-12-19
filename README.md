@@ -12,6 +12,8 @@ Lokale Home-Assistant-Integration für **Lichtprofile, Live-Snapshots und Automa
 - **Automatisches Undo-Backup:** Merkt sich vor jedem Profilwechsel den vorherigen Zustand der betroffenen Entitäten → 1 Klick „Rückgängig“
 - **Optionale Blocker-Synchronisation (Standard: AUS):** Auf Wunsch lassen sich bestehende `input_boolean`-Helfer (z. B. `input_boolean.houseparty`) automatisch mit dem Profil-Sperrzustand synchronisieren
 - **Optionaler Auto-Reset:** Schaltet z. B. beim Aktivieren von „Im Bett“ automatisch zurück auf `Normal / Automatik`
+- **Raumgenaue Sperren:** Im Profil-Editor wählbar, welche Bereiche gesperrt werden, dazu profilbezogene Blocker-Helfer und der Auslösezustand für den Auto-Reset
+- **RGBW/RGBWW-Lampen:** Der Weißkanal wird im Snapshot mitgespeichert und wiederhergestellt
 - **Deutsche Seitenleiste (`IQLight`) + Dashboard-Karte (`custom:iqlight-card`)**
 
 ## Home-Assistant-Entitäten
@@ -20,6 +22,7 @@ Lokale Home-Assistant-Integration für **Lichtprofile, Live-Snapshots und Automa
 |---|---|
 | `select.iqlight_profil` | Aktives Lichtprofil auswählen / umschalten |
 | `binary_sensor.iqlight_automatik_gesperrt` | `on`, wenn das aktive Profil Bewegungs-/Automatiklicht pausieren soll |
+| `binary_sensor.iqlight_automatik_gesperrt_<raum>` | Ein Sensor pro Home-Assistant-Bereich: `on`, wenn das aktive Profil diesen Raum sperrt (keine gesperrten Bereiche gewählt = ganzes Haus). Neue Bereiche bekommen automatisch einen Sensor |
 | `sensor.iqlight_aktives_profil` | Zeigt das aktive Profil mit Attributen (`profile_id`, `locked_areas`, `item_count`, `undo_available`) |
 | `switch.iqlight_freies_design` | 1-Klick-Schalter für *Freies Design* (Automatik sperren ohne Lichtwechsel) |
 

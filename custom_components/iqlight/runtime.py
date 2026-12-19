@@ -62,6 +62,16 @@ class IQLightRuntime:
     def automations_locked(self) -> bool:
         return bool(self.active_profile.lock_automations)
 
+    def is_area_locked(self, area_id: str) -> bool:
+        """True if the active profile pauses automatic lighting in this area.
+
+        A locking profile without `locked_areas` locks the whole house.
+        """
+        profile = self.active_profile
+        if not profile.lock_automations:
+            return False
+        return not profile.locked_areas or area_id in profile.locked_areas
+
     async def start(self) -> None:
         await self.store.async_load()
         self._refresh_auto_reset_listener()
@@ -332,9 +342,10 @@ class IQLightRuntime:
         pid = (profile_id or "").strip()
         if pid and pid in self.config.profiles:
             existing = self.config.profiles[pid]
-            if pid == NORMAL_PROFILE_ID:
+            if pid in (NORMAL_PROFILE_ID, FREE_DESIGN_PROFILE_ID):
                 raise ValueError(
-                    "Das Normal-Profil kann nicht mit einem Snapshot überschrieben werden"
+                    f"Das Profil „{existing.name}“ kann nicht mit einem Snapshot "
+                    "überschrieben werden"
                 )
             updated = LightProfile.from_dict(
                 {
@@ -399,6 +410,10 @@ class IQLightRuntime:
             raw_profile = {**raw_profile, "builtin": True}
         if pid == NORMAL_PROFILE_ID:
             raw_profile = {**raw_profile, "lock_automations": False}
+        if pid in (NORMAL_PROFILE_ID, FREE_DESIGN_PROFILE_ID):
+            # Built-ins never switch lights: Normal hands over to automations,
+            # Freies Design only freezes the current state.
+            raw_profile = {**raw_profile, "items": []}
 
         raw_profile = {**raw_profile, "updated_at": time.time()}
         profile = LightProfile.from_dict(raw_profile)
