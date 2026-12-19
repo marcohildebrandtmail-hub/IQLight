@@ -74,6 +74,7 @@ class RoomRuntimeState:
     paused_until: float | None = None
     auto_on: bool = False  # lights were switched on by motion → motion may switch them off
     switch_on: bool = False  # lights were switched on by the wall switch
+    mode_on: bool = False  # lights were set by the mode itself (scene / fixed light)
     active_off_minutes: float | None = None
     last_switch_press: dict[str, float] = field(default_factory=dict)
     last_event: str = ""
@@ -300,14 +301,39 @@ class RoomEngine:
             rs.auto_on = False
             rs.switch_on = False
             rs.active_off_minutes = None
+            rs.mode_on = False
             rs.last_switch_press.clear()
         total = (
             await self.async_apply_mode_lights(mode, transition)
             if apply_lights
             else ExecutionResult(profile_id=mode.id)
         )
+        for room in self._get_config().ordered_rooms():
+            rs = self._rs(room.id)
+            settings = mode.room_settings(room.id)
+            if apply_lights and settings.on_activate in ("scene", "items"):
+                rs.mode_on = True
+            elif settings.on_activate == "keep":
+                # Lights left on by the previous mode (e.g. party → Natürliches Licht)
+                # are handed to motion control so they do not stay on forever.
+                self._adopt_leftover_light(room, mode)
         self._on_change()
         return total
+
+    def _adopt_leftover_light(self, room: Room, mode: LightProfile) -> None:
+        behavior = mode.room_behavior(room.id)
+        if (
+            not room.motion_sensors
+            or not behavior.motion_enabled
+            or behavior.motion_off_minutes <= 0
+            or not self.lights_on(room)
+        ):
+            return
+        rs = self._rs(room.id)
+        rs.auto_on = True
+        rs.active_off_minutes = behavior.motion_off_minutes
+        if not self.motion_active(room, mode):
+            self._schedule_off(room, behavior.motion_off_minutes)
 
     # -------------------------------------------------------------------- events
     async def async_handle_state_change(self, entity_id: str, old: Any, new: Any) -> None:
@@ -362,8 +388,12 @@ class RoomEngine:
                     rs.active_off_minutes = max(rs.active_off_minutes, eff_off)
                 else:
                     rs.active_off_minutes = eff_off
-            elif not rs.switch_on:
-                self._note(room, "Bewegung erkannt, Licht war schon an")
+            elif not rs.switch_on and not rs.mode_on:
+                # Light was on without IQLight (app, voice, HA restart): from now on
+                # motion controls it, so it switches off once the room is empty.
+                rs.auto_on = True
+                rs.active_off_minutes = eff_off
+                self._note(room, "Bewegung erkannt, Licht war schon an → Bewegung übernimmt")
             return
         reason = self._motion_criteria_reason(room, behavior, override)
         if reason is not None:
@@ -377,6 +407,7 @@ class RoomEngine:
             await self._lights(room, on=True)
         rs.auto_on = True
         rs.switch_on = False
+        rs.mode_on = False
         rs.active_off_minutes = eff_off
         self._note(room, f"Bewegung → {'Szene ' + scene if scene else 'Licht an'}")
 
@@ -511,6 +542,7 @@ class RoomEngine:
                 rs.switch_on = True
                 self._note(room, f"Lichtschalter → hell ({bri_pct} %)")
         rs.auto_on = False
+        rs.mode_on = action == "restore" and settings.on_activate in ("scene", "items")
         rs.active_off_minutes = None
 
         if pause_min > 0 and behavior.motion_enabled:
@@ -524,6 +556,7 @@ class RoomEngine:
             await self._lights(room, on=False)
             rs.auto_on = False
             rs.switch_on = False
+            rs.mode_on = False
             rs.active_off_minutes = None
             self._note(room, "Fenster offen → Licht aus")
         elif action == "block_motion":

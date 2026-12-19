@@ -620,6 +620,49 @@ class EngineTests(unittest.TestCase):
 
         run(go())
 
+    def test_leftover_party_light_times_out_after_switching_to_natural(self) -> None:
+        cfg, room = _config_with_room()
+        h = Harness(cfg)
+        h.hass.states.set("light.kueche", "on")  # left on by the party mode
+
+        async def go():
+            await h.engine.async_mode_activated(cfg.profiles["normal"])
+            await h.clock.advance(5 * 60 + 1)
+            self.assertEqual(h.hass.states.get("light.kueche").state, "off")
+
+        run(go())
+
+    def test_motion_adopts_light_that_was_already_on(self) -> None:
+        cfg, room = _config_with_room()
+        h = Harness(cfg)
+        h.hass.states.set("light.kueche", "on")  # e.g. switched on via the app
+
+        async def go():
+            await h.change("binary_sensor.kueche_bewegung", "on")
+            await h.change("binary_sensor.kueche_bewegung", "off")
+            await h.clock.advance(5 * 60 + 1)
+            self.assertEqual(h.hass.states.get("light.kueche").state, "off")
+
+        run(go())
+
+    def test_mode_scene_is_not_turned_off_by_motion(self) -> None:
+        cfg, room = _config_with_room()
+        prof = cfg.profiles["besuch_draussen"]  # motion stays on in this mode
+        prof.rooms[room.id] = room_models.ModeRoomSettings(
+            on_activate="scene", activate_scene="scene.garten"
+        )
+        h = Harness(cfg, mode_id="besuch_draussen")
+
+        async def go():
+            await h.engine.async_mode_activated(prof)
+            h.hass.states.set("light.kueche", "on")
+            await h.change("binary_sensor.kueche_bewegung", "on")
+            await h.change("binary_sensor.kueche_bewegung", "off")
+            await h.clock.advance(60 * 60)
+            self.assertEqual(h.hass.states.get("light.kueche").state, "on")
+
+        run(go())
+
     def test_mode_activation_and_preview_return_execution_result(self) -> None:
         cfg, room = _config_with_room()
         cfg.profiles["silvester"].rooms[room.id] = room_models.ModeRoomSettings(
