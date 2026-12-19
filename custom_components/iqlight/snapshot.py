@@ -240,6 +240,10 @@ def affected_entities(hass: HomeAssistant, items: list[ProfileItem]) -> list[str
     return result
 
 
+MOTION_CLASSES = ("motion", "occupancy", "presence")
+WINDOW_CLASSES = ("window", "door", "opening", "garage_door")
+
+
 def build_catalog(hass: HomeAssistant) -> dict[str, Any]:
     """Return HA areas, lights, scenes, preset selects, and blocker input_booleans for the UI."""
     area_reg = ar.async_get(hass)
@@ -256,6 +260,10 @@ def build_catalog(hass: HomeAssistant) -> dict[str, Any]:
     presets: list[dict[str, Any]] = []
     switches: list[dict[str, Any]] = []
     blockers: list[dict[str, Any]] = []
+    motion: list[dict[str, Any]] = []
+    windows: list[dict[str, Any]] = []
+    buttons: list[dict[str, Any]] = []
+    lux: list[dict[str, Any]] = []
 
     for st in sorted(hass.states.async_all(), key=lambda s: s.entity_id):
         eid = st.entity_id
@@ -299,6 +307,26 @@ def build_catalog(hass: HomeAssistant) -> dict[str, Any]:
         elif dom == "input_boolean":
             blockers.append({"entity_id": eid, "name": fn, "state": st.state})
 
+        # Room building blocks (an entity may appear in several lists).
+        device_class = str(st.attributes.get("device_class") or "")
+        entry = {"entity_id": eid, "name": fn, "area_id": area_id, "device_class": device_class}
+        if dom == "binary_sensor" and device_class in MOTION_CLASSES:
+            motion.append(entry)
+        elif dom == "binary_sensor" and device_class in WINDOW_CLASSES:
+            windows.append(entry)
+        elif dom == "sensor" and device_class == "illuminance":
+            lux.append(entry)
+        if dom in ("event", "input_button", "button") or (
+            dom == "sensor" and (eid.endswith("_action") or eid.endswith("_click"))
+        ):
+            buttons.append(entry)
+        elif dom in ("switch", "input_boolean") or (
+            dom == "binary_sensor"
+            and device_class not in MOTION_CLASSES
+            and device_class not in WINDOW_CLASSES
+        ):
+            buttons.append({**entry, "secondary": True})
+
     return {
         "areas": areas,
         "lights": lights,
@@ -306,4 +334,8 @@ def build_catalog(hass: HomeAssistant) -> dict[str, Any]:
         "presets": presets,
         "switches": switches,
         "blockers": blockers,
+        "motion": motion,
+        "windows": windows,
+        "buttons": buttons,
+        "lux": lux,
     }

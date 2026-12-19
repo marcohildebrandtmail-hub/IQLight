@@ -1,4 +1,4 @@
-/* IQLight 0.1.0 · pure frontend utilities · zero dependencies */
+/* IQLight 0.2.0 · pure frontend utilities · zero dependencies */
 
 export const PRESET_ICONS = [
   "mdi:lightbulb-group",
@@ -13,6 +13,10 @@ export const PRESET_ICONS = [
   "mdi:brightness-auto",
   "mdi:home-lightbulb",
   "mdi:sparkles",
+  "mdi:white-balance-sunny",
+  "mdi:account-group",
+  "mdi:pine-tree-variant-outline",
+  "mdi:cake-variant",
 ];
 
 export const PRESET_COLORS = [

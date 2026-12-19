@@ -22,6 +22,8 @@ from .models import (
     UndoSnapshot,
     slugify_id,
 )
+from .room_engine import RoomEngine
+from .room_models import Room, new_room_id
 from .snapshot import affected_entities, capture_live_items
 from .store import IQLightStore
 
@@ -43,6 +45,13 @@ class IQLightRuntime:
         # Serialises profile switches so two quick clicks cannot interleave and leave
         # lights and the stored active profile out of sync.
         self._apply_lock = asyncio.Lock()
+        self.rooms = RoomEngine(
+            hass,
+            lambda: self.config,
+            lambda: self.active_profile,
+            on_change=self.publish,
+        )
+        self._room_unsub: CALLBACK_TYPE | None = None
 
     @property
     def config(self) -> Configuration:
@@ -75,12 +84,40 @@ class IQLightRuntime:
     async def start(self) -> None:
         await self.store.async_load()
         self._refresh_auto_reset_listener()
+        self._refresh_room_listener()
 
     async def stop(self) -> None:
         self.stopped = True
         self._cancel_repeat()
         self._clear_auto_reset_listener()
+        if self._room_unsub is not None:
+            self._room_unsub()
+            self._room_unsub = None
+        self.rooms.stop()
         self._listeners.clear()
+
+    def _refresh_room_listener(self) -> None:
+        """(Re)subscribe to all motion sensors, wall switches and windows of all rooms."""
+        if self._room_unsub is not None:
+            self._room_unsub()
+            self._room_unsub = None
+        tracked = self.rooms.tracked_entities()
+        if not tracked:
+            return
+
+        @callback
+        def _on_state_change(event: Event) -> None:
+            if self.stopped:
+                return
+            self.hass.async_create_task(
+                self.rooms.async_handle_state_change(
+                    event.data.get("entity_id", ""),
+                    event.data.get("old_state"),
+                    event.data.get("new_state"),
+                )
+            )
+
+        self._room_unsub = async_track_state_change_event(self.hass, tracked, _on_state_change)
 
     def subscribe(self, listener: Callable[[], None]) -> Callable[[], None]:
         self._listeners.append(listener)
@@ -155,6 +192,10 @@ class IQLightRuntime:
             ),
             "profiles": [p.to_dict() for p in self.config.ordered_profiles()],
             "settings": self.config.settings.to_dict(),
+            "rooms": [r.to_dict() for r in self.config.ordered_rooms()],
+            "room_status": {
+                r.id: self.rooms.room_status(r) for r in self.config.ordered_rooms()
+            },
         }
 
     async def activate_profile(
@@ -234,6 +275,8 @@ class IQLightRuntime:
             last_undo=undo_snapshot,
             update_undo=update_undo,
         )
+        # Rooms: reset motion timers/pauses and apply each room's light for this mode.
+        await self.rooms.async_mode_activated(profile, use_transition)
         self._refresh_auto_reset_listener()
         self.publish()
 
@@ -305,6 +348,8 @@ class IQLightRuntime:
             active_profile_id=target_id,
             last_applied_at=result.timestamp,
         )
+        # The undo backup already restored the lights; only reset room timers.
+        await self.rooms.async_mode_activated(target_profile, apply_lights=False)
         self._refresh_auto_reset_listener()
         self.publish()
         return result
@@ -447,3 +492,45 @@ class IQLightRuntime:
         self._refresh_auto_reset_listener()
         self.publish()
         return self.config.settings
+
+    # ------------------------------------------------------------------ rooms
+    def get_room(self, room_id: str) -> Room:
+        room = self.config.rooms.get(room_id)
+        if room is None:
+            raise ValueError(f"Raum nicht gefunden: {room_id}")
+        return room
+
+    async def save_room(self, raw_room: dict[str, Any]) -> Room:
+        """Create or update a room."""
+        rid = str(raw_room.get("id", "")).strip()
+        if not rid or rid not in self.config.rooms:
+            name = str(raw_room.get("name", "")).strip() or "Raum"
+            rid = rid or new_room_id(name, self.config.rooms)
+            if "sort_order" not in raw_room:
+                raw_room = {**raw_room, "sort_order": 10 * (len(self.config.rooms) + 1)}
+        room = Room.from_dict({**raw_room, "id": rid})
+        self.config.rooms[room.id] = room
+        await self.store.async_save(config=self.config)
+        self._refresh_room_listener()
+        self.publish()
+        return room
+
+    async def delete_room(self, room_id: str) -> None:
+        self.get_room(room_id)
+        del self.config.rooms[room_id]
+        for profile in self.config.profiles.values():
+            profile.rooms.pop(room_id, None)
+        rs = self.rooms.states.pop(room_id, None)
+        if rs is not None:
+            for cancel in (rs.off_cancel, rs.pause_cancel):
+                if cancel is not None:
+                    cancel()
+        await self.store.async_save(config=self.config)
+        self._refresh_room_listener()
+        self.publish()
+
+    async def pause_room(self, room_id: str, minutes: float) -> None:
+        self.rooms.pause(self.get_room(room_id), max(0.5, min(720.0, float(minutes))))
+
+    async def resume_room(self, room_id: str) -> None:
+        await self.rooms.async_resume(self.get_room(room_id))

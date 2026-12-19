@@ -75,3 +75,36 @@ reset_normal:
 restore_previous:
   name: Vorherigen Zustand wiederherstellen
   description: Stellt den automatisch gesicherten Lichtzustand vor der letzten Profil-Aktivierung wieder her.
+
+pause_room:
+  name: Bewegungsmelder im Raum pausieren
+  description: Pausiert die Bewegungsmelder eines IQLight-Raums für eine bestimmte Zeit.
+  fields:
+    room_id:
+      name: Raum-ID
+      description: Die ID des Raums (siehe IQLight → Räume).
+      required: true
+      selector:
+        text:
+    minutes:
+      name: Minuten
+      description: Dauer der Pause.
+      required: false
+      default: 30
+      selector:
+        number:
+          min: 1
+          max: 720
+          step: 1
+          unit_of_measurement: min
+
+resume_room:
+  name: Bewegungsmelder im Raum fortsetzen
+  description: Beendet eine Pause sofort, der Raum folgt wieder dem aktiven Modus.
+  fields:
+    room_id:
+      name: Raum-ID
+      description: Die ID des Raums.
+      required: true
+      selector:
+        text:

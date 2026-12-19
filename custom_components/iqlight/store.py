@@ -26,8 +26,7 @@ class IQLightStore:
     async def async_load(self) -> None:
         data = await self._store.async_load()
         if data is None:
-            self.config = Configuration()
-            self.config.ensure_builtins()
+            self.config = Configuration.from_dict(None)
             self.active_profile_id = NORMAL_PROFILE_ID
             self.last_applied_at = None
             self.last_undo = None

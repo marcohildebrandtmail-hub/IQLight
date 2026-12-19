@@ -1,0 +1,292 @@
+"""Room and per-mode room behaviour models for IQLight.
+
+A *room* bundles everything that belongs together physically: lights (Hue groups,
+single lamps, WLED, Shelly …), wall switches / buttons, motion sensors, windows and an
+optional lux sensor.
+
+Every mode (profile) decides per room what happens:
+
+* when the mode is activated (keep, all off, scene, fixed light items),
+* whether motion sensors switch the light (and which scene, per sensor if wanted),
+* what a wall switch does (nothing, toggle, bright, scene, restore the mode scene)
+  and for how long motion is paused afterwards,
+* what an open window does (nothing, block motion, turn lights off).
+
+A mode has *room defaults*; a room inside a mode either uses them or has its own rules.
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass, field
+from typing import Any
+
+_ID_RE = re.compile(r"[^a-z0-9_]+")
+
+# Entity domains allowed per room slot.
+LIGHT_DOMAINS = ("light", "switch")
+SWITCH_DOMAINS = (
+    "event",
+    "sensor",
+    "binary_sensor",
+    "switch",
+    "input_boolean",
+    "input_button",
+    "button",
+)
+MOTION_DOMAINS = ("binary_sensor",)
+WINDOW_DOMAINS = ("binary_sensor", "input_boolean")
+LUX_DOMAINS = ("sensor",)
+
+SWITCH_ACTIONS = ("ignore", "toggle", "bright", "scene", "restore")
+WINDOW_ACTIONS = ("normal", "block_motion", "lights_off")
+ACTIVATE_ACTIONS = ("keep", "off", "scene", "items")
+
+
+def _slug(text: str, fallback: str = "raum") -> str:
+    raw = (
+        text.strip()
+        .lower()
+        .replace("ä", "ae")
+        .replace("ö", "oe")
+        .replace("ü", "ue")
+        .replace("ß", "ss")
+    )
+    slug = _ID_RE.sub("_", raw).strip("_")
+    return slug[:48] if slug else fallback
+
+
+def _domain(entity_id: str) -> str:
+    return entity_id.split(".", 1)[0].strip().lower() if "." in entity_id else ""
+
+
+def _entity_list(raw: Any, domains: tuple[str, ...]) -> list[str]:
+    """Clean, de-duplicated list of entity_ids restricted to `domains`."""
+    out: list[str] = []
+    if not isinstance(raw, (list, tuple)):
+        return out
+    for value in raw:
+        if not isinstance(value, str):
+            continue
+        eid = value.strip()
+        if _domain(eid) in domains and eid not in out:
+            out.append(eid)
+    return out
+
+
+def _optional_entity(raw: Any, domains: tuple[str, ...]) -> str | None:
+    if not isinstance(raw, str):
+        return None
+    eid = raw.strip()
+    return eid if _domain(eid) in domains else None
+
+
+def _float(raw: Any, default: float, lo: float, hi: float) -> float:
+    try:
+        return max(lo, min(hi, float(raw)))
+    except (TypeError, ValueError):
+        return default
+
+
+def _choice(raw: Any, choices: tuple[str, ...], default: str) -> str:
+    value = str(raw).strip().lower() if raw is not None else ""
+    return value if value in choices else default
+
+
+@dataclass
+class Room:
+    """Physical room with all its lighting-related entities."""
+
+    id: str
+    name: str
+    icon: str = "mdi:sofa-outline"
+    area_id: str | None = None
+    lights: list[str] = field(default_factory=list)
+    switches: list[str] = field(default_factory=list)
+    motion_sensors: list[str] = field(default_factory=list)
+    windows: list[str] = field(default_factory=list)
+    lux_sensor: str | None = None
+    sort_order: int = 100
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "id": self.id,
+            "name": self.name,
+            "icon": self.icon,
+            "area_id": self.area_id,
+            "lights": list(self.lights),
+            "switches": list(self.switches),
+            "motion_sensors": list(self.motion_sensors),
+            "windows": list(self.windows),
+            "lux_sensor": self.lux_sensor,
+            "sort_order": self.sort_order,
+        }
+
+    @classmethod
+    def from_dict(cls, raw: dict[str, Any]) -> Room:
+        if not isinstance(raw, dict):
+            raise ValueError("Raum muss ein Objekt sein")
+        name = str(raw.get("name", "")).strip()
+        if not name:
+            raise ValueError("Raumname darf nicht leer sein")
+        rid = _slug(str(raw.get("id", "")).strip() or name)
+        icon = str(raw.get("icon", "")).strip()
+        if not icon.startswith("mdi:"):
+            icon = "mdi:sofa-outline"
+        area_id = raw.get("area_id")
+        area_id = area_id.strip() or None if isinstance(area_id, str) else None
+        try:
+            sort_order = int(raw.get("sort_order", 100))
+        except (TypeError, ValueError):
+            sort_order = 100
+        return cls(
+            id=rid,
+            name=name,
+            icon=icon,
+            area_id=area_id,
+            lights=_entity_list(raw.get("lights"), LIGHT_DOMAINS),
+            switches=_entity_list(raw.get("switches"), SWITCH_DOMAINS),
+            motion_sensors=_entity_list(raw.get("motion_sensors"), MOTION_DOMAINS),
+            windows=_entity_list(raw.get("windows"), WINDOW_DOMAINS),
+            lux_sensor=_optional_entity(raw.get("lux_sensor"), LUX_DOMAINS),
+            sort_order=sort_order,
+        )
+
+
+@dataclass
+class RoomBehavior:
+    """Rules for motion, wall switches and windows (inheritable mode defaults)."""
+
+    motion_enabled: bool = True
+    motion_off_minutes: float = 5.0  # 0 = lights stay on
+    motion_max_lux: float | None = None  # only switch on below this illuminance
+    switch_action: str = "bright"
+    switch_brightness_pct: int = 100
+    switch_pause_minutes: float = 10.0  # motion paused after a switch press
+    window_action: str = "normal"
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "motion_enabled": self.motion_enabled,
+            "motion_off_minutes": self.motion_off_minutes,
+            "motion_max_lux": self.motion_max_lux,
+            "switch_action": self.switch_action,
+            "switch_brightness_pct": self.switch_brightness_pct,
+            "switch_pause_minutes": self.switch_pause_minutes,
+            "window_action": self.window_action,
+        }
+
+    @classmethod
+    def from_dict(
+        cls, raw: dict[str, Any] | None, base: RoomBehavior | None = None
+    ) -> RoomBehavior:
+        base = base or cls()
+        if not isinstance(raw, dict):
+            return cls(**base.to_dict())
+        max_lux = raw.get("motion_max_lux", base.motion_max_lux)
+        if max_lux in ("", None):
+            max_lux = None
+        else:
+            max_lux = _float(max_lux, 0.0, 0.0, 100000.0)
+        try:
+            bri = int(raw.get("switch_brightness_pct", base.switch_brightness_pct))
+        except (TypeError, ValueError):
+            bri = base.switch_brightness_pct
+        return cls(
+            motion_enabled=bool(raw.get("motion_enabled", base.motion_enabled)),
+            motion_off_minutes=_float(
+                raw.get("motion_off_minutes", base.motion_off_minutes),
+                base.motion_off_minutes,
+                0.0,
+                720.0,
+            ),
+            motion_max_lux=max_lux,
+            switch_action=_choice(raw.get("switch_action"), SWITCH_ACTIONS, base.switch_action),
+            switch_brightness_pct=max(1, min(100, bri)),
+            switch_pause_minutes=_float(
+                raw.get("switch_pause_minutes", base.switch_pause_minutes),
+                base.switch_pause_minutes,
+                0.0,
+                720.0,
+            ),
+            window_action=_choice(raw.get("window_action"), WINDOW_ACTIONS, base.window_action),
+        )
+
+
+@dataclass
+class SensorOverride:
+    """Per motion sensor tweak inside a mode/room: switch it off or use another scene."""
+
+    enabled: bool = True
+    scene: str | None = None
+
+    def to_dict(self) -> dict[str, Any]:
+        return {"enabled": self.enabled, "scene": self.scene}
+
+    @classmethod
+    def from_dict(cls, raw: Any) -> SensorOverride:
+        if not isinstance(raw, dict):
+            return cls()
+        return cls(
+            enabled=bool(raw.get("enabled", True)),
+            scene=_optional_entity(raw.get("scene"), ("scene",)),
+        )
+
+
+@dataclass
+class ModeRoomSettings:
+    """How one room behaves while one mode is active."""
+
+    use_defaults: bool = True
+    behavior: RoomBehavior = field(default_factory=RoomBehavior)
+    on_activate: str = "keep"
+    activate_scene: str | None = None
+    # Fixed light settings for this room (ProfileItem dicts, validated in models.py).
+    items: list[dict[str, Any]] = field(default_factory=list)
+    motion_scene: str | None = None
+    switch_scene: str | None = None
+    sensor_overrides: dict[str, SensorOverride] = field(default_factory=dict)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "use_defaults": self.use_defaults,
+            "behavior": self.behavior.to_dict(),
+            "on_activate": self.on_activate,
+            "activate_scene": self.activate_scene,
+            "items": [dict(i) for i in self.items],
+            "motion_scene": self.motion_scene,
+            "switch_scene": self.switch_scene,
+            "sensor_overrides": {k: v.to_dict() for k, v in self.sensor_overrides.items()},
+        }
+
+    @classmethod
+    def from_dict(cls, raw: Any, defaults: RoomBehavior | None = None) -> ModeRoomSettings:
+        if not isinstance(raw, dict):
+            return cls(behavior=RoomBehavior.from_dict(None, defaults))
+        overrides: dict[str, SensorOverride] = {}
+        raw_over = raw.get("sensor_overrides")
+        if isinstance(raw_over, dict):
+            for eid, val in raw_over.items():
+                if isinstance(eid, str) and _domain(eid) in MOTION_DOMAINS:
+                    overrides[eid.strip()] = SensorOverride.from_dict(val)
+        items = raw.get("items")
+        return cls(
+            use_defaults=bool(raw.get("use_defaults", True)),
+            behavior=RoomBehavior.from_dict(raw.get("behavior"), defaults),
+            on_activate=_choice(raw.get("on_activate"), ACTIVATE_ACTIONS, "keep"),
+            activate_scene=_optional_entity(raw.get("activate_scene"), ("scene",)),
+            items=[i for i in items if isinstance(i, dict)] if isinstance(items, list) else [],
+            motion_scene=_optional_entity(raw.get("motion_scene"), ("scene",)),
+            switch_scene=_optional_entity(raw.get("switch_scene"), ("scene",)),
+            sensor_overrides=overrides,
+        )
+
+
+def new_room_id(name: str, existing: set[str] | dict[str, Any]) -> str:
+    base = _slug(name)
+    rid = base
+    suffix = 2
+    while rid in existing:
+        rid = f"{base}_{suffix}"
+        suffix += 1
+    return rid
