@@ -11,6 +11,7 @@ from typing import Any
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import CALLBACK_TYPE, Event, HomeAssistant, callback
 from homeassistant.helpers.event import async_track_state_change_event
+from homeassistant.util import dt as dt_util
 
 from .const import FREE_DESIGN_PROFILE_ID, NORMAL_PROFILE_ID, VERSION
 from .engine import apply_items, sync_external_blockers
@@ -51,6 +52,8 @@ class IQLightRuntime:
             hass,
             lambda: self.config,
             lambda: self.active_profile,
+            # Motion time windows follow the HA time zone, not the container's (often UTC).
+            now_hm=lambda: dt_util.now().strftime("%H:%M"),
             on_change=self.publish,
         )
         self._room_unsub: CALLBACK_TYPE | None = None
