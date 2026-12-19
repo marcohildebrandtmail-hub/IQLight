@@ -67,6 +67,10 @@ async def _apply_item(
                 data["brightness"] = item.brightness
             if item.color_temp_kelvin is not None:
                 data["color_temp_kelvin"] = item.color_temp_kelvin
+            elif item.rgbww_color is not None:
+                data["rgbww_color"] = list(item.rgbww_color)
+            elif item.rgbw_color is not None:
+                data["rgbw_color"] = list(item.rgbw_color)
             elif item.rgb_color is not None:
                 data["rgb_color"] = list(item.rgb_color)
             elif item.xy_color is not None:

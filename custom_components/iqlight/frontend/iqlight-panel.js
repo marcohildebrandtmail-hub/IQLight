@@ -360,6 +360,14 @@ class IQLightPanel extends HTMLElement {
     }
   }
 
+  connectedCallback() {
+    // Lovelace views and HA panels detach and re-attach elements; resubscribe so
+    // live updates keep working after the element comes back.
+    if (this._hass && !this._unsub && !this._connecting) {
+      this._connect();
+    }
+  }
+
   disconnectedCallback() {
     if (this._unsub) {
       this._unsub();
@@ -368,6 +376,7 @@ class IQLightPanel extends HTMLElement {
   }
 
   async _connect() {
+    this._connecting = true;
     try {
       const sub = await this._hass.connection.subscribeMessage(
         (msg) => {
@@ -376,6 +385,10 @@ class IQLightPanel extends HTMLElement {
         },
         { type: "iqlight/subscribe" }
       );
+      if (!this.isConnected) {
+        sub();
+        return;
+      }
       this._unsub = sub;
       this._state = await this._hass.callWS({ type: "iqlight/get" });
       this._catalog = await this._hass.callWS({ type: "iqlight/catalog" });
@@ -383,6 +396,8 @@ class IQLightPanel extends HTMLElement {
     } catch (err) {
       this._showToast(`Verbindungsfehler: ${err?.message || err}`, true);
       this._render();
+    } finally {
+      this._connecting = false;
     }
   }
 
@@ -678,13 +693,24 @@ class IQLightPanel extends HTMLElement {
         </div>`;
     }
     const p = this._editProfile;
-    const cat = this._catalog || { lights: [], scenes: [], presets: [], switches: [], blockers: [] };
+    const cat = {
+      areas: [],
+      lights: [],
+      scenes: [],
+      presets: [],
+      switches: [],
+      blockers: [],
+      ...(this._catalog || {}),
+    };
     const addOptions = [
       ...cat.scenes.map((x) => ({ id: x.entity_id, label: `[Szene] ${x.name}` })),
       ...cat.presets.map((x) => ({ id: x.entity_id, label: `[Preset] ${x.name}` })),
       ...cat.lights.map((x) => ({ id: x.entity_id, label: `[Licht] ${x.name}` })),
       ...cat.switches.map((x) => ({ id: x.entity_id, label: `[Schalter] ${x.name}` })),
     ];
+    const lockedAreas = new Set(p.locked_areas || []);
+    const profileBlockers = new Set(p.sync_blockers || []);
+    const isBuiltinNoItems = p.id === "normal" || p.id === "free_design";
 
     return `
       <div class="section">
@@ -726,14 +752,55 @@ class IQLightPanel extends HTMLElement {
                 .join("")}
             </select>
           </label>
+          <label class="field">Auto-Reset bei Zustand
+            <input type="text" id="ed-reset-state" placeholder="on" value="${escapeHtml(p.auto_reset_state || "on")}" />
+          </label>
         </div>
         ${
           p.id !== "normal"
             ? `<label class="check-row" style="margin-top:10px;"><input type="checkbox" id="ed-lock" ${p.lock_automations ? "checked" : ""} /> Automatik-Sperre aktivieren</label>`
             : ""
         }
+        ${
+          p.id !== "normal" && p.lock_automations
+            ? `<div style="margin-top:10px;">
+                <div style="font-size:12px;font-weight:600;margin-bottom:6px;">Gesperrte Bereiche (nichts gewählt = ganzes Haus)</div>
+                <div class="chips">
+                  ${cat.areas
+                    .map(
+                      (a) =>
+                        `<button type="button" class="chip ${lockedAreas.has(a.area_id) ? "selected" : ""}" data-ed-area="${escapeHtml(a.area_id)}">${escapeHtml(a.name)}</button>`
+                    )
+                    .join("")}
+                </div>
+               </div>`
+            : ""
+        }
+        <div style="margin-top:10px;">
+          <div style="font-size:12px;font-weight:600;margin-bottom:6px;">Zusätzliche Blocker-Helfer für dieses Profil${
+            this._state?.settings?.sync_blockers_enabled
+              ? ""
+              : ` <span class="item-meta">(wirkt erst, wenn die Blocker-Synchronisation in den Einstellungen aktiv ist)</span>`
+          }</div>
+          <div class="chips">
+            ${cat.blockers
+              .map(
+                (b) =>
+                  `<button type="button" class="chip ${profileBlockers.has(b.entity_id) ? "selected" : ""}" data-ed-blocker="${escapeHtml(b.entity_id)}">${escapeHtml(b.name)}</button>`
+              )
+              .join("")}
+          </div>
+        </div>
       </div>
 
+      ${
+        isBuiltinNoItems
+          ? `<div class="section"><div class="item-meta">${
+              p.id === "normal"
+                ? "„Normal / Automatik“ schaltet selbst keine Lichter, sondern gibt die Steuerung an deine Automationen zurück."
+                : "„Freies Design“ schaltet bewusst keine Lichter, sondern friert nur den aktuellen Zustand ein."
+            }</div></div>`
+          : `
       <div class="section">
         <h2>Elemente im Profil (${p.items.length})</h2>
         <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px;">
@@ -796,7 +863,8 @@ class IQLightPanel extends HTMLElement {
                 })
                 .join("")
         }
-      </div>
+      </div>`
+      }
     `;
   }
 
@@ -856,6 +924,7 @@ class IQLightPanel extends HTMLElement {
         <h2>IQLight Entitäten in Home Assistant</h2>
         <div class="item-row"><div><b>select.iqlight_profil</b><div class="item-meta">Aktives Profil per Dropdown oder Automation umschalten</div></div></div>
         <div class="item-row"><div><b>binary_sensor.iqlight_automatik_gesperrt</b><div class="item-meta">AN, wenn das aktive Profil Bewegungs-/Automatiklicht sperrt</div></div></div>
+        <div class="item-row"><div><b>binary_sensor.iqlight_automatik_gesperrt_&lt;raum&gt;</b><div class="item-meta">Pro Bereich: AN, wenn das aktive Profil diesen Raum sperrt (gesperrte Bereiche leer = ganzes Haus)</div></div></div>
         <div class="item-row"><div><b>sensor.iqlight_aktives_profil</b><div class="item-meta">Status-Sensor mit Profilname, Elementanzahl &amp; gesperrten Bereichen</div></div></div>
         <div class="item-row"><div><b>switch.iqlight_freies_design</b><div class="item-meta">1-Klick-Schalter für „Freies Design“ ohne Lichtänderung</div></div></div>
       </div>
@@ -1015,9 +1084,26 @@ class IQLightPanel extends HTMLElement {
       r.getElementById("ed-reset")?.addEventListener("change", (e) => {
         this._editProfile.auto_reset_entity = e.target.value || null;
       });
+      r.getElementById("ed-reset-state")?.addEventListener("input", (e) => {
+        this._editProfile.auto_reset_state = e.target.value.trim() || "on";
+      });
       r.getElementById("ed-lock")?.addEventListener("change", (e) => {
         this._editProfile.lock_automations = e.target.checked;
+        this._render();
       });
+      const toggleIn = (key, value) => {
+        const set = new Set(this._editProfile[key] || []);
+        if (set.has(value)) set.delete(value);
+        else set.add(value);
+        this._editProfile[key] = Array.from(set);
+        this._render();
+      };
+      r.querySelectorAll("[data-ed-area]").forEach((el) =>
+        el.addEventListener("click", () => toggleIn("locked_areas", el.dataset.edArea))
+      );
+      r.querySelectorAll("[data-ed-blocker]").forEach((el) =>
+        el.addEventListener("click", () => toggleIn("sync_blockers", el.dataset.edBlocker))
+      );
       r.getElementById("btn-edit-save")?.addEventListener("click", () => this._saveEditor());
       r.getElementById("btn-edit-back")?.addEventListener("click", () => {
         this._tab = "profiles";

@@ -56,6 +56,19 @@ class TestModels(unittest.TestCase):
         self.assertTrue(cfg.profiles[const.FREE_DESIGN_PROFILE_ID].lock_automations)
         self.assertFalse(cfg.settings.sync_blockers_enabled)
 
+    def test_builtin_profiles_never_hold_items(self) -> None:
+        stored_item = {"entity_id": "light.wz", "state": "on"}
+        cfg = models.Configuration.from_dict(
+            {
+                "profiles": {
+                    "free_design": {"name": "Freies Design", "items": [stored_item]},
+                    "normal": {"name": "Normal", "items": [stored_item]},
+                }
+            }
+        )
+        self.assertEqual(cfg.profiles[const.FREE_DESIGN_PROFILE_ID].items, [])
+        self.assertEqual(cfg.profiles[const.NORMAL_PROFILE_ID].items, [])
+
     def test_custom_profile_roundtrip(self) -> None:
         prof = models.LightProfile.from_dict(
             {

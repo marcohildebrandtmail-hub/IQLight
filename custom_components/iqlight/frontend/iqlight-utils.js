@@ -50,6 +50,14 @@ export function percentToBrightness(pct) {
 
 export function itemSwatchColor(item) {
   if (!item || item.state === "off") return "transparent";
+  const rgbSource = Array.isArray(item.rgbww_color)
+    ? item.rgbww_color
+    : Array.isArray(item.rgbw_color)
+      ? item.rgbw_color
+      : null;
+  if (rgbSource && rgbSource.length >= 4) {
+    return `rgb(${rgbSource[0]}, ${rgbSource[1]}, ${rgbSource[2]})`;
+  }
   if (Array.isArray(item.rgb_color) && item.rgb_color.length === 3) {
     return `rgb(${item.rgb_color[0]}, ${item.rgb_color[1]}, ${item.rgb_color[2]})`;
   }
@@ -79,7 +87,11 @@ export function itemSummary(item) {
   const pct = brightnessToPercent(item.brightness);
   if (pct !== null) parts.push(`${pct} %`);
   if (item.color_temp_kelvin) parts.push(`${item.color_temp_kelvin} K`);
-  else if (Array.isArray(item.rgb_color) && item.rgb_color.length === 3) {
+  else if (Array.isArray(item.rgbww_color) && item.rgbww_color.length === 5) {
+    parts.push(`RGBWW(${item.rgbww_color.join(",")})`);
+  } else if (Array.isArray(item.rgbw_color) && item.rgbw_color.length === 4) {
+    parts.push(`RGBW(${item.rgbw_color.join(",")})`);
+  } else if (Array.isArray(item.rgb_color) && item.rgb_color.length === 3) {
     parts.push(`RGB(${item.rgb_color.join(",")})`);
   }
   if (item.effect) parts.push(item.effect);
