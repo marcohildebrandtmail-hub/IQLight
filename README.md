@@ -4,7 +4,7 @@ Lokale Home-Assistant-Integration für **Lichtprofile, Live-Snapshots und Automa
 
 > **Wichtig:** IQLight greift nach der Installation **nicht** in bestehende Home-Assistant-Automatisierungen ein. Alles läuft vollständig lokal und opt-in.
 
-## Funktionen (v0.2.0)
+## Funktionen (v0.3.0)
 
 ### Modi statt hunderter Automationen
 
@@ -22,21 +22,23 @@ Alle Modi sind frei bearbeitbar, eigene Modi kommen über **„Neuer Modus“** 
 
 ### Räume
 
-Im Tab **Räume** bekommt jeder Raum einen eigenen Kasten mit:
+Im Tab **Räume** bekommt jeder Raum einen eigenen farbig markierten Kasten mit:
 
-- **Lichtern** (Hue-Gruppen, Einzellampen, WLED, Shelly, Schalt-Steckdosen …)
-- **Lichtschaltern / Tastern** (Hue-Dimmer-`event`-Entitäten, Zigbee2MQTT-`*_action`-Sensoren, Taster, Helfer …)
-- **Bewegungsmeldern**, **Fenstern / Türen** und optional einem **Helligkeitssensor**
+- **Lichtern & Presets** (Hue-Gruppen, Hue-Einzellampen, WLED inkl. Presets, Shelly, Matter, andere Lampen) – mit Live-Suche, Bereichs- und Geräte-Typ-Filtern
+- **Lichtschaltern / Tastern** (Hue-Dimmer-`event`-Entitäten, Shelly-Inputs, Homematic, Zigbee2MQTT-`*_action`-Sensoren, Taster …)
+- **Bewegungsmeldern** (auch Gruppen ohne `device_class`), **Fenstern / Türen** und optional einem **Helligkeitssensor**
 
-„Aus HA-Bereichen anlegen“ erstellt die Räume automatisch aus deinen Home-Assistant-Bereichen.
+„Aus HA-Bereichen anlegen“ erstellt die Räume automatisch aus deinen Home-Assistant-Bereichen – ohne Smart-Plugs oder System-Events mitzunehmen, und WLED/Shelly/Matter bleiben neben einer Hue-Gruppe erhalten.
+
+Über **„Modus-Regeln“** direkt an jeder Raum-Karte kannst du einen Raum über alle Modi hinweg einstellen, ohne zwischen Tabs zu springen.
 
 ### Pro Modus und Raum einstellbar
 
-- **Beim Aktivieren des Modus:** nichts ändern, Licht aus, Szene aktivieren oder eine feste Lichtstimmung (Helligkeit/Farbe pro Lampe, mit 1 Klick aus dem aktuellen Licht übernehmen)
-- **Bewegungsmelder:** an/aus, Szene bei Bewegung, Licht aus nach X Minuten, nur unter X Lux, **jeder Melder einzeln** abschaltbar oder mit eigener Szene
-- **Lichtschalter:** nichts tun (gesperrt), an/aus, hell (nochmal = aus), Szene (nochmal = aus) oder Modus-Licht wiederherstellen; danach Bewegungsmelder X Minuten pausieren
-- **Fenster offen:** keine Auswirkung, Bewegungsmelder ignorieren oder Licht aus
-- Jeder Modus hat **Standardregeln für alle Räume**, einzelne Räume können **eigene Regeln** bekommen
+- **Beim Aktivieren des Modus:** nichts ändern, Licht aus, Szene aktivieren oder eine feste Lichtstimmung (Helligkeit, RGB-Farbe, Kelvin + W/N/K-Schnelltasten, Effekte, WLED-Presets & Szenen – mit **Live-Test** und 1-Klick-Übernahme des aktuellen Raumlichts)
+- **Bewegungsmelder:** an/aus, Szene bei Bewegung, Licht aus nach X Minuten, **nur bei Dunkelheit** (`sun.sun`), **Zeitfenster** (auch über Mitternacht), nur unter X Lux – und **jeder einzelne Melder** abschaltbar oder mit eigener Szene, Nachlaufzeit, Lux-Grenze und Dunkelheitsregel
+- **Lichtschalter:** nichts tun (gesperrt), an/aus, hell (nochmal = aus), aus, Szene (nochmal = aus) oder Modus-Licht wiederherstellen; danach Bewegungsmelder X Minuten pausieren – **jeder Schalter einzeln** sperr- und konfigurierbar (mit eigenem Debounce pro Taste und korrekter Filterung von Release-/Repeat-Events)
+- **Fenster / Türen offen:** keine Auswirkung, Bewegungsmelder ignorieren, Licht aus oder **Licht aus & Bewegung sperren** – auch **jedes Fenster einzeln** einstellbar
+- Jeder Modus hat **Standardregeln für alle Räume**, einzelne Räume können **eigene Regeln** bekommen; bestehende Modi lassen sich mit **„Duplizieren“** schnell als Vorlage nutzen
 
 > Hinweis: Schalter, die direkt mit ihren Lampen gekoppelt sind (z. B. Hue-Dimmer in der Hue-App), kann IQLight nicht physisch sperren. Dafür gibt es die Aktion „Licht des Modus wiederherstellen“, die das Partylicht sofort zurückholt.
 

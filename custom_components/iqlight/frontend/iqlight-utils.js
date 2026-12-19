@@ -1,4 +1,4 @@
-/* IQLight 0.2.0 · pure frontend utilities · zero dependencies */
+/* IQLight 0.3.0 · pure frontend utilities · zero dependencies */
 
 export const PRESET_ICONS = [
   "mdi:lightbulb-group",
@@ -130,10 +130,70 @@ export function formatTimestamp(ts) {
   }
 }
 
+export const LIGHT_KIND_META = {
+  hue_group: { label: "Hue-Gruppe", color: "#f59e0b" },
+  hue: { label: "Hue", color: "#fbbf24" },
+  wled: { label: "WLED", color: "#06b6d4" },
+  wled_preset: { label: "Preset", color: "#0ea5e9" },
+  shelly: { label: "Shelly", color: "#10b981" },
+  matter: { label: "Matter", color: "#8b5cf6" },
+  group: { label: "Gruppe", color: "#6366f1" },
+  switch: { label: "Schalter", color: "#64748b" },
+  scene_select: { label: "Szene", color: "#a855f7" },
+  other: { label: "Lampe", color: "#9ca3af" },
+};
+
+export function roomKindMeta(entry) {
+  if (!entry) return LIGHT_KIND_META.other;
+  if (entry.kind && LIGHT_KIND_META[entry.kind]) return LIGHT_KIND_META[entry.kind];
+  const eid = entry.entity_id || "";
+  if (eid.startsWith("select.") || eid.startsWith("input_select.")) {
+    return LIGHT_KIND_META.wled_preset;
+  }
+  if (eid.startsWith("switch.")) return LIGHT_KIND_META.switch;
+  if (eid.startsWith("scene.")) return LIGHT_KIND_META.scene_select;
+  if (entry.is_group) return LIGHT_KIND_META.hue_group;
+  return LIGHT_KIND_META.other;
+}
+
+export function countConfiguredRooms(profile) {
+  const rooms = profile?.rooms;
+  if (!rooms || typeof rooms !== "object") return 0;
+  let count = 0;
+  for (const rs of Object.values(rooms)) {
+    if (!rs || typeof rs !== "object") continue;
+    const hasAction = rs.on_activate && rs.on_activate !== "keep";
+    const hasScene = Boolean(rs.motion_scene || rs.switch_scene);
+    const hasItems = Array.isArray(rs.items) && rs.items.length > 0;
+    const hasCustomBehavior = rs.use_defaults === false;
+    const hasOverrides =
+      Object.keys(rs.sensor_overrides || {}).length > 0 ||
+      Object.keys(rs.switch_overrides || {}).length > 0 ||
+      Object.keys(rs.window_overrides || {}).length > 0;
+    if (hasAction || hasScene || hasItems || hasCustomBehavior || hasOverrides) {
+      count += 1;
+    }
+  }
+  return count;
+}
+
 export function profileStatsText(profile) {
   const count = Array.isArray(profile?.items) ? profile.items.length : 0;
-  if (profile?.id === "normal") return "Alltags-Automatik aktiv";
-  if (profile?.id === "free_design" && count === 0) return "Sperrt Automatik ohne Lichtwechsel";
+  const roomsCount = countConfiguredRooms(profile);
+  if (profile?.id === "normal") {
+    return roomsCount > 0
+      ? `${roomsCount} ${roomsCount === 1 ? "Raum" : "Räume"} · Bewegung aktiv`
+      : "Alltags-Automatik aktiv";
+  }
+  if (profile?.id === "free_design" && count === 0 && roomsCount === 0) {
+    return "Sperrt Automatik ohne Lichtwechsel";
+  }
+  if (roomsCount > 0 && count > 0) {
+    return `${roomsCount} ${roomsCount === 1 ? "Raum" : "Räume"} · ${count} ${count === 1 ? "Element" : "Elemente"}`;
+  }
+  if (roomsCount > 0) {
+    return roomsCount === 1 ? "1 Raum konfiguriert" : `${roomsCount} Räume konfiguriert`;
+  }
   if (count === 0) return "Keine Lichter hinterlegt";
   return count === 1 ? "1 Element" : `${count} Elemente`;
 }

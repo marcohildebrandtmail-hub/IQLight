@@ -53,4 +53,31 @@ test("groupItemsByArea groups and sorts areas with fallback last", () => {
 test("profileStatsText handles builtins and custom profiles", () => {
   assert.equal(profileStatsText({ id: "normal", items: [] }), "Alltags-Automatik aktiv");
   assert.equal(profileStatsText({ id: "party", items: [1, 2, 3] }), "3 Elemente");
+  assert.equal(
+    profileStatsText({
+      id: "normal",
+      items: [],
+      rooms: { kueche: { on_activate: "keep", motion_scene: "scene.kueche" } },
+    }),
+    "1 Raum · Bewegung aktiv"
+  );
+  assert.equal(
+    profileStatsText({
+      id: "halloween",
+      items: [],
+      rooms: {
+        kueche: { on_activate: "scene" },
+        flur: { on_activate: "off" },
+      },
+    }),
+    "2 Räume konfiguriert"
+  );
+  assert.equal(
+    profileStatsText({
+      id: "silvester",
+      items: [1],
+      rooms: { kueche: { on_activate: "items", items: [{}] } },
+    }),
+    "1 Raum · 1 Element"
+  );
 });

@@ -215,6 +215,82 @@ class TestEngineAndSnapshot(unittest.TestCase):
             ),
         )
 
+    def test_build_catalog_detects_kinds_groups_and_secondary(self) -> None:
+        @dataclass
+        class _RegEntry:
+            area_id: str | None
+            device_id: str | None = None
+            platform: str | None = None
+
+        hass = FakeHass(
+            [
+                FakeState("light.hue_grp", "on", {"is_hue_group": True, "friendly_name": "Küche"}),
+                FakeState("light.hue_one", "on", {"friendly_name": "Spot"}),
+                FakeState("light.wled_strip", "on", {"effect_list": ["Solid", "Rainbow"]}),
+                FakeState("light.shelly_led", "on", {"friendly_name": "Shelly Strip"}),
+                FakeState("light.matter_bulb", "on", {"friendly_name": "Matter"}),
+                FakeState("light.ha_grp", "on", {"entity_id": ["light.a"]}),
+                FakeState(
+                    "select.wled_strip_voreinstellung",
+                    "Party",
+                    {"options": ["Party", "Aus"]},
+                ),
+                FakeState("switch.kaffeemaschine", "off", {"friendly_name": "Kaffee"}),
+                FakeState(
+                    "binary_sensor.motionsensor_gruppe_wz",
+                    "off",
+                    {"friendly_name": "MotionSensor Gruppe WZ"},
+                ),
+                FakeState(
+                    "binary_sensor.fensterkontakt_alle",
+                    "off",
+                    {"friendly_name": "Fensterkontakt Alle"},
+                ),
+                FakeState(
+                    "event.backup_auto",
+                    "2026-12-19",
+                    {"event_types": ["completed", "failed", "in_progress"]},
+                ),
+                FakeState(
+                    "event.hue_wall_switch_1",
+                    "2026-12-19",
+                    {"event_types": ["initial_press", "short_release"]},
+                ),
+                FakeState("scene.kueche_abend", "2026-12-19", {"group_name": "Küche"}),
+            ]
+        )
+        reg = {
+            "light.hue_grp": _RegEntry("kueche", platform="hue"),
+            "light.hue_one": _RegEntry("kueche", platform="hue"),
+            "light.wled_strip": _RegEntry("kueche", platform="wled"),
+            "light.shelly_led": _RegEntry("kueche", platform="shelly"),
+            "light.matter_bulb": _RegEntry("kueche", platform="matter"),
+            "light.ha_grp": _RegEntry("kueche", platform="group"),
+            "select.wled_strip_voreinstellung": _RegEntry("kueche", platform="wled"),
+        }
+        hass._ent_reg = types.SimpleNamespace(async_get=lambda k: reg.get(k))
+
+        cat = snapshot.build_catalog(hass)
+        kinds = {x["entity_id"]: x["kind"] for x in cat["lights"]}
+        self.assertEqual(kinds["light.hue_grp"], "hue_group")
+        self.assertEqual(kinds["light.hue_one"], "hue")
+        self.assertEqual(kinds["light.wled_strip"], "wled")
+        self.assertEqual(kinds["light.shelly_led"], "shelly")
+        self.assertEqual(kinds["light.matter_bulb"], "matter")
+        self.assertEqual(kinds["light.ha_grp"], "group")
+        self.assertEqual(cat["presets"][0]["kind"], "wled_preset")
+        self.assertTrue(cat["switches"][0]["secondary"])
+        self.assertIn(
+            "binary_sensor.motionsensor_gruppe_wz", [m["entity_id"] for m in cat["motion"]]
+        )
+        self.assertIn(
+            "binary_sensor.fensterkontakt_alle", [w["entity_id"] for w in cat["windows"]]
+        )
+        btn_map = {b["entity_id"]: b for b in cat["buttons"]}
+        self.assertTrue(btn_map["event.backup_auto"].get("secondary"))
+        self.assertFalse(btn_map["event.hue_wall_switch_1"].get("secondary"))
+        self.assertEqual(cat["scenes"][0]["group_name"], "Küche")
+
 
 if __name__ == "__main__":
     unittest.main()

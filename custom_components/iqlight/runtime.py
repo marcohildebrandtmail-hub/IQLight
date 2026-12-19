@@ -19,11 +19,13 @@ from .models import (
     ExecutionResult,
     GlobalSettings,
     LightProfile,
+    ProfileItem,
     UndoSnapshot,
+    entity_domain,
     slugify_id,
 )
 from .room_engine import RoomEngine
-from .room_models import Room, new_room_id
+from .room_models import ModeRoomSettings, Room, new_room_id
 from .snapshot import affected_entities, capture_live_items
 from .store import IQLightStore
 
@@ -210,6 +212,40 @@ class IQLightRuntime:
         async with self._apply_lock:
             return await self._activate_locked(profile_id, transition)
 
+    def _room_affected_entities(self, profile: LightProfile) -> list[str]:
+        """Collect entities changed by per-room 'on_activate' rules (for Undo backup)."""
+        out: list[str] = []
+        seen: set[str] = set()
+
+        def _add_many(eids: list[str]) -> None:
+            for eid in eids:
+                if eid not in seen:
+                    seen.add(eid)
+                    out.append(eid)
+
+        for room in self.config.ordered_rooms():
+            rs = profile.room_settings(room.id)
+            if rs.on_activate == "items" and rs.items:
+                items = [ProfileItem.from_dict(i) for i in rs.items]
+                _add_many(affected_entities(self.hass, items))
+            elif rs.on_activate == "scene" and rs.activate_scene:
+                _add_many(
+                    affected_entities(
+                        self.hass, [ProfileItem(entity_id=rs.activate_scene, state="activate")]
+                    )
+                )
+                # Hue scenes do not expose member entities, so back up the room's lights too.
+                _add_many(
+                    [
+                        e
+                        for e in room.lights
+                        if entity_domain(e) in ("light", "switch", "select", "input_select")
+                    ]
+                )
+            elif rs.on_activate == "off":
+                _add_many([e for e in room.lights if entity_domain(e) in ("light", "switch")])
+        return out
+
     async def _activate_locked(
         self, profile_id: str, transition: float | None
     ) -> ExecutionResult:
@@ -220,6 +256,15 @@ class IQLightRuntime:
         profile = self.config.profiles[profile_id]
         previous_id = self.active_profile_id
 
+        combined_affected = list(
+            dict.fromkeys(
+                [
+                    *affected_entities(self.hass, profile.items),
+                    *self._room_affected_entities(profile),
+                ]
+            )
+        )
+
         # Capture undo backup of affected entities before applying items.
         # Re-applying the already active profile keeps the existing backup, otherwise
         # the backup would only contain the profile's own state and undo would do nothing.
@@ -227,29 +272,27 @@ class IQLightRuntime:
         update_undo = False
         if (
             self.config.settings.auto_backup_before_activate
-            and profile.items
+            and combined_affected
             and not (
                 previous_id == profile.id
                 and self.store.last_undo is not None
                 and self.store.last_undo.target_profile_id == profile.id
             )
         ):
-            affected = affected_entities(self.hass, profile.items)
-            if affected:
-                prev_items = capture_live_items(
-                    self.hass,
-                    entities=affected,
-                    include_off=True,
-                    include_presets=True,
-                    skip_light_groups=False,
-                )
-                undo_snapshot = UndoSnapshot(
-                    captured_at=time.time(),
-                    previous_profile_id=previous_id,
-                    target_profile_id=profile.id,
-                    items=prev_items,
-                )
-                update_undo = True
+            prev_items = capture_live_items(
+                self.hass,
+                entities=combined_affected,
+                include_off=True,
+                include_presets=True,
+                skip_light_groups=False,
+            )
+            undo_snapshot = UndoSnapshot(
+                captured_at=time.time(),
+                previous_profile_id=previous_id,
+                target_profile_id=profile.id,
+                items=prev_items,
+            )
+            update_undo = True
 
         # Sync external blockers ONLY if explicitly enabled by user
         blocker_errors = await sync_external_blockers(
@@ -267,7 +310,6 @@ class IQLightRuntime:
             switch_settle_seconds=profile.switch_settle_seconds,
         )
         result.errors.extend(blocker_errors)
-        self.last_result = result
 
         await self.store.async_save(
             active_profile_id=profile.id,
@@ -276,12 +318,16 @@ class IQLightRuntime:
             update_undo=update_undo,
         )
         # Rooms: reset motion timers/pauses and apply each room's light for this mode.
-        await self.rooms.async_mode_activated(profile, use_transition)
+        room_result = await self.rooms.async_mode_activated(profile, use_transition)
+        result.applied += room_result.applied
+        result.skipped += room_result.skipped
+        result.errors.extend(room_result.errors)
+        self.last_result = result
         self._refresh_auto_reset_listener()
         self.publish()
 
         # Schedule optional repeat passes (e.g. for power-up devices like Pergola/WLED)
-        if profile.repeat_count > 1 and profile.items:
+        if profile.repeat_count > 1 and (profile.items or combined_affected):
             self._repeat_task = self.hass.async_create_task(
                 self._run_repeats(profile, use_transition)
             )
@@ -294,13 +340,15 @@ class IQLightRuntime:
                 await asyncio.sleep(profile.repeat_delay_seconds)
                 if self.stopped or self.active_profile_id != profile.id:
                     return
-                await apply_items(
-                    self.hass,
-                    profile.id,
-                    profile.items,
-                    transition=transition,
-                    switch_settle_seconds=0.0,
-                )
+                if profile.items:
+                    await apply_items(
+                        self.hass,
+                        profile.id,
+                        profile.items,
+                        transition=transition,
+                        switch_settle_seconds=0.0,
+                    )
+                await self.rooms.async_apply_mode_lights(profile, transition)
         except asyncio.CancelledError:
             return
 
@@ -468,6 +516,34 @@ class IQLightRuntime:
         self.publish()
         return profile
 
+    async def duplicate_profile(
+        self, source_id: str, new_name: str | None = None
+    ) -> LightProfile:
+        """Duplicate an existing profile as a new editable custom mode."""
+        source = self.config.profiles.get(source_id)
+        if source is None:
+            raise ValueError(f"Profil nicht gefunden: {source_id}")
+        clean_name = (new_name or "").strip() or f"{source.name} (Kopie)"
+        base_id = slugify_id(clean_name)
+        pid = base_id
+        suffix = 2
+        while pid in self.config.profiles:
+            pid = f"{base_id}_{suffix}"
+            suffix += 1
+        data = {
+            **source.to_dict(),
+            "id": pid,
+            "name": clean_name,
+            "builtin": False,
+            "sort_order": 50 + len(self.config.profiles) * 5,
+            "updated_at": time.time(),
+        }
+        created = LightProfile.from_dict(data)
+        self.config.profiles[created.id] = created
+        await self.store.async_save(config=self.config)
+        self.publish()
+        return created
+
     async def delete_profile(self, profile_id: str) -> None:
         """Delete a custom profile (built-in profiles are protected)."""
         if profile_id in (NORMAL_PROFILE_ID, FREE_DESIGN_PROFILE_ID):
@@ -534,3 +610,14 @@ class IQLightRuntime:
 
     async def resume_room(self, room_id: str) -> None:
         await self.rooms.async_resume(self.get_room(room_id))
+
+    async def preview_room_mode(
+        self, room_id: str, raw_settings: dict[str, Any], transition: float = 1.0
+    ) -> ExecutionResult:
+        """Live-test one room's configured mode lights without switching modes."""
+        room = self.get_room(room_id)
+        settings = ModeRoomSettings.from_dict(raw_settings)
+        settings.items = [ProfileItem.from_dict(i).to_dict() for i in settings.items]
+        if settings.on_activate == "scene" and not settings.activate_scene:
+            settings.on_activate = "keep"
+        return await self.rooms.async_preview_room(room, settings, transition)

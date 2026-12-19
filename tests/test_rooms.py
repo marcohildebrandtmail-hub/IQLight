@@ -202,6 +202,50 @@ class ModelTests(unittest.TestCase):
         press = room_engine.is_switch_press
         self.assertTrue(press("event.t", S("event.t", "a"), S("event.t", "b")))
         self.assertFalse(press("event.t", S("event.t", "unavailable"), S("event.t", "b")))
+        # Hue dimmer events: only initial_press counts, release/repeat are ignored.
+        self.assertTrue(
+            press(
+                "event.hue",
+                S("event.hue", "t1", {"event_type": "short_release"}),
+                S("event.hue", "t2", {"event_type": "initial_press"}),
+            )
+        )
+        for ignored in ("short_release", "long_release", "repeat", "press_long_stop", "btn_up"):
+            self.assertFalse(
+                press(
+                    "event.hue",
+                    S("event.hue", "t1"),
+                    S("event.hue", "t2", {"event_type": ignored}),
+                )
+            )
+        # Shelly input events: btn_down before single_push is ignored; single_push counts.
+        shelly_types = ["single_push", "btn_up", "double_push", "long_push", "btn_down"]
+        self.assertFalse(
+            press(
+                "event.shelly",
+                S("event.shelly", "t1"),
+                S("event.shelly", "t2", {"event_type": "btn_down", "event_types": shelly_types}),
+            )
+        )
+        self.assertTrue(
+            press(
+                "event.shelly",
+                S("event.shelly", "t1"),
+                S(
+                    "event.shelly",
+                    "t2",
+                    {"event_type": "single_push", "event_types": shelly_types},
+                ),
+            )
+        )
+        # Homematic short press counts.
+        self.assertTrue(
+            press(
+                "event.hm",
+                S("event.hm", "t1"),
+                S("event.hm", "t2", {"event_type": "press_short"}),
+            )
+        )
         self.assertTrue(
             press("sensor.t_action", S("sensor.t_action", ""), S("sensor.t_action", "single"))
         )
@@ -211,6 +255,71 @@ class ModelTests(unittest.TestCase):
         self.assertTrue(
             press("binary_sensor.t", S("binary_sensor.t", "off"), S("binary_sensor.t", "on"))
         )
+
+    def test_v03_models_and_overrides_roundtrip(self) -> None:
+        room = room_models.Room.from_dict(
+            {
+                "name": "Wohnzimmer",
+                "color": "#EC4899",
+                "lights": ["light.wz", "select.wled_preset", "switch.wz_plug", "sensor.bad"],
+            }
+        )
+        self.assertEqual(room.color, "#ec4899")
+        self.assertEqual(room.lights, ["light.wz", "select.wled_preset", "switch.wz_plug"])
+
+        prof = models.LightProfile.from_dict(
+            {
+                "name": "Alltag",
+                "room_defaults": {
+                    "motion_only_when_dark": True,
+                    "motion_time_from": "18:00",
+                    "motion_time_to": "06:30",
+                    "switch_action": "off",
+                    "window_action": "lights_off_and_block",
+                },
+                "rooms": {
+                    "wohnzimmer": {
+                        "sensor_overrides": {
+                            "binary_sensor.m1": {
+                                "enabled": True,
+                                "scene": "scene.nacht",
+                                "off_minutes": 2.5,
+                                "max_lux": 30,
+                                "only_when_dark": False,
+                            }
+                        },
+                        "switch_overrides": {
+                            "event.t1": {
+                                "enabled": False,
+                                "action": "scene",
+                                "scene": "scene.hell",
+                                "brightness_pct": 120,
+                                "pause_minutes": 15,
+                            }
+                        },
+                        "window_overrides": {
+                            "binary_sensor.w1": {"action": "lights_off_and_block"},
+                            "binary_sensor.w2": {"action": "bogus"},
+                        },
+                    }
+                },
+            }
+        )
+        rs = prof.rooms["wohnzimmer"]
+        self.assertEqual(prof.room_defaults.switch_action, "off")
+        self.assertEqual(prof.room_defaults.window_action, "lights_off_and_block")
+        self.assertEqual(prof.room_defaults.motion_time_from, "18:00")
+        self.assertEqual(prof.room_defaults.motion_time_to, "06:30")
+        self.assertTrue(prof.room_defaults.motion_only_when_dark)
+        self.assertEqual(rs.sensor_overrides["binary_sensor.m1"].off_minutes, 2.5)
+        self.assertEqual(rs.sensor_overrides["binary_sensor.m1"].max_lux, 30.0)
+        self.assertFalse(rs.sensor_overrides["binary_sensor.m1"].only_when_dark)
+        self.assertFalse(rs.switch_overrides["event.t1"].enabled)
+        self.assertEqual(rs.switch_overrides["event.t1"].brightness_pct, 100)
+        self.assertEqual(rs.window_overrides["binary_sensor.w1"].action, "lights_off_and_block")
+        self.assertIsNone(rs.window_overrides["binary_sensor.w2"].action)
+        again = models.LightProfile.from_dict(prof.to_dict())
+        self.assertEqual(again.to_dict(), prof.to_dict())
 
 
 class EngineTests(unittest.TestCase):
@@ -380,6 +489,153 @@ class EngineTests(unittest.TestCase):
             await h.change("event.kueche_taster", "t1")
             self.assertEqual(h.hass.services.calls[-1][2], {"entity_id": "scene.kueche_xmas"})
             self.assertFalse(h.engine.is_paused(room.id))  # motion off in this mode
+
+        run(go())
+
+    def test_per_sensor_off_minutes_lux_and_dark_check(self) -> None:
+        cfg, room = _config_with_room(lux_sensor="sensor.kueche_lux")
+        cfg.profiles["normal"].room_defaults.motion_only_when_dark = True
+        cfg.profiles["normal"].rooms[room.id] = room_models.ModeRoomSettings(
+            sensor_overrides={
+                "binary_sensor.kueche_bewegung": room_models.SensorOverride(
+                    off_minutes=2.0, max_lux=40.0
+                ),
+                "binary_sensor.kueche_bewegung_2": room_models.SensorOverride(
+                    only_when_dark=False, off_minutes=1.0
+                ),
+            }
+        )
+        h = Harness(cfg)
+        h.hass.states.set("sun.sun", "above_horizon")
+        h.hass.states.set("sensor.kueche_lux", "20")
+
+        async def go():
+            # Sensor 1 inherits only_when_dark=True → blocked during day.
+            await h.change("binary_sensor.kueche_bewegung", "on")
+            self.assertEqual(h.hass.services.calls, [])
+            await h.change("binary_sensor.kueche_bewegung", "off")
+            # Sensor 2 overrides only_when_dark=False → turns light on with 1 min timeout.
+            await h.change("binary_sensor.kueche_bewegung_2", "on")
+            self.assertEqual(h.hass.states.get("light.kueche").state, "on")
+            await h.change("binary_sensor.kueche_bewegung_2", "off")
+            await h.clock.advance(61)
+            self.assertEqual(h.hass.states.get("light.kueche").state, "off")
+            # At night, sensor 1 respects its own max_lux=40.
+            h.hass.states.set("sun.sun", "below_horizon")
+            h.hass.states.set("sensor.kueche_lux", "60")
+            await h.change("binary_sensor.kueche_bewegung", "off")
+            await h.change("binary_sensor.kueche_bewegung", "on")
+            self.assertEqual(h.hass.states.get("light.kueche").state, "off")
+            h.hass.states.set("sensor.kueche_lux", "15")
+            await h.change("binary_sensor.kueche_bewegung", "off")
+            await h.change("binary_sensor.kueche_bewegung", "on")
+            self.assertEqual(h.hass.states.get("light.kueche").state, "on")
+            await h.change("binary_sensor.kueche_bewegung", "off")
+            await h.clock.advance(60)
+            self.assertEqual(h.hass.states.get("light.kueche").state, "on")
+            await h.clock.advance(61)
+            self.assertEqual(h.hass.states.get("light.kueche").state, "off")
+
+        run(go())
+
+    def test_motion_time_window_overnight(self) -> None:
+        cfg, room = _config_with_room()
+        cfg.profiles["normal"].room_defaults.motion_time_from = "22:00"
+        cfg.profiles["normal"].room_defaults.motion_time_to = "06:00"
+        h = Harness(cfg)
+        current_hm = ["14:00"]
+        h.engine._now_hm = lambda: current_hm[0]
+
+        async def go():
+            await h.change("binary_sensor.kueche_bewegung", "on")
+            self.assertEqual(h.hass.services.calls, [])
+            self.assertIn("Zeitfenster", h.engine.states[room.id].last_event)
+            current_hm[0] = "23:30"
+            await h.change("binary_sensor.kueche_bewegung", "off")
+            await h.change("binary_sensor.kueche_bewegung", "on")
+            self.assertEqual(h.hass.states.get("light.kueche").state, "on")
+
+        run(go())
+
+    def test_per_switch_override_off_action_and_independent_debounce(self) -> None:
+        cfg, room = _config_with_room(switches=["event.t1", "event.t2", "event.t3"])
+        cfg.profiles["normal"].rooms[room.id] = room_models.ModeRoomSettings(
+            switch_overrides={
+                "event.t1": room_models.SwitchOverride(enabled=False),
+                "event.t2": room_models.SwitchOverride(action="bright", pause_minutes=5),
+                "event.t3": room_models.SwitchOverride(action="off", pause_minutes=15),
+            }
+        )
+        h = Harness(cfg)
+        h.hass.states.set("event.t1", "a0")
+        h.hass.states.set("event.t2", "b0")
+        h.hass.states.set("event.t3", "c0")
+
+        async def go():
+            await h.change("event.t1", "a1")
+            self.assertEqual(h.hass.services.calls, [])
+            # Pressing t2 and immediately t3 must not block t3 (independent debounce).
+            await h.change("event.t2", "b1")
+            self.assertEqual(h.hass.states.get("light.kueche").state, "on")
+            await h.change("event.t3", "c1")
+            self.assertEqual(h.hass.states.get("light.kueche").state, "off")
+            self.assertTrue(h.engine.is_paused(room.id))
+            self.assertAlmostEqual(
+                h.engine.states[room.id].paused_until, h.clock.now() + 15 * 60
+            )
+
+        run(go())
+
+    def test_per_window_override_and_close_notifies(self) -> None:
+        cfg, room = _config_with_room(windows=["binary_sensor.w1", "binary_sensor.w2"])
+        cfg.profiles["normal"].rooms[room.id] = room_models.ModeRoomSettings(
+            window_overrides={
+                "binary_sensor.w1": room_models.WindowOverride(action="lights_off_and_block"),
+                "binary_sensor.w2": room_models.WindowOverride(action="normal"),
+            }
+        )
+        changes = [0]
+        h = Harness(cfg)
+        h.engine._on_change = lambda: changes.__setitem__(0, changes[0] + 1)
+        h.hass.states.set("binary_sensor.w1", "off")
+        h.hass.states.set("binary_sensor.w2", "off")
+        h.hass.states.set("light.kueche", "on")
+
+        async def go():
+            # w2 is normal → motion status unaffected.
+            await h.change("binary_sensor.w2", "on")
+            self.assertEqual(h.engine.room_status(room)["status"], "motion")
+            # w1 turns lights off AND blocks motion while open.
+            await h.change("binary_sensor.w1", "on")
+            self.assertEqual(h.hass.states.get("light.kueche").state, "off")
+            self.assertEqual(h.engine.room_status(room)["status"], "window")
+            h.hass.services.calls.clear()
+            await h.change("binary_sensor.kueche_bewegung", "on")
+            self.assertEqual(h.hass.services.calls, [])
+            # Closing w1 notifies and restores motion status.
+            before = changes[0]
+            await h.change("binary_sensor.w1", "off")
+            self.assertGreater(changes[0], before)
+            self.assertEqual(h.engine.room_status(room)["status"], "motion")
+
+        run(go())
+
+    def test_mode_activation_and_preview_return_execution_result(self) -> None:
+        cfg, room = _config_with_room()
+        cfg.profiles["silvester"].rooms[room.id] = room_models.ModeRoomSettings(
+            on_activate="scene", activate_scene="scene.kueche_party"
+        )
+        h = Harness(cfg)
+
+        async def go():
+            res = await h.engine.async_mode_activated(cfg.profiles["silvester"])
+            self.assertEqual(res.applied, 1)
+            self.assertEqual(res.errors, [])
+            prev = await h.engine.async_preview_room(
+                room, room_models.ModeRoomSettings(on_activate="off")
+            )
+            self.assertEqual(prev.applied, 2)  # light + switch
+            self.assertEqual(h.hass.states.get("light.kueche").state, "off")
 
         run(go())
 

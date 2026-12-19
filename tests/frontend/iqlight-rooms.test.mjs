@@ -4,6 +4,7 @@ import {
   behaviorSummary,
   emptyRoomSettings,
   fillRoomFromArea,
+  filterSlotOptions,
   slotOptions,
 } from "../../custom_components/iqlight/frontend/iqlight-rooms.js";
 
@@ -39,6 +40,56 @@ test("fillRoomFromArea fills slots, prefers groups and skips secondary switches"
   assert.equal(room.lux_sensor, "sensor.kueche_lux");
 });
 
+test("fillRoomFromArea keeps WLED, Shelly and Matter alongside Hue group", () => {
+  const richCatalog = {
+    areas: [{ area_id: "kueche", name: "Küche" }],
+    lights: [
+      { entity_id: "light.kueche_grp", name: "Küche", area_id: "kueche", is_group: true, kind: "hue_group" },
+      { entity_id: "light.kueche_hue1", name: "Hue 1", area_id: "kueche", is_group: false, kind: "hue" },
+      { entity_id: "light.kueche_wled", name: "WLED", area_id: "kueche", is_group: false, kind: "wled" },
+      { entity_id: "light.kueche_shelly", name: "Shelly", area_id: "kueche", is_group: false, kind: "shelly" },
+      { entity_id: "light.kueche_matter", name: "Matter", area_id: "kueche", is_group: false, kind: "matter" },
+    ],
+    presets: [
+      { entity_id: "select.kueche_wled_voreinstellung", name: "WLED Preset", area_id: "kueche", kind: "wled_preset" },
+      { entity_id: "select.kueche_szene", name: "Hue Szene", area_id: "kueche", kind: "scene_select" },
+    ],
+    switches: [
+      { entity_id: "switch.kaffee", name: "Kaffee", area_id: "kueche", kind: "switch", secondary: true },
+    ],
+    buttons: [
+      { entity_id: "event.kueche_taster", name: "Taster", area_id: "kueche" },
+      { entity_id: "event.backup", name: "Backup", area_id: "kueche", secondary: true },
+    ],
+  };
+  const room = fillRoomFromArea({ name: "Küche", lights: [], switches: [], motion_sensors: [], windows: [] }, richCatalog, "kueche");
+  assert.deepEqual(room.lights.sort(), [
+    "light.kueche_grp",
+    "light.kueche_matter",
+    "light.kueche_shelly",
+    "light.kueche_wled",
+    "select.kueche_wled_voreinstellung",
+  ]);
+  assert.deepEqual(room.switches, ["event.kueche_taster"]);
+  assert.equal(room.icon, "mdi:silverware-fork-knife");
+});
+
+test("filterSlotOptions filters by query, kind and area", () => {
+  const richCatalog = {
+    lights: [
+      { entity_id: "light.kueche_wled", name: "WLED Strip", area_id: "kueche", kind: "wled" },
+      { entity_id: "light.flur_wled", name: "Flur Band", area_id: "flur", kind: "wled" },
+      { entity_id: "light.kueche_shelly", name: "Shelly Spot", area_id: "kueche", kind: "shelly" },
+    ],
+  };
+  assert.equal(filterSlotOptions(richCatalog, "lights", "kueche", { kind: "wled" }).length, 2);
+  assert.equal(filterSlotOptions(richCatalog, "lights", "kueche", { kind: "wled", onlyArea: true }).length, 1);
+  assert.deepEqual(
+    filterSlotOptions(richCatalog, "lights", "kueche", { query: "shelly" }).map((x) => x.entity_id),
+    ["light.kueche_shelly"]
+  );
+});
+
 test("behaviorSummary describes the rules in German", () => {
   assert.equal(
     behaviorSummary({ motion_enabled: true, motion_off_minutes: 5, switch_action: "bright", switch_pause_minutes: 10 }),
@@ -48,6 +99,19 @@ test("behaviorSummary describes the rules in German", () => {
     behaviorSummary({ motion_enabled: false, switch_action: "ignore", window_action: "lights_off" }),
     "Bewegung aus · Schalter: Nichts tun · Fenster: Licht ausschalten"
   );
+  assert.equal(
+    behaviorSummary({
+      motion_enabled: true,
+      motion_off_minutes: 3,
+      motion_only_when_dark: true,
+      motion_time_from: "22:00",
+      motion_time_to: "06:00",
+      switch_action: "off",
+      switch_pause_minutes: 0,
+      window_action: "lights_off_and_block",
+    }),
+    "Bewegung an (aus nach 3 min, nur dunkel, 22:00–06:00) · Schalter: Licht ausschalten · Fenster: Licht aus & Bewegung sperren"
+  );
 });
 
 test("emptyRoomSettings copies mode defaults", () => {
@@ -55,4 +119,6 @@ test("emptyRoomSettings copies mode defaults", () => {
   assert.equal(rs.use_defaults, true);
   assert.equal(rs.behavior.motion_enabled, false);
   assert.equal(rs.on_activate, "keep");
+  assert.deepEqual(rs.switch_overrides, {});
+  assert.deepEqual(rs.window_overrides, {});
 });

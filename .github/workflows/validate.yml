@@ -20,6 +20,7 @@ jobs:
         with:
           node-version: "24"
       - run: node --check custom_components/iqlight/frontend/iqlight-panel.js
+      - run: node --check custom_components/iqlight/frontend/iqlight-rooms.js
       - run: node --check custom_components/iqlight/frontend/iqlight-card.js
       - run: node --check custom_components/iqlight/frontend/iqlight-utils.js
       - run: node --check custom_components/iqlight/frontend/iqlight-rooms.js

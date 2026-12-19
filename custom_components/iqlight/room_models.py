@@ -22,9 +22,13 @@ from dataclasses import dataclass, field
 from typing import Any
 
 _ID_RE = re.compile(r"[^a-z0-9_]+")
+_COLOR_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
+_HHMM_RE = re.compile(r"^([01]\d|2[0-3]):([0-5]\d)$")
+
+ROOM_COLOR_DEFAULT = "#3b82f6"
 
 # Entity domains allowed per room slot.
-LIGHT_DOMAINS = ("light", "switch")
+LIGHT_DOMAINS = ("light", "switch", "select", "input_select")
 SWITCH_DOMAINS = (
     "event",
     "sensor",
@@ -38,8 +42,8 @@ MOTION_DOMAINS = ("binary_sensor",)
 WINDOW_DOMAINS = ("binary_sensor", "input_boolean")
 LUX_DOMAINS = ("sensor",)
 
-SWITCH_ACTIONS = ("ignore", "toggle", "bright", "scene", "restore")
-WINDOW_ACTIONS = ("normal", "block_motion", "lights_off")
+SWITCH_ACTIONS = ("ignore", "toggle", "bright", "off", "scene", "restore")
+WINDOW_ACTIONS = ("normal", "block_motion", "lights_off", "lights_off_and_block")
 ACTIVATE_ACTIONS = ("keep", "off", "scene", "items")
 
 
@@ -93,6 +97,57 @@ def _choice(raw: Any, choices: tuple[str, ...], default: str) -> str:
     return value if value in choices else default
 
 
+def _optional_choice(raw: Any, choices: tuple[str, ...]) -> str | None:
+    if raw is None or raw == "":
+        return None
+    value = str(raw).strip().lower()
+    return value if value in choices else None
+
+
+def _optional_hhmm(raw: Any) -> str | None:
+    if not isinstance(raw, str):
+        return None
+    value = raw.strip()
+    return value if _HHMM_RE.match(value) else None
+
+
+def _optional_float(raw: Any, lo: float, hi: float) -> float | None:
+    if raw in ("", None):
+        return None
+    try:
+        return max(lo, min(hi, float(raw)))
+    except (TypeError, ValueError):
+        return None
+
+
+def _optional_int(raw: Any, lo: int, hi: int) -> int | None:
+    if raw in ("", None):
+        return None
+    try:
+        return max(lo, min(hi, int(round(float(raw)))))
+    except (TypeError, ValueError):
+        return None
+
+
+def _optional_bool(raw: Any) -> bool | None:
+    if raw in ("", None):
+        return None
+    if isinstance(raw, str):
+        low = raw.strip().lower()
+        if low in ("true", "1", "yes", "ja"):
+            return True
+        if low in ("false", "0", "no", "nein"):
+            return False
+        return None
+    return bool(raw)
+
+
+def _room_color(raw: Any) -> str:
+    if isinstance(raw, str) and _COLOR_RE.match(raw.strip()):
+        return raw.strip().lower()
+    return ROOM_COLOR_DEFAULT
+
+
 @dataclass
 class Room:
     """Physical room with all its lighting-related entities."""
@@ -100,6 +155,7 @@ class Room:
     id: str
     name: str
     icon: str = "mdi:sofa-outline"
+    color: str = ROOM_COLOR_DEFAULT
     area_id: str | None = None
     lights: list[str] = field(default_factory=list)
     switches: list[str] = field(default_factory=list)
@@ -113,6 +169,7 @@ class Room:
             "id": self.id,
             "name": self.name,
             "icon": self.icon,
+            "color": self.color,
             "area_id": self.area_id,
             "lights": list(self.lights),
             "switches": list(self.switches),
@@ -143,6 +200,7 @@ class Room:
             id=rid,
             name=name,
             icon=icon,
+            color=_room_color(raw.get("color")),
             area_id=area_id,
             lights=_entity_list(raw.get("lights"), LIGHT_DOMAINS),
             switches=_entity_list(raw.get("switches"), SWITCH_DOMAINS),
@@ -160,6 +218,9 @@ class RoomBehavior:
     motion_enabled: bool = True
     motion_off_minutes: float = 5.0  # 0 = lights stay on
     motion_max_lux: float | None = None  # only switch on below this illuminance
+    motion_only_when_dark: bool = False
+    motion_time_from: str | None = None
+    motion_time_to: str | None = None
     switch_action: str = "bright"
     switch_brightness_pct: int = 100
     switch_pause_minutes: float = 10.0  # motion paused after a switch press
@@ -170,6 +231,9 @@ class RoomBehavior:
             "motion_enabled": self.motion_enabled,
             "motion_off_minutes": self.motion_off_minutes,
             "motion_max_lux": self.motion_max_lux,
+            "motion_only_when_dark": self.motion_only_when_dark,
+            "motion_time_from": self.motion_time_from,
+            "motion_time_to": self.motion_time_to,
             "switch_action": self.switch_action,
             "switch_brightness_pct": self.switch_brightness_pct,
             "switch_pause_minutes": self.switch_pause_minutes,
@@ -188,6 +252,16 @@ class RoomBehavior:
             max_lux = None
         else:
             max_lux = _float(max_lux, 0.0, 0.0, 100000.0)
+        time_from = (
+            _optional_hhmm(raw.get("motion_time_from"))
+            if "motion_time_from" in raw
+            else base.motion_time_from
+        )
+        time_to = (
+            _optional_hhmm(raw.get("motion_time_to"))
+            if "motion_time_to" in raw
+            else base.motion_time_to
+        )
         try:
             bri = int(raw.get("switch_brightness_pct", base.switch_brightness_pct))
         except (TypeError, ValueError):
@@ -201,6 +275,11 @@ class RoomBehavior:
                 720.0,
             ),
             motion_max_lux=max_lux,
+            motion_only_when_dark=bool(
+                raw.get("motion_only_when_dark", base.motion_only_when_dark)
+            ),
+            motion_time_from=time_from,
+            motion_time_to=time_to,
             switch_action=_choice(raw.get("switch_action"), SWITCH_ACTIONS, base.switch_action),
             switch_brightness_pct=max(1, min(100, bri)),
             switch_pause_minutes=_float(
@@ -215,13 +294,22 @@ class RoomBehavior:
 
 @dataclass
 class SensorOverride:
-    """Per motion sensor tweak inside a mode/room: switch it off or use another scene."""
+    """Per motion sensor tweak inside a mode/room: switch it off or tune its rules."""
 
     enabled: bool = True
     scene: str | None = None
+    off_minutes: float | None = None
+    max_lux: float | None = None
+    only_when_dark: bool | None = None
 
     def to_dict(self) -> dict[str, Any]:
-        return {"enabled": self.enabled, "scene": self.scene}
+        return {
+            "enabled": self.enabled,
+            "scene": self.scene,
+            "off_minutes": self.off_minutes,
+            "max_lux": self.max_lux,
+            "only_when_dark": self.only_when_dark,
+        }
 
     @classmethod
     def from_dict(cls, raw: Any) -> SensorOverride:
@@ -230,7 +318,58 @@ class SensorOverride:
         return cls(
             enabled=bool(raw.get("enabled", True)),
             scene=_optional_entity(raw.get("scene"), ("scene",)),
+            off_minutes=_optional_float(raw.get("off_minutes"), 0.0, 720.0),
+            max_lux=_optional_float(raw.get("max_lux"), 0.0, 100000.0),
+            only_when_dark=_optional_bool(raw.get("only_when_dark")),
         )
+
+
+@dataclass
+class SwitchOverride:
+    """Per wall switch / button tweak inside a mode/room."""
+
+    enabled: bool = True
+    action: str | None = None
+    scene: str | None = None
+    brightness_pct: int | None = None
+    pause_minutes: float | None = None
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "enabled": self.enabled,
+            "action": self.action,
+            "scene": self.scene,
+            "brightness_pct": self.brightness_pct,
+            "pause_minutes": self.pause_minutes,
+        }
+
+    @classmethod
+    def from_dict(cls, raw: Any) -> SwitchOverride:
+        if not isinstance(raw, dict):
+            return cls()
+        return cls(
+            enabled=bool(raw.get("enabled", True)),
+            action=_optional_choice(raw.get("action"), SWITCH_ACTIONS),
+            scene=_optional_entity(raw.get("scene"), ("scene",)),
+            brightness_pct=_optional_int(raw.get("brightness_pct"), 1, 100),
+            pause_minutes=_optional_float(raw.get("pause_minutes"), 0.0, 720.0),
+        )
+
+
+@dataclass
+class WindowOverride:
+    """Per window / door tweak inside a mode/room."""
+
+    action: str | None = None
+
+    def to_dict(self) -> dict[str, Any]:
+        return {"action": self.action}
+
+    @classmethod
+    def from_dict(cls, raw: Any) -> WindowOverride:
+        if not isinstance(raw, dict):
+            return cls()
+        return cls(action=_optional_choice(raw.get("action"), WINDOW_ACTIONS))
 
 
 @dataclass
@@ -246,6 +385,8 @@ class ModeRoomSettings:
     motion_scene: str | None = None
     switch_scene: str | None = None
     sensor_overrides: dict[str, SensorOverride] = field(default_factory=dict)
+    switch_overrides: dict[str, SwitchOverride] = field(default_factory=dict)
+    window_overrides: dict[str, WindowOverride] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -257,6 +398,8 @@ class ModeRoomSettings:
             "motion_scene": self.motion_scene,
             "switch_scene": self.switch_scene,
             "sensor_overrides": {k: v.to_dict() for k, v in self.sensor_overrides.items()},
+            "switch_overrides": {k: v.to_dict() for k, v in self.switch_overrides.items()},
+            "window_overrides": {k: v.to_dict() for k, v in self.window_overrides.items()},
         }
 
     @classmethod
@@ -269,6 +412,18 @@ class ModeRoomSettings:
             for eid, val in raw_over.items():
                 if isinstance(eid, str) and _domain(eid) in MOTION_DOMAINS:
                     overrides[eid.strip()] = SensorOverride.from_dict(val)
+        sw_overrides: dict[str, SwitchOverride] = {}
+        raw_sw = raw.get("switch_overrides")
+        if isinstance(raw_sw, dict):
+            for eid, val in raw_sw.items():
+                if isinstance(eid, str) and _domain(eid) in SWITCH_DOMAINS:
+                    sw_overrides[eid.strip()] = SwitchOverride.from_dict(val)
+        win_overrides: dict[str, WindowOverride] = {}
+        raw_win = raw.get("window_overrides")
+        if isinstance(raw_win, dict):
+            for eid, val in raw_win.items():
+                if isinstance(eid, str) and _domain(eid) in WINDOW_DOMAINS:
+                    win_overrides[eid.strip()] = WindowOverride.from_dict(val)
         items = raw.get("items")
         return cls(
             use_defaults=bool(raw.get("use_defaults", True)),
@@ -279,6 +434,8 @@ class ModeRoomSettings:
             motion_scene=_optional_entity(raw.get("motion_scene"), ("scene",)),
             switch_scene=_optional_entity(raw.get("switch_scene"), ("scene",)),
             sensor_overrides=overrides,
+            switch_overrides=sw_overrides,
+            window_overrides=win_overrides,
         )
 
 
