@@ -162,6 +162,27 @@ class TestEngineAndSnapshot(unittest.TestCase):
             hass.services.calls,
         )
 
+    def test_affected_entities_expands_scene_members_for_undo(self) -> None:
+        hass = FakeHass(
+            [
+                FakeState(
+                    "scene.terrasse",
+                    "2026-12-19",
+                    {"entity_id": ["light.terrasse_1", "switch.pergola", "light.spot"]},
+                ),
+                FakeState("light.spot", "on"),
+            ]
+        )
+        items = [
+            models.ProfileItem(entity_id="light.spot", state="on"),
+            models.ProfileItem(entity_id="scene.terrasse", state="activate"),
+            models.ProfileItem(entity_id="scene.unbekannt", state="activate"),
+        ]
+        self.assertEqual(
+            snapshot.affected_entities(hass, items),
+            ["light.spot", "light.terrasse_1", "switch.pergola"],
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

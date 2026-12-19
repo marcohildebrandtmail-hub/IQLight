@@ -360,6 +360,14 @@ class IQLightPanel extends HTMLElement {
     }
   }
 
+  connectedCallback() {
+    // Lovelace views and HA panels detach and re-attach elements; resubscribe so
+    // live updates keep working after the element comes back.
+    if (this._hass && !this._unsub && !this._connecting) {
+      this._connect();
+    }
+  }
+
   disconnectedCallback() {
     if (this._unsub) {
       this._unsub();
@@ -368,6 +376,7 @@ class IQLightPanel extends HTMLElement {
   }
 
   async _connect() {
+    this._connecting = true;
     try {
       const sub = await this._hass.connection.subscribeMessage(
         (msg) => {
@@ -376,6 +385,10 @@ class IQLightPanel extends HTMLElement {
         },
         { type: "iqlight/subscribe" }
       );
+      if (!this.isConnected) {
+        sub();
+        return;
+      }
       this._unsub = sub;
       this._state = await this._hass.callWS({ type: "iqlight/get" });
       this._catalog = await this._hass.callWS({ type: "iqlight/catalog" });
@@ -383,6 +396,8 @@ class IQLightPanel extends HTMLElement {
     } catch (err) {
       this._showToast(`Verbindungsfehler: ${err?.message || err}`, true);
       this._render();
+    } finally {
+      this._connecting = false;
     }
   }
 

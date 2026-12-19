@@ -193,6 +193,36 @@ def capture_live_items(
     return items
 
 
+_UNDO_DOMAINS = ("light", "switch", "select", "input_select")
+
+
+def affected_entities(hass: HomeAssistant, items: list[ProfileItem]) -> list[str]:
+    """Return all entities a profile will change, including the members of its scenes.
+
+    Scenes cannot be "undone" themselves, but their member entities (listed in the
+    scene's ``entity_id`` attribute) can be backed up and restored individually.
+    """
+    result: list[str] = []
+    seen: set[str] = set()
+
+    def _add(eid: str) -> None:
+        if eid not in seen and entity_domain(eid) in _UNDO_DOMAINS:
+            seen.add(eid)
+            result.append(eid)
+
+    for item in items:
+        if item.domain == "scene":
+            st = hass.states.get(item.entity_id)
+            members = st.attributes.get("entity_id") if st is not None else None
+            if isinstance(members, (list, tuple)):
+                for member in members:
+                    if isinstance(member, str):
+                        _add(member)
+        else:
+            _add(item.entity_id)
+    return result
+
+
 def build_catalog(hass: HomeAssistant) -> dict[str, Any]:
     """Return HA areas, lights, scenes, preset selects, and blocker input_booleans for the UI."""
     area_reg = ar.async_get(hass)

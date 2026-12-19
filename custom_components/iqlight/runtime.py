@@ -22,7 +22,7 @@ from .models import (
     UndoSnapshot,
     slugify_id,
 )
-from .snapshot import capture_live_items
+from .snapshot import affected_entities, capture_live_items
 from .store import IQLightStore
 
 _LOGGER = logging.getLogger(__name__)
@@ -40,6 +40,9 @@ class IQLightRuntime:
         self._repeat_task: asyncio.Task[None] | None = None
         self._auto_reset_unsub: CALLBACK_TYPE | None = None
         self.last_result: ExecutionResult | None = None
+        # Serialises profile switches so two quick clicks cannot interleave and leave
+        # lights and the stored active profile out of sync.
+        self._apply_lock = asyncio.Lock()
 
     @property
     def config(self) -> Configuration:
@@ -153,20 +156,34 @@ class IQLightRuntime:
         """Activate a profile by ID, optionally backing up affected entities first."""
         if profile_id not in self.config.profiles:
             raise ValueError(f"Unbekanntes Profil: {profile_id}")
+        async with self._apply_lock:
+            return await self._activate_locked(profile_id, transition)
+
+    async def _activate_locked(
+        self, profile_id: str, transition: float | None
+    ) -> ExecutionResult:
+        if profile_id not in self.config.profiles:
+            raise ValueError(f"Unbekanntes Profil: {profile_id}")
 
         self._cancel_repeat()
         profile = self.config.profiles[profile_id]
         previous_id = self.active_profile_id
 
-        # Capture undo backup of affected entities before applying items
+        # Capture undo backup of affected entities before applying items.
+        # Re-applying the already active profile keeps the existing backup, otherwise
+        # the backup would only contain the profile's own state and undo would do nothing.
         undo_snapshot: UndoSnapshot | None = None
         update_undo = False
-        if self.config.settings.auto_backup_before_activate and profile.items:
-            affected = [
-                item.entity_id
-                for item in profile.items
-                if item.domain in ("light", "switch", "select", "input_select")
-            ]
+        if (
+            self.config.settings.auto_backup_before_activate
+            and profile.items
+            and not (
+                previous_id == profile.id
+                and self.store.last_undo is not None
+                and self.store.last_undo.target_profile_id == profile.id
+            )
+        ):
+            affected = affected_entities(self.hass, profile.items)
             if affected:
                 prev_items = capture_live_items(
                     self.hass,
@@ -243,6 +260,10 @@ class IQLightRuntime:
 
     async def restore_previous(self, *, switch_to_normal: bool = False) -> ExecutionResult:
         """Restore the automatically captured UndoSnapshot."""
+        async with self._apply_lock:
+            return await self._restore_locked(switch_to_normal)
+
+    async def _restore_locked(self, switch_to_normal: bool) -> ExecutionResult:
         undo = self.store.last_undo
         if undo is None or not undo.items:
             raise ValueError("Kein vorheriger Zustand zum Wiederherstellen vorhanden")
