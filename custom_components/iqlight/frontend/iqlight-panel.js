@@ -1,0 +1,1106 @@
+/* IQLight 0.1.0 · native ES module sidebar panel · zero build step */
+import {
+  PRESET_COLORS,
+  PRESET_ICONS,
+  brightnessToPercent,
+  escapeHtml,
+  formatTimestamp,
+  groupItemsByArea,
+  itemSummary,
+  itemSwatchColor,
+  percentToBrightness,
+  profileStatsText,
+} from "./iqlight-utils.js?v=0.1.0";
+
+const PANEL_CSS = `
+:host {
+  display: block;
+  min-height: 100vh;
+  background: var(--primary-background-color, #111827);
+  color: var(--primary-text-color, #f3f4f6);
+  font-family: var(--paper-font-body1_-_font-family, system-ui, -apple-system, sans-serif);
+}
+* { box-sizing: border-box; }
+.wrap {
+  max-width: 1120px;
+  margin: 0 auto;
+  padding: 16px 16px 48px;
+}
+.topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 16px;
+}
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.brand-icon {
+  width: 38px;
+  height: 38px;
+  border-radius: 12px;
+  background: linear-gradient(135deg, #3b82f6, #8b5cf6);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #fff;
+}
+.brand h1 {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+.brand small {
+  color: var(--secondary-text-color, #9ca3af);
+  font-size: 12px;
+}
+.status-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 14px 16px;
+  border-radius: 14px;
+  background: var(--card-background-color, #1f2937);
+  border: 1px solid var(--divider-color, rgba(255,255,255,0.09));
+  border-left: 5px solid var(--accent, #10b981);
+  margin-bottom: 16px;
+}
+.status-main {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.status-title {
+  font-size: 16px;
+  font-weight: 700;
+}
+.status-sub {
+  font-size: 12px;
+  color: var(--secondary-text-color, #9ca3af);
+  margin-top: 2px;
+}
+.badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+}
+.badge-lock { background: rgba(245, 158, 11, 0.18); color: #f59e0b; }
+.badge-open { background: rgba(16, 185, 129, 0.18); color: #10b981; }
+.badge-info { background: rgba(59, 130, 246, 0.16); color: #60a5fa; }
+.tabs {
+  display: flex;
+  gap: 6px;
+  overflow-x: auto;
+  padding-bottom: 6px;
+  margin-bottom: 16px;
+  border-bottom: 1px solid var(--divider-color, rgba(255,255,255,0.09));
+}
+.tab {
+  appearance: none;
+  border: none;
+  background: transparent;
+  color: var(--secondary-text-color, #9ca3af);
+  padding: 9px 14px;
+  border-radius: 10px;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.tab:hover { background: rgba(128,128,128,0.12); color: var(--primary-text-color); }
+.tab.active {
+  background: var(--primary-color, #3b82f6);
+  color: #fff;
+}
+.grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(270px, 1fr));
+  gap: 14px;
+}
+.card {
+  background: var(--card-background-color, #1f2937);
+  border: 1px solid var(--divider-color, rgba(255,255,255,0.09));
+  border-radius: 14px;
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  position: relative;
+}
+.card.active-card {
+  border-color: var(--accent, #3b82f6);
+  box-shadow: 0 0 0 1px var(--accent, #3b82f6);
+}
+.card-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+.card-title-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.pill-icon {
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #fff;
+  flex-shrink: 0;
+}
+.card-name { font-size: 15px; font-weight: 700; }
+.card-desc {
+  font-size: 12px;
+  color: var(--secondary-text-color, #9ca3af);
+  line-height: 1.4;
+}
+.card-actions {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-top: auto;
+  padding-top: 6px;
+}
+.btn {
+  appearance: none;
+  border: 1px solid var(--divider-color, rgba(255,255,255,0.14));
+  background: transparent;
+  color: var(--primary-text-color);
+  padding: 8px 12px;
+  border-radius: 10px;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.btn:hover { background: rgba(128,128,128,0.14); }
+.btn-primary {
+  background: var(--primary-color, #3b82f6);
+  border-color: transparent;
+  color: #fff;
+}
+.btn-primary:hover { filter: brightness(1.08); background: var(--primary-color, #3b82f6); }
+.btn-danger { color: #ef4444; border-color: rgba(239,68,68,0.35); }
+.btn-danger:hover { background: rgba(239,68,68,0.12); }
+.btn-sm { padding: 6px 9px; font-size: 11px; }
+.section {
+  background: var(--card-background-color, #1f2937);
+  border: 1px solid var(--divider-color, rgba(255,255,255,0.09));
+  border-radius: 14px;
+  padding: 16px;
+  margin-bottom: 14px;
+}
+.section h2 {
+  margin: 0 0 12px;
+  font-size: 15px;
+  font-weight: 700;
+}
+.form-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 12px;
+}
+label.field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--secondary-text-color, #9ca3af);
+}
+input[type="text"], input[type="number"], select, textarea {
+  width: 100%;
+  padding: 9px 11px;
+  border-radius: 9px;
+  border: 1px solid var(--divider-color, rgba(255,255,255,0.16));
+  background: var(--primary-background-color, #111827);
+  color: var(--primary-text-color, #f3f4f6);
+  font-size: 13px;
+}
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.chip {
+  border: 1px solid var(--divider-color, rgba(255,255,255,0.16));
+  background: transparent;
+  color: var(--primary-text-color);
+  border-radius: 999px;
+  padding: 5px 11px;
+  font-size: 12px;
+  cursor: pointer;
+}
+.chip.selected {
+  background: var(--primary-color, #3b82f6);
+  border-color: transparent;
+  color: #fff;
+}
+.check-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  margin: 6px 0;
+  cursor: pointer;
+}
+.item-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 10px;
+  border-bottom: 1px solid var(--divider-color, rgba(255,255,255,0.07));
+  flex-wrap: wrap;
+}
+.item-row:last-child { border-bottom: none; }
+.item-left {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 180px;
+  flex: 1;
+}
+.swatch {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  border: 1px solid rgba(255,255,255,0.28);
+  flex-shrink: 0;
+}
+.item-meta { font-size: 11px; color: var(--secondary-text-color, #9ca3af); }
+.toast {
+  position: fixed;
+  right: 16px;
+  bottom: 16px;
+  z-index: 99;
+  padding: 10px 14px;
+  border-radius: 10px;
+  background: #111827;
+  color: #fff;
+  border: 1px solid rgba(255,255,255,0.16);
+  box-shadow: 0 8px 24px rgba(0,0,0,0.35);
+  font-size: 13px;
+}
+.toast.err { background: #7f1d1d; }
+.notice {
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: rgba(59,130,246,0.12);
+  border: 1px solid rgba(59,130,246,0.28);
+  font-size: 12px;
+  line-height: 1.45;
+  margin-bottom: 12px;
+}
+.swatch-picker { display: flex; gap: 6px; flex-wrap: wrap; }
+.color-dot {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  border: 2px solid transparent;
+  cursor: pointer;
+}
+.color-dot.selected { border-color: #fff; transform: scale(1.1); }
+`;
+
+class IQLightPanel extends HTMLElement {
+  constructor() {
+    super();
+    this.attachShadow({ mode: "open" });
+    this._hass = null;
+    this._unsub = null;
+    this._state = null;
+    this._catalog = null;
+    this._tab = "profiles";
+    this._toast = null;
+    this._toastTimer = null;
+
+    // Snapshot tab state
+    this._snapName = "";
+    this._snapIcon = "mdi:party-popper";
+    this._snapColor = "#8b5cf6";
+    this._snapDesc = "";
+    this._snapAreas = new Set();
+    this._snapIncludeOff = false;
+    this._snapIncludePresets = true;
+    this._snapSkipGroups = true;
+    this._snapLock = true;
+    this._snapPreview = null;
+
+    // Editor tab state
+    this._editProfile = null;
+    this._addEntityId = "";
+  }
+
+  set hass(hass) {
+    const first = !this._hass && hass;
+    this._hass = hass;
+    if (first) {
+      this._connect();
+    }
+  }
+
+  disconnectedCallback() {
+    if (this._unsub) {
+      this._unsub();
+      this._unsub = null;
+    }
+  }
+
+  async _connect() {
+    try {
+      const sub = await this._hass.connection.subscribeMessage(
+        (msg) => {
+          this._state = msg;
+          this._render();
+        },
+        { type: "iqlight/subscribe" }
+      );
+      this._unsub = sub;
+      this._state = await this._hass.callWS({ type: "iqlight/get" });
+      this._catalog = await this._hass.callWS({ type: "iqlight/catalog" });
+      this._render();
+    } catch (err) {
+      this._showToast(`Verbindungsfehler: ${err?.message || err}`, true);
+      this._render();
+    }
+  }
+
+  _showToast(message, isErr = false) {
+    this._toast = { message, isErr };
+    clearTimeout(this._toastTimer);
+    this._toastTimer = setTimeout(() => {
+      this._toast = null;
+      this._render();
+    }, 4200);
+    this._render();
+  }
+
+  async _activate(profileId) {
+    try {
+      const res = await this._hass.callWS({
+        type: "iqlight/profile/activate",
+        profile_id: profileId,
+      });
+      this._state = res.state;
+      const r = res.result;
+      const errNote = r.errors?.length ? ` (${r.errors.length} Hinweise)` : "";
+      this._showToast(`Profil aktiviert: ${r.applied} Elemente geschaltet${errNote}`);
+    } catch (err) {
+      this._showToast(`Fehler: ${err?.message || err}`, true);
+    }
+  }
+
+  async _undo() {
+    try {
+      const res = await this._hass.callWS({ type: "iqlight/undo", switch_to_normal: false });
+      this._state = res.state;
+      this._showToast(`Vorheriger Zustand wiederhergestellt (${res.result.applied} Elemente)`);
+    } catch (err) {
+      this._showToast(`Fehler beim Rückgängigmachen: ${err?.message || err}`, true);
+    }
+  }
+
+  async _loadPreview() {
+    try {
+      const res = await this._hass.callWS({
+        type: "iqlight/preview_capture",
+        areas: Array.from(this._snapAreas),
+        include_off: this._snapIncludeOff,
+        include_presets: this._snapIncludePresets,
+        skip_light_groups: this._snapSkipGroups,
+      });
+      this._snapPreview = res.items || [];
+      this._render();
+    } catch (err) {
+      this._showToast(`Vorschau fehlgeschlagen: ${err?.message || err}`, true);
+    }
+  }
+
+  async _saveSnapshot(overwriteProfileId = null) {
+    const name = overwriteProfileId
+      ? this._state.profiles.find((p) => p.id === overwriteProfileId)?.name || this._snapName
+      : this._snapName.trim();
+    if (!name) {
+      this._showToast("Bitte zuerst einen Profilnamen eingeben", true);
+      return;
+    }
+    try {
+      const payload = {
+        type: "iqlight/profile/capture",
+        name,
+        icon: this._snapIcon,
+        color: this._snapColor,
+        description: this._snapDesc,
+        areas: Array.from(this._snapAreas),
+        include_off: this._snapIncludeOff,
+        include_presets: this._snapIncludePresets,
+        skip_light_groups: this._snapSkipGroups,
+        lock_automations: this._snapLock,
+      };
+      if (overwriteProfileId) payload.profile_id = overwriteProfileId;
+      const res = await this._hass.callWS(payload);
+      this._state = res.state;
+      this._snapName = "";
+      this._snapDesc = "";
+      this._snapPreview = null;
+      this._tab = "profiles";
+      this._showToast(
+        `Profil „${res.profile.name}“ gespeichert (${res.profile.items.length} Elemente)`
+      );
+    } catch (err) {
+      this._showToast(`Speichern fehlgeschlagen: ${err?.message || err}`, true);
+    }
+  }
+
+  async _deleteProfile(profileId) {
+    const prof = this._state?.profiles?.find((p) => p.id === profileId);
+    if (!prof) return;
+    if (!window.confirm(`Profil „${prof.name}“ wirklich löschen?`)) return;
+    try {
+      const res = await this._hass.callWS({
+        type: "iqlight/profile/delete",
+        profile_id: profileId,
+      });
+      this._state = res.state;
+      if (this._editProfile?.id === profileId) this._editProfile = null;
+      this._showToast(`Profil „${prof.name}“ gelöscht`);
+    } catch (err) {
+      this._showToast(`Löschen fehlgeschlagen: ${err?.message || err}`, true);
+    }
+  }
+
+  _openEditor(profileId) {
+    const prof = this._state?.profiles?.find((p) => p.id === profileId);
+    if (!prof) return;
+    this._editProfile = JSON.parse(JSON.stringify(prof));
+    this._tab = "editor";
+    this._render();
+  }
+
+  async _saveEditor() {
+    if (!this._editProfile) return;
+    try {
+      const res = await this._hass.callWS({
+        type: "iqlight/profile/save",
+        profile: this._editProfile,
+      });
+      this._state = res.state;
+      this._editProfile = JSON.parse(JSON.stringify(res.profile));
+      this._showToast(`Profil „${res.profile.name}“ gespeichert`);
+    } catch (err) {
+      this._showToast(`Speichern fehlgeschlagen: ${err?.message || err}`, true);
+    }
+  }
+
+  async _saveSettings(formData) {
+    try {
+      const res = await this._hass.callWS({
+        type: "iqlight/settings/save",
+        settings: formData,
+      });
+      this._state = res.state;
+      this._showToast("Einstellungen gespeichert");
+    } catch (err) {
+      this._showToast(`Fehler: ${err?.message || err}`, true);
+    }
+  }
+
+  _renderProfilesTab() {
+    const profiles = this._state?.profiles || [];
+    const activeId = this._state?.active_profile_id;
+    return `
+      <div class="grid">
+        ${profiles
+          .map((p) => {
+            const isActive = p.id === activeId;
+            return `
+            <div class="card ${isActive ? "active-card" : ""}" style="--accent:${escapeHtml(p.color)}">
+              <div class="card-head">
+                <div class="card-title-row">
+                  <div class="pill-icon" style="background:${escapeHtml(p.color)}">
+                    <ha-icon icon="${escapeHtml(p.icon)}"></ha-icon>
+                  </div>
+                  <div>
+                    <div class="card-name">${escapeHtml(p.name)}</div>
+                    <div class="item-meta">${escapeHtml(profileStatsText(p))}</div>
+                  </div>
+                </div>
+                <span class="badge ${p.lock_automations ? "badge-lock" : "badge-open"}">
+                  ${p.lock_automations ? "Gesperrt" : "Automatik"}
+                </span>
+              </div>
+              ${p.description ? `<div class="card-desc">${escapeHtml(p.description)}</div>` : ""}
+              <div class="card-actions">
+                <button class="btn btn-primary" data-act="activate" data-id="${escapeHtml(p.id)}">
+                  <ha-icon icon="mdi:play"></ha-icon> ${isActive ? "Erneut anwenden" : "Aktivieren"}
+                </button>
+                <button class="btn btn-sm" data-act="edit" data-id="${escapeHtml(p.id)}">
+                  <ha-icon icon="mdi:pencil-outline"></ha-icon> Bearbeiten
+                </button>
+                ${
+                  !p.builtin
+                    ? `<button class="btn btn-sm btn-danger" data-act="delete" data-id="${escapeHtml(p.id)}">
+                        <ha-icon icon="mdi:delete-outline"></ha-icon>
+                       </button>`
+                    : ""
+                }
+              </div>
+            </div>`;
+          })
+          .join("")}
+      </div>
+    `;
+  }
+
+  _renderSnapshotTab() {
+    const areas = this._catalog?.areas || [];
+    const previewHtml =
+      this._snapPreview === null
+        ? `<div class="item-meta">Klicke auf „Vorschau laden“, um genau zu sehen, welche Lichter &amp; WLED-Presets aufgenommen werden.</div>`
+        : this._snapPreview.length === 0
+          ? `<div class="item-meta">Aktuell sind in den gewählten Bereichen keine passenden Lichter aktiv.</div>`
+          : groupItemsByArea(this._snapPreview, areas)
+              .map(
+                (g) => `
+                <div style="margin-top:10px;">
+                  <div style="font-size:12px;font-weight:700;margin-bottom:4px;opacity:0.8;">${escapeHtml(g.label)} (${g.items.length})</div>
+                  ${g.items
+                    .map(
+                      (item) => `
+                      <div class="item-row">
+                        <div class="item-left">
+                          <span class="swatch" style="background:${itemSwatchColor(item)}"></span>
+                          <div>
+                            <div style="font-size:13px;font-weight:600;">${escapeHtml(item.name || item.entity_id)}</div>
+                            <div class="item-meta">${escapeHtml(item.entity_id)}</div>
+                          </div>
+                        </div>
+                        <span class="badge badge-info">${escapeHtml(itemSummary(item))}</span>
+                      </div>`
+                    )
+                    .join("")}
+                </div>`
+              )
+              .join("");
+
+    return `
+      <div class="section">
+        <h2>Live-Snapshot als neues Profil speichern</h2>
+        <div class="notice">
+          Stelle dein Haus einfach live so ein, wie es dir gefällt (Hue, Shellys, WLED-Presets) – und speichere den Zustand hier mit einem Klick als Profil. Bestehende Automatisierungen werden dabei nicht verändert.
+        </div>
+        <div class="form-grid">
+          <label class="field">Profilname
+            <input type="text" id="snap-name" placeholder="z. B. Party, Halloween, Gemütlich" value="${escapeHtml(this._snapName)}" />
+          </label>
+          <label class="field">Kurzbeschreibung (optional)
+            <input type="text" id="snap-desc" placeholder="z. B. Besuch am Abend im EG + Terrasse" value="${escapeHtml(this._snapDesc)}" />
+          </label>
+          <label class="field">Symbol
+            <select id="snap-icon">
+              ${PRESET_ICONS.map(
+                (ic) =>
+                  `<option value="${ic}" ${this._snapIcon === ic ? "selected" : ""}>${ic.replace("mdi:", "")}</option>`
+              ).join("")}
+            </select>
+          </label>
+          <label class="field">Akzentfarbe
+            <div class="swatch-picker">
+              ${PRESET_COLORS.map(
+                (c) =>
+                  `<button type="button" class="color-dot ${this._snapColor === c ? "selected" : ""}" style="background:${c}" data-snap-color="${c}"></button>`
+              ).join("")}
+            </div>
+          </label>
+        </div>
+
+        <div style="margin-top:14px;">
+          <div style="font-size:12px;font-weight:600;color:var(--secondary-text-color);margin-bottom:6px;">
+            Bereiche filtern (nichts gewählt = ganzes Haus):
+          </div>
+          <div class="chips">
+            ${areas
+              .map(
+                (a) =>
+                  `<button type="button" class="chip ${this._snapAreas.has(a.area_id) ? "selected" : ""}" data-snap-area="${escapeHtml(a.area_id)}">${escapeHtml(a.name)}</button>`
+              )
+              .join("")}
+          </div>
+        </div>
+
+        <div style="margin-top:12px;">
+          <label class="check-row"><input type="checkbox" id="snap-lock" ${this._snapLock ? "checked" : ""} /> Automatik-Sperre aktivieren (<code>binary_sensor.iqlight_automatik_gesperrt = on</code>)</label>
+          <label class="check-row"><input type="checkbox" id="snap-presets" ${this._snapIncludePresets ? "checked" : ""} /> WLED-/Szenen-Voreinstellungen mit speichern</label>
+          <label class="check-row"><input type="checkbox" id="snap-off" ${this._snapIncludeOff ? "checked" : ""} /> Auch ausgeschaltete Lichter mit speichern (werden beim Aktivieren explizit ausgeschaltet)</label>
+          <label class="check-row"><input type="checkbox" id="snap-skip-groups" ${this._snapSkipGroups ? "checked" : ""} /> Hue-/Licht-Gruppen überspringen (Einzellichter bevorzugen)</label>
+        </div>
+
+        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:14px;">
+          <button class="btn" id="btn-snap-preview"><ha-icon icon="mdi:eye-outline"></ha-icon> Vorschau laden</button>
+          <button class="btn btn-primary" id="btn-snap-save"><ha-icon icon="mdi:content-save-outline"></ha-icon> Als Profil speichern</button>
+        </div>
+      </div>
+
+      <div class="section">
+        <h2>Snapshot-Vorschau ${this._snapPreview ? `(${this._snapPreview.length} Elemente)` : ""}</h2>
+        ${previewHtml}
+      </div>
+    `;
+  }
+
+  _renderEditorTab() {
+    if (!this._editProfile) {
+      return `
+        <div class="section">
+          <h2>Profil-Editor</h2>
+          <p class="card-desc">Wähle im Tab <b>Profile</b> ein Profil über „Bearbeiten“ aus, um Name, Einstellungen oder einzelne Lichter anzupassen.</p>
+        </div>`;
+    }
+    const p = this._editProfile;
+    const cat = this._catalog || { lights: [], scenes: [], presets: [], switches: [], blockers: [] };
+    const addOptions = [
+      ...cat.scenes.map((x) => ({ id: x.entity_id, label: `[Szene] ${x.name}` })),
+      ...cat.presets.map((x) => ({ id: x.entity_id, label: `[Preset] ${x.name}` })),
+      ...cat.lights.map((x) => ({ id: x.entity_id, label: `[Licht] ${x.name}` })),
+      ...cat.switches.map((x) => ({ id: x.entity_id, label: `[Schalter] ${x.name}` })),
+    ];
+
+    return `
+      <div class="section">
+        <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-bottom:12px;">
+          <h2 style="margin:0;">Profil bearbeiten: ${escapeHtml(p.name)}</h2>
+          <div style="display:flex;gap:8px;">
+            <button class="btn btn-primary" id="btn-edit-save"><ha-icon icon="mdi:content-save"></ha-icon> Speichern</button>
+            <button class="btn" id="btn-edit-back">Zurück</button>
+          </div>
+        </div>
+        <div class="form-grid">
+          <label class="field">Name
+            <input type="text" id="ed-name" value="${escapeHtml(p.name)}" />
+          </label>
+          <label class="field">Beschreibung
+            <input type="text" id="ed-desc" value="${escapeHtml(p.description || "")}" />
+          </label>
+          <label class="field">Symbol
+            <select id="ed-icon">
+              ${PRESET_ICONS.map(
+                (ic) => `<option value="${ic}" ${p.icon === ic ? "selected" : ""}>${ic.replace("mdi:", "")}</option>`
+              ).join("")}
+            </select>
+          </label>
+          <label class="field">Übergangszeit (s)
+            <input type="number" id="ed-trans" min="0" max="60" step="0.5" value="${p.transition ?? 1}" />
+          </label>
+          <label class="field">Wiederholungen (z. B. 2× für langsame Geräte)
+            <input type="number" id="ed-repeat" min="1" max="3" step="1" value="${p.repeat_count ?? 1}" />
+          </label>
+          <label class="field">Auto-Reset Auslöser (optional, z. B. Im Bett)
+            <select id="ed-reset">
+              <option value="">Kein automatischer Reset</option>
+              ${cat.blockers
+                .map(
+                  (b) =>
+                    `<option value="${escapeHtml(b.entity_id)}" ${p.auto_reset_entity === b.entity_id ? "selected" : ""}>${escapeHtml(b.name)} (${escapeHtml(b.entity_id)})</option>`
+                )
+                .join("")}
+            </select>
+          </label>
+        </div>
+        ${
+          p.id !== "normal"
+            ? `<label class="check-row" style="margin-top:10px;"><input type="checkbox" id="ed-lock" ${p.lock_automations ? "checked" : ""} /> Automatik-Sperre aktivieren</label>`
+            : ""
+        }
+      </div>
+
+      <div class="section">
+        <h2>Elemente im Profil (${p.items.length})</h2>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px;">
+          <select id="ed-add-select" style="flex:1;min-width:220px;">
+            <option value="">Entität hinzufügen (Szene, Preset, Licht, Schalter)…</option>
+            ${addOptions
+              .map((o) => `<option value="${escapeHtml(o.id)}">${escapeHtml(o.label)}</option>`)
+              .join("")}
+          </select>
+          <button class="btn" id="btn-ed-add"><ha-icon icon="mdi:plus"></ha-icon> Hinzufügen</button>
+        </div>
+        ${
+          p.items.length === 0
+            ? `<div class="item-meta">Noch keine Elemente in diesem Profil.</div>`
+            : p.items
+                .map((item, idx) => {
+                  const pct = brightnessToPercent(item.brightness);
+                  const isLight = item.entity_id.startsWith("light.");
+                  const isSelect =
+                    item.entity_id.startsWith("select.") ||
+                    item.entity_id.startsWith("input_select.");
+                  const presetMeta = isSelect
+                    ? cat.presets.find((pr) => pr.entity_id === item.entity_id)
+                    : null;
+                  return `
+                  <div class="item-row">
+                    <div class="item-left">
+                      <span class="swatch" style="background:${itemSwatchColor(item)}"></span>
+                      <div>
+                        <div style="font-size:13px;font-weight:600;">${escapeHtml(item.name || item.entity_id)}</div>
+                        <div class="item-meta">${escapeHtml(item.entity_id)} · ${escapeHtml(itemSummary(item))}</div>
+                      </div>
+                    </div>
+                    <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                      ${
+                        isLight || item.entity_id.startsWith("switch.")
+                          ? `<button class="btn btn-sm" data-ed-toggle="${idx}">${item.state === "on" ? "An" : "Aus"}</button>`
+                          : ""
+                      }
+                      ${
+                        isLight && item.state === "on"
+                          ? `<input type="number" min="1" max="100" value="${pct ?? 100}" style="width:74px;" data-ed-bri="${idx}" title="Helligkeit %" />`
+                          : ""
+                      }
+                      ${
+                        isSelect && presetMeta?.options?.length
+                          ? `<select style="width:160px;" data-ed-opt="${idx}">
+                              ${presetMeta.options
+                                .map(
+                                  (opt) =>
+                                    `<option value="${escapeHtml(opt)}" ${item.option === opt ? "selected" : ""}>${escapeHtml(opt)}</option>`
+                                )
+                                .join("")}
+                             </select>`
+                          : ""
+                      }
+                      <button class="btn btn-sm btn-danger" data-ed-del="${idx}"><ha-icon icon="mdi:close"></ha-icon></button>
+                    </div>
+                  </div>`;
+                })
+                .join("")
+        }
+      </div>
+    `;
+  }
+
+  _renderSettingsTab() {
+    const s = this._state?.settings || {};
+    const blockers = this._catalog?.blockers || [];
+    const selectedBlockers = new Set(s.global_sync_blockers || []);
+
+    return `
+      <div class="section">
+        <h2>Globale Einstellungen (non-intrusiv)</h2>
+        <div class="notice">
+          IQLight greift von sich aus <b>nicht</b> in deine bestehenden Automatisierungen ein. Erst wenn du hier explizit die Blocker-Synchronisation aktivierst oder später Automationen auf <code>binary_sensor.iqlight_automatik_gesperrt</code> umstellst, werden Sperren weitergegeben.
+        </div>
+        <div class="form-grid">
+          <label class="field">Standard-Übergangszeit (Sekunden)
+            <input type="number" id="set-trans" min="0" max="60" step="0.5" value="${s.default_transition ?? 1}" />
+          </label>
+          <label class="field">Standard Auto-Reset (z. B. Im Bett)
+            <select id="set-reset">
+              <option value="">Aus</option>
+              ${blockers
+                .map(
+                  (b) =>
+                    `<option value="${escapeHtml(b.entity_id)}" ${s.default_auto_reset_entity === b.entity_id ? "selected" : ""}>${escapeHtml(b.name)} (${escapeHtml(b.entity_id)})</option>`
+                )
+                .join("")}
+            </select>
+          </label>
+        </div>
+        <div style="margin-top:10px;">
+          <label class="check-row"><input type="checkbox" id="set-backup" ${s.auto_backup_before_activate !== false ? "checked" : ""} /> Vor jedem Profilwechsel automatisch Undo-Backup sichern</label>
+          <label class="check-row"><input type="checkbox" id="set-sync-en" ${s.sync_blockers_enabled ? "checked" : ""} /> Optional: Externe Blocker-Helfer synchronisieren (Standard: AUS)</label>
+        </div>
+        ${
+          s.sync_blockers_enabled
+            ? `<div style="margin-top:10px;">
+                <div style="font-size:12px;font-weight:600;margin-bottom:6px;">Welche <code>input_boolean</code>-Helfer sollen bei gesperrten Profilen mitgeschaltet werden?</div>
+                <div class="chips">
+                  ${blockers
+                    .filter((b) => /party|block|sperr|licht|besuch/i.test(b.entity_id + b.name))
+                    .map(
+                      (b) =>
+                        `<button type="button" class="chip ${selectedBlockers.has(b.entity_id) ? "selected" : ""}" data-sync-blocker="${escapeHtml(b.entity_id)}">${escapeHtml(b.name)}</button>`
+                    )
+                    .join("")}
+                </div>
+               </div>`
+            : ""
+        }
+        <div style="margin-top:14px;">
+          <button class="btn btn-primary" id="btn-set-save"><ha-icon icon="mdi:content-save"></ha-icon> Einstellungen speichern</button>
+        </div>
+      </div>
+
+      <div class="section">
+        <h2>IQLight Entitäten in Home Assistant</h2>
+        <div class="item-row"><div><b>select.iqlight_profil</b><div class="item-meta">Aktives Profil per Dropdown oder Automation umschalten</div></div></div>
+        <div class="item-row"><div><b>binary_sensor.iqlight_automatik_gesperrt</b><div class="item-meta">AN, wenn das aktive Profil Bewegungs-/Automatiklicht sperrt</div></div></div>
+        <div class="item-row"><div><b>sensor.iqlight_aktives_profil</b><div class="item-meta">Status-Sensor mit Profilname, Elementanzahl &amp; gesperrten Bereichen</div></div></div>
+        <div class="item-row"><div><b>switch.iqlight_freies_design</b><div class="item-meta">1-Klick-Schalter für „Freies Design“ ohne Lichtänderung</div></div></div>
+      </div>
+    `;
+  }
+
+  _render() {
+    const st = this._state;
+    if (!st) {
+      this.shadowRoot.innerHTML = `<style>${PANEL_CSS}</style><div class="wrap"><div class="section">IQLight wird geladen…</div></div>`;
+      return;
+    }
+
+    const bodyHtml =
+      this._tab === "profiles"
+        ? this._renderProfilesTab()
+        : this._tab === "snapshot"
+          ? this._renderSnapshotTab()
+          : this._tab === "editor"
+            ? this._renderEditorTab()
+            : this._renderSettingsTab();
+
+    this.shadowRoot.innerHTML = `
+      <style>${PANEL_CSS}</style>
+      <div class="wrap">
+        <div class="topbar">
+          <div class="brand">
+            <div class="brand-icon"><ha-icon icon="mdi:lightbulb-group"></ha-icon></div>
+            <div>
+              <h1>IQLight</h1>
+              <small>Lichtprofile &amp; Live-Snapshots · v${escapeHtml(st.version)}</small>
+            </div>
+          </div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            ${
+              st.undo_available
+                ? `<button class="btn" id="btn-undo"><ha-icon icon="mdi:undo"></ha-icon> Rückgängig</button>`
+                : ""
+            }
+            ${
+              st.active_profile_id !== "normal"
+                ? `<button class="btn btn-primary" id="btn-normal"><ha-icon icon="mdi:brightness-auto"></ha-icon> Zurück auf Normal</button>`
+                : ""
+            }
+          </div>
+        </div>
+
+        <div class="status-banner" style="--accent:${escapeHtml(st.active_profile_color || "#10b981")}">
+          <div class="status-main">
+            <div class="pill-icon" style="background:${escapeHtml(st.active_profile_color || "#10b981")}">
+              <ha-icon icon="${escapeHtml(st.active_profile_icon || "mdi:brightness-auto")}"></ha-icon>
+            </div>
+            <div>
+              <div class="status-title">Aktiv: ${escapeHtml(st.active_profile_name)}</div>
+              <div class="status-sub">Zuletzt geschaltet: ${formatTimestamp(st.last_applied_at)}</div>
+            </div>
+          </div>
+          <span class="badge ${st.automations_locked ? "badge-lock" : "badge-open"}">
+            <ha-icon icon="${st.automations_locked ? "mdi:lock" : "mdi:lock-open-variant-outline"}" style="--mdc-icon-size:14px;"></ha-icon>
+            ${st.automations_locked ? "Automatik gesperrt" : "Automatik aktiv"}
+          </span>
+        </div>
+
+        <div class="tabs">
+          <button class="tab ${this._tab === "profiles" ? "active" : ""}" data-tab="profiles"><ha-icon icon="mdi:view-grid-outline"></ha-icon> Profile (${st.profiles.length})</button>
+          <button class="tab ${this._tab === "snapshot" ? "active" : ""}" data-tab="snapshot"><ha-icon icon="mdi:camera-outline"></ha-icon> Live-Snapshot</button>
+          <button class="tab ${this._tab === "editor" ? "active" : ""}" data-tab="editor"><ha-icon icon="mdi:tune"></ha-icon> Editor</button>
+          <button class="tab ${this._tab === "settings" ? "active" : ""}" data-tab="settings"><ha-icon icon="mdi:cog-outline"></ha-icon> Einstellungen</button>
+        </div>
+
+        ${bodyHtml}
+      </div>
+      ${this._toast ? `<div class="toast ${this._toast.isErr ? "err" : ""}">${escapeHtml(this._toast.message)}</div>` : ""}
+    `;
+
+    this._bindEvents();
+  }
+
+  _bindEvents() {
+    const r = this.shadowRoot;
+    r.querySelectorAll("[data-tab]").forEach((el) =>
+      el.addEventListener("click", () => {
+        this._tab = el.dataset.tab;
+        this._render();
+      })
+    );
+
+    r.getElementById("btn-undo")?.addEventListener("click", () => this._undo());
+    r.getElementById("btn-normal")?.addEventListener("click", () => this._activate("normal"));
+
+    r.querySelectorAll("[data-act='activate']").forEach((el) =>
+      el.addEventListener("click", () => this._activate(el.dataset.id))
+    );
+    r.querySelectorAll("[data-act='edit']").forEach((el) =>
+      el.addEventListener("click", () => this._openEditor(el.dataset.id))
+    );
+    r.querySelectorAll("[data-act='delete']").forEach((el) =>
+      el.addEventListener("click", () => this._deleteProfile(el.dataset.id))
+    );
+
+    // Snapshot tab bindings
+    r.getElementById("snap-name")?.addEventListener("input", (e) => {
+      this._snapName = e.target.value;
+    });
+    r.getElementById("snap-desc")?.addEventListener("input", (e) => {
+      this._snapDesc = e.target.value;
+    });
+    r.getElementById("snap-icon")?.addEventListener("change", (e) => {
+      this._snapIcon = e.target.value;
+    });
+    r.querySelectorAll("[data-snap-color]").forEach((el) =>
+      el.addEventListener("click", () => {
+        this._snapColor = el.dataset.snapColor;
+        this._render();
+      })
+    );
+    r.querySelectorAll("[data-snap-area]").forEach((el) =>
+      el.addEventListener("click", () => {
+        const aid = el.dataset.snapArea;
+        if (this._snapAreas.has(aid)) this._snapAreas.delete(aid);
+        else this._snapAreas.add(aid);
+        this._render();
+      })
+    );
+    r.getElementById("snap-lock")?.addEventListener("change", (e) => {
+      this._snapLock = e.target.checked;
+    });
+    r.getElementById("snap-presets")?.addEventListener("change", (e) => {
+      this._snapIncludePresets = e.target.checked;
+    });
+    r.getElementById("snap-off")?.addEventListener("change", (e) => {
+      this._snapIncludeOff = e.target.checked;
+    });
+    r.getElementById("snap-skip-groups")?.addEventListener("change", (e) => {
+      this._snapSkipGroups = e.target.checked;
+    });
+    r.getElementById("btn-snap-preview")?.addEventListener("click", () => this._loadPreview());
+    r.getElementById("btn-snap-save")?.addEventListener("click", () => this._saveSnapshot());
+
+    // Editor tab bindings
+    if (this._editProfile && this._tab === "editor") {
+      r.getElementById("ed-name")?.addEventListener("input", (e) => {
+        this._editProfile.name = e.target.value;
+      });
+      r.getElementById("ed-desc")?.addEventListener("input", (e) => {
+        this._editProfile.description = e.target.value;
+      });
+      r.getElementById("ed-icon")?.addEventListener("change", (e) => {
+        this._editProfile.icon = e.target.value;
+      });
+      r.getElementById("ed-trans")?.addEventListener("input", (e) => {
+        this._editProfile.transition = Number(e.target.value || 0);
+      });
+      r.getElementById("ed-repeat")?.addEventListener("input", (e) => {
+        this._editProfile.repeat_count = Math.max(1, Math.min(3, Number(e.target.value || 1)));
+      });
+      r.getElementById("ed-reset")?.addEventListener("change", (e) => {
+        this._editProfile.auto_reset_entity = e.target.value || null;
+      });
+      r.getElementById("ed-lock")?.addEventListener("change", (e) => {
+        this._editProfile.lock_automations = e.target.checked;
+      });
+      r.getElementById("btn-edit-save")?.addEventListener("click", () => this._saveEditor());
+      r.getElementById("btn-edit-back")?.addEventListener("click", () => {
+        this._tab = "profiles";
+        this._render();
+      });
+      r.getElementById("btn-ed-add")?.addEventListener("click", () => {
+        const sel = r.getElementById("ed-add-select");
+        const eid = sel?.value;
+        if (!eid) return;
+        const dom = eid.split(".")[0];
+        const newItem = { entity_id: eid, state: dom === "scene" ? "activate" : dom.includes("select") ? "option" : "on" };
+        if (dom === "light") newItem.brightness = 200;
+        if (dom.includes("select")) {
+          const meta = this._catalog?.presets?.find((x) => x.entity_id === eid);
+          if (meta?.options?.length) newItem.option = meta.options[0];
+        }
+        this._editProfile.items.push(newItem);
+        this._render();
+      });
+      r.querySelectorAll("[data-ed-toggle]").forEach((el) =>
+        el.addEventListener("click", () => {
+          const i = Number(el.dataset.edToggle);
+          const item = this._editProfile.items[i];
+          if (item) {
+            item.state = item.state === "on" ? "off" : "on";
+            this._render();
+          }
+        })
+      );
+      r.querySelectorAll("[data-ed-bri]").forEach((el) =>
+        el.addEventListener("change", () => {
+          const i = Number(el.dataset.edBri);
+          const item = this._editProfile.items[i];
+          if (item) item.brightness = percentToBrightness(el.value);
+        })
+      );
+      r.querySelectorAll("[data-ed-opt]").forEach((el) =>
+        el.addEventListener("change", () => {
+          const i = Number(el.dataset.edOpt);
+          const item = this._editProfile.items[i];
+          if (item) item.option = el.value;
+        })
+      );
+      r.querySelectorAll("[data-ed-del]").forEach((el) =>
+        el.addEventListener("click", () => {
+          const i = Number(el.dataset.edDel);
+          this._editProfile.items.splice(i, 1);
+          this._render();
+        })
+      );
+    }
+
+    // Settings tab bindings
+    if (this._tab === "settings") {
+      const s = this._state.settings;
+      r.getElementById("set-sync-en")?.addEventListener("change", (e) => {
+        s.sync_blockers_enabled = e.target.checked;
+        this._render();
+      });
+      r.querySelectorAll("[data-sync-blocker]").forEach((el) =>
+        el.addEventListener("click", () => {
+          const eid = el.dataset.syncBlocker;
+          const list = new Set(s.global_sync_blockers || []);
+          if (list.has(eid)) list.delete(eid);
+          else list.add(eid);
+          s.global_sync_blockers = Array.from(list);
+          this._render();
+        })
+      );
+      r.getElementById("btn-set-save")?.addEventListener("click", () => {
+        const next = {
+          default_transition: Number(r.getElementById("set-trans")?.value || 1),
+          auto_backup_before_activate: Boolean(r.getElementById("set-backup")?.checked),
+          sync_blockers_enabled: Boolean(r.getElementById("set-sync-en")?.checked),
+          global_sync_blockers: s.global_sync_blockers || [],
+          default_auto_reset_entity: r.getElementById("set-reset")?.value || null,
+        };
+        this._saveSettings(next);
+      });
+    }
+  }
+}
+
+if (!customElements.get("iqlight-panel")) {
+  customElements.define("iqlight-panel", IQLightPanel);
+}

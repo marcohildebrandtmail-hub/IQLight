@@ -1,0 +1,77 @@
+activate_profile:
+  name: Profil aktivieren
+  description: Aktiviert ein gespeichertes IQLight-Lichtprofil inklusive Sperr-Status.
+  fields:
+    profile_id:
+      name: Profil-ID
+      description: Die ID des Profils (z. B. normal, free_design oder ein eigenes Profil).
+      required: true
+      selector:
+        text:
+    transition:
+      name: Übergangszeit (Sekunden)
+      description: Optionale Überblendzeit für Lichter.
+      required: false
+      selector:
+        number:
+          min: 0
+          max: 30
+          step: 0.5
+          unit_of_measurement: s
+
+capture_profile:
+  name: Live-Snapshot als Profil speichern
+  description: Nimmt den aktuellen Zustand der ausgewählten Räume oder Entitäten als Profil auf.
+  fields:
+    name:
+      name: Profilname
+      description: Anzeigename für das neue oder aktualisierte Profil.
+      required: true
+      selector:
+        text:
+    profile_id:
+      name: Profil-ID (optional)
+      description: Wenn angegeben, wird dieses bestehende Profil überschrieben.
+      required: false
+      selector:
+        text:
+    areas:
+      name: Bereiche / Räume
+      description: Liste von HA-Bereichs-IDs (leer = alle Bereiche).
+      required: false
+      selector:
+        area:
+          multiple: true
+    include_off:
+      name: Ausgeschaltete Lichter mit speichern
+      description: Speichert auch ausgeschaltete Lichter, damit sie beim Aktivieren gezielt ausgeschaltet werden.
+      default: false
+      selector:
+        boolean:
+    include_presets:
+      name: WLED-Voreinstellungen mit speichern
+      description: Speichert aktive WLED-/Preset-Auswahlfelder (select.*_voreinstellung).
+      default: true
+      selector:
+        boolean:
+    lock_automations:
+      name: Licht-Automatik sperren
+      description: Markiert IQLight Automatik gesperrt als aktiv, solange das Profil läuft.
+      default: true
+      selector:
+        boolean:
+
+reset_normal:
+  name: Zurück auf Normal
+  description: Schaltet auf das Normal-Profil zurück und hebt die Automatik-Sperre auf.
+  fields:
+    restore_previous:
+      name: Vorherigen Zustand wiederherstellen
+      description: Stellt optional den automatisch gesicherten Lichtzustand vor dem letzten Profilwechsel wieder her.
+      default: false
+      selector:
+        boolean:
+
+restore_previous:
+  name: Vorherigen Zustand wiederherstellen
+  description: Stellt den automatisch gesicherten Lichtzustand vor der letzten Profil-Aktivierung wieder her.

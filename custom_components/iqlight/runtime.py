@@ -1,0 +1,413 @@
+"""Central runtime coordinator for IQLight."""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import time
+from collections.abc import Callable
+from typing import Any
+
+from homeassistant.config_entries import ConfigEntry
+from homeassistant.core import CALLBACK_TYPE, Event, HomeAssistant, callback
+from homeassistant.helpers.event import async_track_state_change_event
+
+from .const import FREE_DESIGN_PROFILE_ID, NORMAL_PROFILE_ID, VERSION
+from .engine import apply_items, sync_external_blockers
+from .models import (
+    Configuration,
+    ExecutionResult,
+    GlobalSettings,
+    LightProfile,
+    UndoSnapshot,
+    slugify_id,
+)
+from .snapshot import capture_live_items
+from .store import IQLightStore
+
+_LOGGER = logging.getLogger(__name__)
+
+
+class IQLightRuntime:
+    """Manages IQLight state, profile execution, snapshots, and subscribers."""
+
+    def __init__(self, hass: HomeAssistant, entry: ConfigEntry) -> None:
+        self.hass = hass
+        self.entry = entry
+        self.store = IQLightStore(hass)
+        self.stopped = False
+        self._listeners: list[Callable[[], None]] = []
+        self._repeat_task: asyncio.Task[None] | None = None
+        self._auto_reset_unsub: CALLBACK_TYPE | None = None
+        self.last_result: ExecutionResult | None = None
+
+    @property
+    def config(self) -> Configuration:
+        return self.store.config
+
+    @property
+    def active_profile_id(self) -> str:
+        return self.store.active_profile_id
+
+    @property
+    def active_profile(self) -> LightProfile:
+        return self.config.profiles.get(
+            self.active_profile_id, self.config.profiles[NORMAL_PROFILE_ID]
+        )
+
+    @property
+    def automations_locked(self) -> bool:
+        return bool(self.active_profile.lock_automations)
+
+    async def start(self) -> None:
+        await self.store.async_load()
+        self._refresh_auto_reset_listener()
+
+    async def stop(self) -> None:
+        self.stopped = True
+        self._cancel_repeat()
+        self._clear_auto_reset_listener()
+        self._listeners.clear()
+
+    def subscribe(self, listener: Callable[[], None]) -> Callable[[], None]:
+        self._listeners.append(listener)
+
+        def _unsub() -> None:
+            if listener in self._listeners:
+                self._listeners.remove(listener)
+
+        return _unsub
+
+    def publish(self) -> None:
+        for listener in list(self._listeners):
+            try:
+                listener()
+            except Exception as err:  # noqa: BLE001
+                _LOGGER.debug("IQLight subscriber error: %s", err)
+
+    def _cancel_repeat(self) -> None:
+        if self._repeat_task is not None and not self._repeat_task.done():
+            self._repeat_task.cancel()
+        self._repeat_task = None
+
+    def _clear_auto_reset_listener(self) -> None:
+        if self._auto_reset_unsub is not None:
+            self._auto_reset_unsub()
+            self._auto_reset_unsub = None
+
+    def _refresh_auto_reset_listener(self) -> None:
+        self._clear_auto_reset_listener()
+        profile = self.active_profile
+        if profile.id == NORMAL_PROFILE_ID:
+            return
+        reset_entity = profile.auto_reset_entity or self.config.settings.default_auto_reset_entity
+        if not reset_entity:
+            return
+        target_state = profile.auto_reset_state or "on"
+
+        @callback
+        def _on_state_change(event: Event) -> None:
+            new_state = event.data.get("new_state")
+            if new_state is not None and str(new_state.state) == target_state:
+                self.hass.async_create_task(self.reset_normal(restore_previous=False))
+
+        self._auto_reset_unsub = async_track_state_change_event(
+            self.hass, [reset_entity], _on_state_change
+        )
+
+    def snapshot(self) -> dict[str, Any]:
+        """Return full JSON-serializable state for frontend and entities."""
+        active = self.active_profile
+        undo = self.store.last_undo
+        return {
+            "version": VERSION,
+            "active_profile_id": active.id,
+            "active_profile_name": active.name,
+            "active_profile_icon": active.icon,
+            "active_profile_color": active.color,
+            "automations_locked": active.lock_automations,
+            "locked_areas": list(active.locked_areas),
+            "last_applied_at": self.store.last_applied_at,
+            "last_result": self.last_result.to_dict() if self.last_result else None,
+            "undo_available": undo is not None and len(undo.items) > 0,
+            "undo_meta": (
+                {
+                    "captured_at": undo.captured_at,
+                    "previous_profile_id": undo.previous_profile_id,
+                    "target_profile_id": undo.target_profile_id,
+                    "item_count": len(undo.items),
+                }
+                if undo is not None
+                else None
+            ),
+            "profiles": [p.to_dict() for p in self.config.ordered_profiles()],
+            "settings": self.config.settings.to_dict(),
+        }
+
+    async def activate_profile(
+        self,
+        profile_id: str,
+        *,
+        transition: float | None = None,
+    ) -> ExecutionResult:
+        """Activate a profile by ID, optionally backing up affected entities first."""
+        if profile_id not in self.config.profiles:
+            raise ValueError(f"Unbekanntes Profil: {profile_id}")
+
+        self._cancel_repeat()
+        profile = self.config.profiles[profile_id]
+        previous_id = self.active_profile_id
+
+        # Capture undo backup of affected entities before applying items
+        undo_snapshot: UndoSnapshot | None = None
+        update_undo = False
+        if self.config.settings.auto_backup_before_activate and profile.items:
+            affected = [
+                item.entity_id
+                for item in profile.items
+                if item.domain in ("light", "switch", "select", "input_select")
+            ]
+            if affected:
+                prev_items = capture_live_items(
+                    self.hass,
+                    entities=affected,
+                    include_off=True,
+                    include_presets=True,
+                    skip_light_groups=False,
+                )
+                undo_snapshot = UndoSnapshot(
+                    captured_at=time.time(),
+                    previous_profile_id=previous_id,
+                    target_profile_id=profile.id,
+                    items=prev_items,
+                )
+                update_undo = True
+
+        # Sync external blockers ONLY if explicitly enabled by user
+        blocker_errors = await sync_external_blockers(
+            self.hass, profile, self.config.settings
+        )
+
+        use_transition = (
+            transition if transition is not None else profile.transition
+        )
+        result = await apply_items(
+            self.hass,
+            profile.id,
+            profile.items,
+            transition=use_transition,
+            switch_settle_seconds=profile.switch_settle_seconds,
+        )
+        result.errors.extend(blocker_errors)
+        self.last_result = result
+
+        await self.store.async_save(
+            active_profile_id=profile.id,
+            last_applied_at=result.timestamp,
+            last_undo=undo_snapshot,
+            update_undo=update_undo,
+        )
+        self._refresh_auto_reset_listener()
+        self.publish()
+
+        # Schedule optional repeat passes (e.g. for power-up devices like Pergola/WLED)
+        if profile.repeat_count > 1 and profile.items:
+            self._repeat_task = self.hass.async_create_task(
+                self._run_repeats(profile, use_transition)
+            )
+
+        return result
+
+    async def _run_repeats(self, profile: LightProfile, transition: float) -> None:
+        try:
+            for _ in range(profile.repeat_count - 1):
+                await asyncio.sleep(profile.repeat_delay_seconds)
+                if self.stopped or self.active_profile_id != profile.id:
+                    return
+                await apply_items(
+                    self.hass,
+                    profile.id,
+                    profile.items,
+                    transition=transition,
+                    switch_settle_seconds=0.0,
+                )
+        except asyncio.CancelledError:
+            return
+
+    async def reset_normal(self, *, restore_previous: bool = False) -> ExecutionResult:
+        """Switch back to Normal / Automatik profile."""
+        if restore_previous and self.store.last_undo is not None:
+            await self.restore_previous(switch_to_normal=True)
+            return self.last_result or ExecutionResult(profile_id=NORMAL_PROFILE_ID)
+        return await self.activate_profile(NORMAL_PROFILE_ID)
+
+    async def restore_previous(self, *, switch_to_normal: bool = False) -> ExecutionResult:
+        """Restore the automatically captured UndoSnapshot."""
+        undo = self.store.last_undo
+        if undo is None or not undo.items:
+            raise ValueError("Kein vorheriger Zustand zum Wiederherstellen vorhanden")
+
+        self._cancel_repeat()
+        target_id = (
+            NORMAL_PROFILE_ID
+            if switch_to_normal
+            else (
+                undo.previous_profile_id
+                if undo.previous_profile_id in self.config.profiles
+                else NORMAL_PROFILE_ID
+            )
+        )
+        target_profile = self.config.profiles[target_id]
+        blocker_errors = await sync_external_blockers(
+            self.hass, target_profile, self.config.settings
+        )
+        result = await apply_items(
+            self.hass,
+            target_id,
+            undo.items,
+            transition=self.config.settings.default_transition,
+            switch_settle_seconds=1.0,
+        )
+        result.errors.extend(blocker_errors)
+        self.last_result = result
+        await self.store.async_save(
+            active_profile_id=target_id,
+            last_applied_at=result.timestamp,
+        )
+        self._refresh_auto_reset_listener()
+        self.publish()
+        return result
+
+    async def capture_profile(
+        self,
+        *,
+        name: str,
+        profile_id: str | None = None,
+        icon: str = "mdi:lightbulb-group",
+        color: str = "#3b82f6",
+        description: str = "",
+        areas: list[str] | None = None,
+        entities: list[str] | None = None,
+        include_off: bool = False,
+        include_presets: bool = True,
+        skip_light_groups: bool = True,
+        lock_automations: bool = True,
+        locked_areas: list[str] | None = None,
+    ) -> LightProfile:
+        """Capture live HA lighting state and save as a new or updated profile."""
+        clean_name = name.strip()
+        if not clean_name:
+            raise ValueError("Profilname darf nicht leer sein")
+
+        items = capture_live_items(
+            self.hass,
+            areas=areas,
+            entities=entities,
+            include_off=include_off,
+            include_presets=include_presets,
+            skip_light_groups=skip_light_groups,
+        )
+
+        pid = (profile_id or "").strip()
+        if pid and pid in self.config.profiles:
+            existing = self.config.profiles[pid]
+            if pid == NORMAL_PROFILE_ID:
+                raise ValueError(
+                    "Das Normal-Profil kann nicht mit einem Snapshot überschrieben werden"
+                )
+            updated = LightProfile.from_dict(
+                {
+                    **existing.to_dict(),
+                    "name": clean_name,
+                    "icon": icon or existing.icon,
+                    "color": color or existing.color,
+                    "description": description if description != "" else existing.description,
+                    "lock_automations": lock_automations,
+                    "locked_areas": (
+                        list(locked_areas) if locked_areas is not None else existing.locked_areas
+                    ),
+                    "items": [i.to_dict() for i in items],
+                    "updated_at": time.time(),
+                }
+            )
+            self.config.profiles[pid] = updated
+            saved = updated
+        else:
+            base_id = pid or slugify_id(clean_name)
+            unique_id = base_id
+            suffix = 2
+            while unique_id in self.config.profiles:
+                unique_id = f"{base_id}_{suffix}"
+                suffix += 1
+            created = LightProfile.from_dict(
+                {
+                    "id": unique_id,
+                    "name": clean_name,
+                    "icon": icon,
+                    "color": color,
+                    "description": description,
+                    "builtin": False,
+                    "lock_automations": lock_automations,
+                    "locked_areas": list(locked_areas or []),
+                    "items": [i.to_dict() for i in items],
+                    "transition": self.config.settings.default_transition,
+                    "sort_order": 50 + len(self.config.profiles) * 5,
+                    "updated_at": time.time(),
+                }
+            )
+            self.config.profiles[created.id] = created
+            saved = created
+
+        await self.store.async_save(config=self.config)
+        self.publish()
+        return saved
+
+    async def save_profile(self, raw_profile: dict[str, Any]) -> LightProfile:
+        """Create or update a profile directly from structured data."""
+        pid = str(raw_profile.get("id", "")).strip()
+        if not pid:
+            base_id = slugify_id(str(raw_profile.get("name", "profil")))
+            pid = base_id
+            suffix = 2
+            while pid in self.config.profiles:
+                pid = f"{base_id}_{suffix}"
+                suffix += 1
+            raw_profile = {**raw_profile, "id": pid}
+
+        if pid in (NORMAL_PROFILE_ID, FREE_DESIGN_PROFILE_ID):
+            raw_profile = {**raw_profile, "builtin": True}
+        if pid == NORMAL_PROFILE_ID:
+            raw_profile = {**raw_profile, "lock_automations": False}
+
+        raw_profile = {**raw_profile, "updated_at": time.time()}
+        profile = LightProfile.from_dict(raw_profile)
+        self.config.profiles[profile.id] = profile
+        await self.store.async_save(config=self.config)
+        self._refresh_auto_reset_listener()
+        self.publish()
+        return profile
+
+    async def delete_profile(self, profile_id: str) -> None:
+        """Delete a custom profile (built-in profiles are protected)."""
+        if profile_id in (NORMAL_PROFILE_ID, FREE_DESIGN_PROFILE_ID):
+            raise ValueError("Standard-Profile können nicht gelöscht werden")
+        if profile_id not in self.config.profiles:
+            raise ValueError(f"Profil nicht gefunden: {profile_id}")
+
+        del self.config.profiles[profile_id]
+        new_active = (
+            NORMAL_PROFILE_ID
+            if self.active_profile_id == profile_id
+            else self.active_profile_id
+        )
+        await self.store.async_save(config=self.config, active_profile_id=new_active)
+        self._refresh_auto_reset_listener()
+        self.publish()
+
+    async def save_settings(self, raw_settings: dict[str, Any]) -> GlobalSettings:
+        """Update global settings."""
+        self.config.settings = GlobalSettings.from_dict(raw_settings)
+        await self.store.async_save(config=self.config)
+        self._refresh_auto_reset_listener()
+        self.publish()
+        return self.config.settings

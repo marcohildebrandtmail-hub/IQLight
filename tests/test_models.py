@@ -1,0 +1,104 @@
+"""Unit tests for IQLight models and serialization."""
+
+from __future__ import annotations
+
+import unittest
+
+from tests._ha_stub import load_submodule
+
+const = load_submodule("const")
+models = load_submodule("models")
+
+
+class TestModels(unittest.TestCase):
+    def test_slugify_german(self) -> None:
+        self.assertEqual(models.slugify_id("Gemütlich & Küche"), "gemuetlich_kueche")
+        self.assertEqual(models.slugify_id("Draußen Spaß"), "draussen_spass")
+        self.assertEqual(models.slugify_id("   "), "profil")
+
+    def test_normalize_hex_color(self) -> None:
+        self.assertEqual(models.normalize_hex_color("#AAbbCC"), "#aabbcc")
+        self.assertEqual(models.normalize_hex_color("invalid"), "#3b82f6")
+
+    def test_profile_item_roundtrip_and_clamping(self) -> None:
+        item = models.ProfileItem.from_dict(
+            {
+                "entity_id": "light.wohnzimmer_1",
+                "state": "on",
+                "brightness": 300,
+                "rgb_color": [260, -5, 128],
+                "transition": 1.5,
+            }
+        )
+        self.assertEqual(item.brightness, 255)
+        self.assertEqual(item.rgb_color, [255, 0, 128])
+        restored = models.ProfileItem.from_dict(item.to_dict())
+        self.assertEqual(restored.to_dict(), item.to_dict())
+
+    def test_profile_item_rejects_unsupported_domain(self) -> None:
+        with self.assertRaises(ValueError):
+            models.ProfileItem.from_dict({"entity_id": "climate.wohnzimmer", "state": "on"})
+
+    def test_scene_and_select_state_normalization(self) -> None:
+        sc = models.ProfileItem.from_dict({"entity_id": "scene.wohnzimmer_santorini"})
+        self.assertEqual(sc.state, "activate")
+        sel = models.ProfileItem.from_dict(
+            {"entity_id": "select.treppe_2_voreinstellung", "option": "TV_AN"}
+        )
+        self.assertEqual(sel.state, "option")
+        self.assertEqual(sel.option, "TV_AN")
+
+    def test_configuration_ensures_builtins(self) -> None:
+        cfg = models.Configuration.from_dict({"profiles": {}})
+        self.assertIn(const.NORMAL_PROFILE_ID, cfg.profiles)
+        self.assertIn(const.FREE_DESIGN_PROFILE_ID, cfg.profiles)
+        self.assertFalse(cfg.profiles[const.NORMAL_PROFILE_ID].lock_automations)
+        self.assertTrue(cfg.profiles[const.FREE_DESIGN_PROFILE_ID].lock_automations)
+        self.assertFalse(cfg.settings.sync_blockers_enabled)
+
+    def test_custom_profile_roundtrip(self) -> None:
+        prof = models.LightProfile.from_dict(
+            {
+                "name": "Halloween",
+                "icon": "mdi:halloween",
+                "color": "#f97316",
+                "lock_automations": True,
+                "sync_blockers": ["input_boolean.houseparty", "invalid.thing"],
+                "repeat_count": 2,
+                "items": [
+                    {"entity_id": "scene.halloween_susses_oder_saures"},
+                    {
+                        "entity_id": "select.treppe_2_voreinstellung",
+                        "option": "Halloween",
+                    },
+                ],
+            }
+        )
+        self.assertEqual(prof.id, "halloween")
+        self.assertEqual(prof.sync_blockers, ["input_boolean.houseparty"])
+        self.assertEqual(len(prof.items), 2)
+        cfg = models.Configuration.from_dict(
+            {
+                "profiles": {"halloween": prof.to_dict()},
+                "settings": models.GlobalSettings(sync_blockers_enabled=False).to_dict(),
+            }
+        )
+        ordered = [p.id for p in cfg.ordered_profiles()]
+        self.assertEqual(ordered[0], const.NORMAL_PROFILE_ID)
+        self.assertIn("halloween", ordered)
+
+    def test_undo_snapshot_roundtrip(self) -> None:
+        snap = models.UndoSnapshot(
+            captured_at=1234.5,
+            previous_profile_id="normal",
+            target_profile_id="party",
+            items=[models.ProfileItem(entity_id="light.test", state="off")],
+        )
+        loaded = models.UndoSnapshot.from_dict(snap.to_dict())
+        assert loaded is not None
+        self.assertEqual(loaded.previous_profile_id, "normal")
+        self.assertEqual(len(loaded.items), 1)
+
+
+if __name__ == "__main__":
+    unittest.main()

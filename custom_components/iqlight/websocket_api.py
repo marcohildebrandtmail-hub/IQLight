@@ -1,0 +1,265 @@
+"""WebSocket API for the IQLight sidebar panel and Lovelace card."""
+
+from __future__ import annotations
+
+import voluptuous as vol
+from homeassistant.components import websocket_api
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.exceptions import HomeAssistantError
+
+from .const import DOMAIN
+from .runtime import IQLightRuntime
+from .snapshot import build_catalog, capture_live_items
+
+
+def get_runtime(hass: HomeAssistant) -> IQLightRuntime:
+    instance = hass.data.get(DOMAIN, {}).get("runtime")
+    if instance is None or instance.stopped:
+        raise HomeAssistantError("IQLight ist nicht geladen")
+    return instance
+
+
+def register(hass: HomeAssistant) -> None:
+    for handler in (
+        ws_get,
+        ws_subscribe,
+        ws_catalog,
+        ws_preview_capture,
+        ws_activate,
+        ws_capture,
+        ws_save_profile,
+        ws_delete_profile,
+        ws_save_settings,
+        ws_undo,
+    ):
+        websocket_api.async_register_command(hass, handler)
+
+
+@websocket_api.websocket_command({"type": "iqlight/get"})
+@callback
+def ws_get(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict,
+) -> None:
+    try:
+        connection.send_result(msg["id"], get_runtime(hass).snapshot())
+    except HomeAssistantError as err:
+        connection.send_error(msg["id"], "not_loaded", str(err))
+
+
+@websocket_api.websocket_command({"type": "iqlight/subscribe"})
+@callback
+def ws_subscribe(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict,
+) -> None:
+    try:
+        rt = get_runtime(hass)
+    except HomeAssistantError as err:
+        connection.send_error(msg["id"], "not_loaded", str(err))
+        return
+
+    @callback
+    def _push() -> None:
+        connection.send_event(msg["id"], rt.snapshot())
+
+    unsub = rt.subscribe(_push)
+    connection.subscriptions[msg["id"]] = unsub
+    connection.send_result(msg["id"], rt.snapshot())
+
+
+@websocket_api.websocket_command({"type": "iqlight/catalog"})
+@websocket_api.require_admin
+@callback
+def ws_catalog(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict,
+) -> None:
+    connection.send_result(msg["id"], build_catalog(hass))
+
+
+@websocket_api.websocket_command(
+    {
+        "type": "iqlight/preview_capture",
+        vol.Optional("areas", default=[]): [str],
+        vol.Optional("entities", default=[]): [str],
+        vol.Optional("include_off", default=False): bool,
+        vol.Optional("include_presets", default=True): bool,
+        vol.Optional("skip_light_groups", default=True): bool,
+    }
+)
+@websocket_api.require_admin
+@callback
+def ws_preview_capture(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict,
+) -> None:
+    items = capture_live_items(
+        hass,
+        areas=msg.get("areas") or None,
+        entities=msg.get("entities") or None,
+        include_off=bool(msg.get("include_off", False)),
+        include_presets=bool(msg.get("include_presets", True)),
+        skip_light_groups=bool(msg.get("skip_light_groups", True)),
+    )
+    connection.send_result(msg["id"], {"items": [item.to_dict() for item in items]})
+
+
+@websocket_api.websocket_command(
+    {
+        "type": "iqlight/profile/activate",
+        vol.Required("profile_id"): str,
+        vol.Optional("transition"): vol.Coerce(float),
+    }
+)
+@websocket_api.async_response
+async def ws_activate(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict,
+) -> None:
+    try:
+        rt = get_runtime(hass)
+        res = await rt.activate_profile(
+            msg["profile_id"],
+            transition=msg.get("transition"),
+        )
+        connection.send_result(msg["id"], {"result": res.to_dict(), "state": rt.snapshot()})
+    except (ValueError, HomeAssistantError) as err:
+        connection.send_error(msg["id"], "activate_failed", str(err))
+
+
+@websocket_api.websocket_command(
+    {
+        "type": "iqlight/profile/capture",
+        vol.Required("name"): str,
+        vol.Optional("profile_id"): str,
+        vol.Optional("icon", default="mdi:lightbulb-group"): str,
+        vol.Optional("color", default="#3b82f6"): str,
+        vol.Optional("description", default=""): str,
+        vol.Optional("areas", default=[]): [str],
+        vol.Optional("entities", default=[]): [str],
+        vol.Optional("include_off", default=False): bool,
+        vol.Optional("include_presets", default=True): bool,
+        vol.Optional("skip_light_groups", default=True): bool,
+        vol.Optional("lock_automations", default=True): bool,
+        vol.Optional("locked_areas", default=[]): [str],
+    }
+)
+@websocket_api.require_admin
+@websocket_api.async_response
+async def ws_capture(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict,
+) -> None:
+    try:
+        rt = get_runtime(hass)
+        prof = await rt.capture_profile(
+            name=msg["name"],
+            profile_id=msg.get("profile_id"),
+            icon=msg.get("icon", "mdi:lightbulb-group"),
+            color=msg.get("color", "#3b82f6"),
+            description=msg.get("description", ""),
+            areas=msg.get("areas") or None,
+            entities=msg.get("entities") or None,
+            include_off=bool(msg.get("include_off", False)),
+            include_presets=bool(msg.get("include_presets", True)),
+            skip_light_groups=bool(msg.get("skip_light_groups", True)),
+            lock_automations=bool(msg.get("lock_automations", True)),
+            locked_areas=msg.get("locked_areas") or [],
+        )
+        connection.send_result(msg["id"], {"profile": prof.to_dict(), "state": rt.snapshot()})
+    except (ValueError, HomeAssistantError) as err:
+        connection.send_error(msg["id"], "capture_failed", str(err))
+
+
+@websocket_api.websocket_command(
+    {
+        "type": "iqlight/profile/save",
+        vol.Required("profile"): dict,
+    }
+)
+@websocket_api.require_admin
+@websocket_api.async_response
+async def ws_save_profile(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict,
+) -> None:
+    try:
+        rt = get_runtime(hass)
+        prof = await rt.save_profile(msg["profile"])
+        connection.send_result(msg["id"], {"profile": prof.to_dict(), "state": rt.snapshot()})
+    except (ValueError, TypeError, HomeAssistantError) as err:
+        connection.send_error(msg["id"], "save_failed", str(err))
+
+
+@websocket_api.websocket_command(
+    {
+        "type": "iqlight/profile/delete",
+        vol.Required("profile_id"): str,
+    }
+)
+@websocket_api.require_admin
+@websocket_api.async_response
+async def ws_delete_profile(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict,
+) -> None:
+    try:
+        rt = get_runtime(hass)
+        await rt.delete_profile(msg["profile_id"])
+        connection.send_result(msg["id"], {"state": rt.snapshot()})
+    except (ValueError, HomeAssistantError) as err:
+        connection.send_error(msg["id"], "delete_failed", str(err))
+
+
+@websocket_api.websocket_command(
+    {
+        "type": "iqlight/settings/save",
+        vol.Required("settings"): dict,
+    }
+)
+@websocket_api.require_admin
+@websocket_api.async_response
+async def ws_save_settings(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict,
+) -> None:
+    try:
+        rt = get_runtime(hass)
+        settings = await rt.save_settings(msg["settings"])
+        connection.send_result(
+            msg["id"], {"settings": settings.to_dict(), "state": rt.snapshot()}
+        )
+    except (ValueError, TypeError, HomeAssistantError) as err:
+        connection.send_error(msg["id"], "settings_failed", str(err))
+
+
+@websocket_api.websocket_command(
+    {
+        "type": "iqlight/undo",
+        vol.Optional("switch_to_normal", default=False): bool,
+    }
+)
+@websocket_api.async_response
+async def ws_undo(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict,
+) -> None:
+    try:
+        rt = get_runtime(hass)
+        res = await rt.restore_previous(
+            switch_to_normal=bool(msg.get("switch_to_normal", False))
+        )
+        connection.send_result(msg["id"], {"result": res.to_dict(), "state": rt.snapshot()})
+    except (ValueError, HomeAssistantError) as err:
+        connection.send_error(msg["id"], "undo_failed", str(err))

@@ -1,0 +1,13 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "IQLight einrichten",
+        "description": "Lokale Lichtprofil-, Snapshot- und Automatik-Verwaltung für Home Assistant mit eigener Seitenleiste. Es werden keine bestehenden Automatisierungen verändert."
+      }
+    },
+    "abort": {
+      "single_instance_allowed": "IQLight ist bereits eingerichtet."
+    }
+  }
+}

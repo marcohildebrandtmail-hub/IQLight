@@ -1,0 +1,16 @@
+"""Constants for the IQLight integration."""
+
+DOMAIN = "iqlight"
+NAME = "IQLight"
+VERSION = "0.1.0"
+STORAGE_VERSION = 1
+
+PLATFORMS: list[str] = ["select", "binary_sensor", "sensor", "switch"]
+
+NORMAL_PROFILE_ID = "normal"
+FREE_DESIGN_PROFILE_ID = "free_design"
+
+SUPPORTED_ITEM_DOMAINS = ("light", "switch", "select", "input_select", "scene")
+
+DEFAULT_TRANSITION = 1.0
+MAX_UNDO_ITEMS = 250

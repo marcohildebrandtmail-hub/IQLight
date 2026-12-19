@@ -1,0 +1,13 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Set up IQLight",
+        "description": "Local lighting profile, snapshot, and automation lock manager for Home Assistant with a dedicated sidebar panel. Existing automations are not modified."
+      }
+    },
+    "abort": {
+      "single_instance_allowed": "IQLight is already configured."
+    }
+  }
+}

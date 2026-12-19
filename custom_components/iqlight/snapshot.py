@@ -1,0 +1,262 @@
+"""Live Home Assistant state snapshot helpers for IQLight."""
+
+from __future__ import annotations
+
+from typing import Any
+
+from homeassistant.core import HomeAssistant, State
+from homeassistant.helpers import area_registry as ar
+from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import entity_registry as er
+
+from .const import MAX_UNDO_ITEMS
+from .models import ProfileItem, entity_domain
+
+_UNAVAILABLE_STATES = {"unavailable", "unknown", "none", ""}
+
+
+def _resolve_area_id(
+    entity_id: str,
+    ent_reg: er.EntityRegistry | None,
+    dev_reg: dr.DeviceRegistry | None,
+) -> str | None:
+    if ent_reg is None:
+        return None
+    entry = ent_reg.async_get(entity_id)
+    if entry is None:
+        return None
+    if entry.area_id:
+        return entry.area_id
+    if entry.device_id and dev_reg is not None:
+        dev = dev_reg.async_get(entry.device_id)
+        if dev is not None and dev.area_id:
+            return dev.area_id
+    return None
+
+
+def _is_preset_select(entity_id: str, state: State) -> bool:
+    """Return True if a select entity looks like a WLED / lighting preset selector."""
+    low = entity_id.lower()
+    if any(
+        token in low
+        for token in (
+            "_voreinstellung",
+            "_preset",
+            "wled_",
+            "_szene",
+            "_scene",
+        )
+    ):
+        return True
+    fn = str(state.attributes.get("friendly_name", "")).lower()
+    return any(token in fn for token in ("voreinstellung", "preset"))
+
+
+def _state_to_item(
+    state: State,
+    area_id: str | None = None,
+) -> ProfileItem | None:
+    """Convert a live HA State object into a ProfileItem, or None if unusable."""
+    eid = state.entity_id
+    dom = entity_domain(eid)
+    raw_state = str(state.state).strip()
+    if raw_state.lower() in _UNAVAILABLE_STATES:
+        return None
+
+    friendly = str(state.attributes.get("friendly_name", eid))
+
+    if dom == "light":
+        if raw_state.lower() == "off":
+            return ProfileItem(entity_id=eid, state="off", name=friendly, area_id=area_id)
+        attrs = state.attributes
+        color_mode = str(attrs.get("color_mode") or "").lower()
+        brightness = attrs.get("brightness")
+        ctk = attrs.get("color_temp_kelvin")
+        rgb = attrs.get("rgb_color")
+        hs = attrs.get("hs_color")
+        xy = attrs.get("xy_color")
+        effect = attrs.get("effect")
+        if isinstance(effect, str) and effect.lower() in ("none", "solid", ""):
+            effect = None
+
+        # Prefer the active color representation to avoid conflicting parameters on turn_on
+        use_ctk: int | None = None
+        use_rgb: list[int] | None = None
+        use_hs: list[float] | None = None
+        use_xy: list[float] | None = None
+        if color_mode == "color_temp" and ctk is not None:
+            use_ctk = int(round(float(ctk)))
+        elif color_mode in ("rgb", "rgbw", "rgbww") and rgb is not None:
+            use_rgb = [int(round(float(c))) for c in rgb]
+        elif color_mode == "xy" and xy is not None:
+            use_xy = [float(xy[0]), float(xy[1])]
+        elif color_mode == "hs" and hs is not None:
+            use_hs = [float(hs[0]), float(hs[1])]
+        elif rgb is not None:
+            use_rgb = [int(round(float(c))) for c in rgb]
+        elif ctk is not None:
+            use_ctk = int(round(float(ctk)))
+
+        return ProfileItem(
+            entity_id=eid,
+            state="on",
+            name=friendly,
+            area_id=area_id,
+            brightness=int(round(float(brightness))) if brightness is not None else None,
+            color_temp_kelvin=use_ctk,
+            rgb_color=use_rgb,
+            hs_color=use_hs,
+            xy_color=use_xy,
+            effect=str(effect) if effect else None,
+        )
+
+    if dom == "switch":
+        return ProfileItem(
+            entity_id=eid,
+            state="on" if raw_state.lower() == "on" else "off",
+            name=friendly,
+            area_id=area_id,
+        )
+
+    if dom in ("select", "input_select"):
+        return ProfileItem(
+            entity_id=eid,
+            state="option",
+            name=friendly,
+            area_id=area_id,
+            option=raw_state,
+        )
+
+    if dom == "scene":
+        return ProfileItem(entity_id=eid, state="activate", name=friendly, area_id=area_id)
+
+    return None
+
+
+def capture_live_items(
+    hass: HomeAssistant,
+    *,
+    areas: list[str] | None = None,
+    entities: list[str] | None = None,
+    include_off: bool = False,
+    include_presets: bool = True,
+    skip_light_groups: bool = True,
+    max_items: int = MAX_UNDO_ITEMS,
+) -> list[ProfileItem]:
+    """Capture live lighting states from Home Assistant into ProfileItems."""
+    ent_reg = er.async_get(hass)
+    dev_reg = dr.async_get(hass)
+
+    area_filter = {a.strip() for a in (areas or []) if a and a.strip()}
+    explicit_entities = [e.strip() for e in (entities or []) if e and e.strip()]
+
+    candidates: list[State] = []
+    if explicit_entities:
+        for eid in explicit_entities:
+            st = hass.states.get(eid)
+            if st is not None:
+                candidates.append(st)
+    else:
+        for st in hass.states.async_all():
+            dom = entity_domain(st.entity_id)
+            if dom == "light":
+                if skip_light_groups and (
+                    st.attributes.get("is_hue_group")
+                    or isinstance(st.attributes.get("entity_id"), (list, tuple))
+                ):
+                    continue
+                if not include_off and st.state.lower() != "on":
+                    continue
+                candidates.append(st)
+            elif include_presets and dom in ("select", "input_select"):
+                if _is_preset_select(st.entity_id, st):
+                    candidates.append(st)
+
+    items: list[ProfileItem] = []
+    seen: set[str] = set()
+    for st in sorted(candidates, key=lambda s: s.entity_id):
+        if st.entity_id in seen:
+            continue
+        area_id = _resolve_area_id(st.entity_id, ent_reg, dev_reg)
+        if area_filter and not explicit_entities and area_id not in area_filter:
+            continue
+        item = _state_to_item(st, area_id=area_id)
+        if item is None:
+            continue
+        if not explicit_entities and not include_off and item.state == "off":
+            continue
+        seen.add(st.entity_id)
+        items.append(item)
+        if len(items) >= max_items:
+            break
+
+    return items
+
+
+def build_catalog(hass: HomeAssistant) -> dict[str, Any]:
+    """Return HA areas, lights, scenes, preset selects, and blocker input_booleans for the UI."""
+    area_reg = ar.async_get(hass)
+    ent_reg = er.async_get(hass)
+    dev_reg = dr.async_get(hass)
+
+    areas = [
+        {"area_id": a.id, "name": a.name}
+        for a in sorted(area_reg.async_list_areas(), key=lambda x: x.name.lower())
+    ]
+
+    lights: list[dict[str, Any]] = []
+    scenes: list[dict[str, Any]] = []
+    presets: list[dict[str, Any]] = []
+    switches: list[dict[str, Any]] = []
+    blockers: list[dict[str, Any]] = []
+
+    for st in sorted(hass.states.async_all(), key=lambda s: s.entity_id):
+        eid = st.entity_id
+        dom = entity_domain(eid)
+        fn = str(st.attributes.get("friendly_name", eid))
+        area_id = _resolve_area_id(eid, ent_reg, dev_reg)
+
+        if dom == "light":
+            is_group = bool(
+                st.attributes.get("is_hue_group")
+                or isinstance(st.attributes.get("entity_id"), (list, tuple))
+            )
+            lights.append(
+                {
+                    "entity_id": eid,
+                    "name": fn,
+                    "state": st.state,
+                    "area_id": area_id,
+                    "brightness": st.attributes.get("brightness"),
+                    "rgb_color": st.attributes.get("rgb_color"),
+                    "color_temp_kelvin": st.attributes.get("color_temp_kelvin"),
+                    "is_group": is_group,
+                }
+            )
+        elif dom == "scene":
+            scenes.append({"entity_id": eid, "name": fn, "area_id": area_id})
+        elif dom in ("select", "input_select") and _is_preset_select(eid, st):
+            presets.append(
+                {
+                    "entity_id": eid,
+                    "name": fn,
+                    "state": st.state,
+                    "options": list(st.attributes.get("options", [])),
+                    "area_id": area_id,
+                }
+            )
+        elif dom == "switch":
+            switches.append(
+                {"entity_id": eid, "name": fn, "state": st.state, "area_id": area_id}
+            )
+        elif dom == "input_boolean":
+            blockers.append({"entity_id": eid, "name": fn, "state": st.state})
+
+    return {
+        "areas": areas,
+        "lights": lights,
+        "scenes": scenes,
+        "presets": presets,
+        "switches": switches,
+        "blockers": blockers,
+    }

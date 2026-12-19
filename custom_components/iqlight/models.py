@@ -1,0 +1,441 @@
+"""Data models and serialization for IQLight."""
+
+from __future__ import annotations
+
+import re
+import time
+from dataclasses import dataclass, field
+from typing import Any
+
+from .const import (
+    DEFAULT_TRANSITION,
+    FREE_DESIGN_PROFILE_ID,
+    NORMAL_PROFILE_ID,
+    SUPPORTED_ITEM_DOMAINS,
+)
+
+_ID_RE = re.compile(r"[^a-z0-9_]+")
+_COLOR_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
+
+
+def slugify_id(text: str, fallback: str = "profil") -> str:
+    """Create a clean lowercase slug ID from a German display name."""
+    raw = (
+        text.strip()
+        .lower()
+        .replace("ä", "ae")
+        .replace("ö", "oe")
+        .replace("ü", "ue")
+        .replace("ß", "ss")
+    )
+    slug = _ID_RE.sub("_", raw).strip("_")
+    return slug[:48] if slug else fallback
+
+
+def normalize_hex_color(color: str | None, default: str = "#3b82f6") -> str:
+    """Validate #RRGGBB color strings."""
+    if isinstance(color, str) and _COLOR_RE.match(color.strip()):
+        return color.strip().lower()
+    return default
+
+
+def entity_domain(entity_id: str) -> str:
+    """Return the Home Assistant domain prefix for an entity_id."""
+    if "." not in entity_id:
+        return ""
+    return entity_id.split(".", 1)[0].strip().lower()
+
+
+@dataclass
+class ProfileItem:
+    """Single entity target inside a lighting profile."""
+
+    entity_id: str
+    state: str = "on"  # "on" | "off" | "activate" | "option"
+    name: str = ""
+    area_id: str | None = None
+    brightness: int | None = None  # 1..255
+    color_temp_kelvin: int | None = None
+    rgb_color: list[int] | None = None
+    hs_color: list[float] | None = None
+    xy_color: list[float] | None = None
+    effect: str | None = None
+    option: str | None = None
+    transition: float | None = None
+
+    @property
+    def domain(self) -> str:
+        return entity_domain(self.entity_id)
+
+    def to_dict(self) -> dict[str, Any]:
+        data: dict[str, Any] = {
+            "entity_id": self.entity_id,
+            "state": self.state,
+        }
+        if self.name:
+            data["name"] = self.name
+        if self.area_id:
+            data["area_id"] = self.area_id
+        if self.brightness is not None:
+            data["brightness"] = self.brightness
+        if self.color_temp_kelvin is not None:
+            data["color_temp_kelvin"] = self.color_temp_kelvin
+        if self.rgb_color is not None:
+            data["rgb_color"] = list(self.rgb_color)
+        if self.hs_color is not None:
+            data["hs_color"] = list(self.hs_color)
+        if self.xy_color is not None:
+            data["xy_color"] = list(self.xy_color)
+        if self.effect is not None:
+            data["effect"] = self.effect
+        if self.option is not None:
+            data["option"] = self.option
+        if self.transition is not None:
+            data["transition"] = self.transition
+        return data
+
+    @classmethod
+    def from_dict(cls, raw: dict[str, Any]) -> ProfileItem:
+        if not isinstance(raw, dict):
+            raise ValueError("Profil-Eintrag muss ein Objekt sein")
+        eid = str(raw.get("entity_id", "")).strip()
+        dom = entity_domain(eid)
+        if dom not in SUPPORTED_ITEM_DOMAINS:
+            raise ValueError(f"Nicht unterstützte Entität: {eid!r}")
+
+        state = str(raw.get("state", "on")).strip().lower()
+        if dom == "scene":
+            state = "activate"
+        elif dom in ("select", "input_select"):
+            state = "option"
+        elif state not in ("on", "off"):
+            state = "on"
+
+        bri = raw.get("brightness")
+        if bri is not None:
+            bri = max(1, min(255, int(round(float(bri)))))
+
+        ctk = raw.get("color_temp_kelvin")
+        if ctk is not None:
+            ctk = max(1500, min(10000, int(round(float(ctk)))))
+
+        rgb = raw.get("rgb_color")
+        if rgb is not None:
+            if not isinstance(rgb, (list, tuple)) or len(rgb) != 3:
+                raise ValueError(f"Ungültige rgb_color für {eid}")
+            rgb = [max(0, min(255, int(round(float(c))))) for c in rgb]
+
+        hs = raw.get("hs_color")
+        if hs is not None:
+            if not isinstance(hs, (list, tuple)) or len(hs) != 2:
+                raise ValueError(f"Ungültige hs_color für {eid}")
+            hs = [float(hs[0]), float(hs[1])]
+
+        xy = raw.get("xy_color")
+        if xy is not None:
+            if not isinstance(xy, (list, tuple)) or len(xy) != 2:
+                raise ValueError(f"Ungültige xy_color für {eid}")
+            xy = [float(xy[0]), float(xy[1])]
+
+        effect = raw.get("effect")
+        if effect is not None:
+            effect = str(effect).strip() or None
+
+        option = raw.get("option")
+        if option is not None:
+            option = str(option).strip() or None
+
+        trans = raw.get("transition")
+        if trans is not None:
+            trans = max(0.0, min(60.0, float(trans)))
+
+        return cls(
+            entity_id=eid,
+            state=state,
+            name=str(raw.get("name", "")).strip(),
+            area_id=(str(raw["area_id"]).strip() or None) if raw.get("area_id") else None,
+            brightness=bri,
+            color_temp_kelvin=ctk,
+            rgb_color=rgb,
+            hs_color=hs,
+            xy_color=xy,
+            effect=effect,
+            option=option,
+            transition=trans,
+        )
+
+
+@dataclass
+class LightProfile:
+    """Complete lighting profile with snapshot items and lock policy."""
+
+    id: str
+    name: str
+    icon: str = "mdi:lightbulb-group"
+    color: str = "#3b82f6"
+    description: str = ""
+    builtin: bool = False
+    lock_automations: bool = True
+    locked_areas: list[str] = field(default_factory=list)
+    sync_blockers: list[str] = field(default_factory=list)
+    items: list[ProfileItem] = field(default_factory=list)
+    transition: float = DEFAULT_TRANSITION
+    switch_settle_seconds: float = 2.0
+    repeat_count: int = 1
+    repeat_delay_seconds: float = 20.0
+    auto_reset_entity: str | None = None
+    auto_reset_state: str = "on"
+    sort_order: int = 100
+    updated_at: float = field(default_factory=time.time)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "id": self.id,
+            "name": self.name,
+            "icon": self.icon,
+            "color": self.color,
+            "description": self.description,
+            "builtin": self.builtin,
+            "lock_automations": self.lock_automations,
+            "locked_areas": list(self.locked_areas),
+            "sync_blockers": list(self.sync_blockers),
+            "items": [item.to_dict() for item in self.items],
+            "transition": self.transition,
+            "switch_settle_seconds": self.switch_settle_seconds,
+            "repeat_count": self.repeat_count,
+            "repeat_delay_seconds": self.repeat_delay_seconds,
+            "auto_reset_entity": self.auto_reset_entity,
+            "auto_reset_state": self.auto_reset_state,
+            "sort_order": self.sort_order,
+            "updated_at": self.updated_at,
+        }
+
+    @classmethod
+    def from_dict(cls, raw: dict[str, Any]) -> LightProfile:
+        if not isinstance(raw, dict):
+            raise ValueError("Profil muss ein Objekt sein")
+        name = str(raw.get("name", "")).strip()
+        if not name:
+            raise ValueError("Profilname darf nicht leer sein")
+        pid = str(raw.get("id", "")).strip() or slugify_id(name)
+        if not pid:
+            raise ValueError("Profil-ID darf nicht leer sein")
+
+        icon = str(raw.get("icon", "mdi:lightbulb-group")).strip() or "mdi:lightbulb-group"
+        if not icon.startswith("mdi:"):
+            icon = "mdi:lightbulb-group"
+
+        sync_blockers = [
+            str(b).strip()
+            for b in raw.get("sync_blockers", [])
+            if isinstance(b, str) and b.strip().startswith("input_boolean.")
+        ]
+        locked_areas = [
+            str(a).strip() for a in raw.get("locked_areas", []) if isinstance(a, str) and a.strip()
+        ]
+        items = [ProfileItem.from_dict(item) for item in raw.get("items", [])]
+
+        auto_reset_entity = raw.get("auto_reset_entity")
+        if isinstance(auto_reset_entity, str):
+            auto_reset_entity = auto_reset_entity.strip() or None
+        else:
+            auto_reset_entity = None
+
+        return cls(
+            id=pid,
+            name=name,
+            icon=icon,
+            color=normalize_hex_color(raw.get("color")),
+            description=str(raw.get("description", "")).strip(),
+            builtin=bool(raw.get("builtin", pid in (NORMAL_PROFILE_ID, FREE_DESIGN_PROFILE_ID))),
+            lock_automations=bool(raw.get("lock_automations", pid != NORMAL_PROFILE_ID)),
+            locked_areas=locked_areas,
+            sync_blockers=sync_blockers,
+            items=items,
+            transition=max(0.0, min(60.0, float(raw.get("transition", DEFAULT_TRANSITION)))),
+            switch_settle_seconds=max(0.0, min(30.0, float(raw.get("switch_settle_seconds", 2.0)))),
+            repeat_count=max(1, min(3, int(raw.get("repeat_count", 1)))),
+            repeat_delay_seconds=max(1.0, min(120.0, float(raw.get("repeat_delay_seconds", 20.0)))),
+            auto_reset_entity=auto_reset_entity,
+            auto_reset_state=str(raw.get("auto_reset_state", "on")).strip() or "on",
+            sort_order=int(raw.get("sort_order", 100)),
+            updated_at=float(raw.get("updated_at", time.time())),
+        )
+
+
+def default_profiles() -> dict[str, LightProfile]:
+    """Return the built-in starter profiles."""
+    return {
+        NORMAL_PROFILE_ID: LightProfile(
+            id=NORMAL_PROFILE_ID,
+            name="Normal / Automatik",
+            icon="mdi:brightness-auto",
+            color="#10b981",
+            description="Alltagsmodus: Alle Licht-Automatisierungen laufen normal.",
+            builtin=True,
+            lock_automations=False,
+            items=[],
+            sort_order=0,
+        ),
+        FREE_DESIGN_PROFILE_ID: LightProfile(
+            id=FREE_DESIGN_PROFILE_ID,
+            name="Freies Design",
+            icon="mdi:palette-outline",
+            color="#8b5cf6",
+            description=(
+                "Sperrt die Automatik, ohne ein Licht zu verändern – "
+                "ideal zum freien Gestalten."
+            ),
+            builtin=True,
+            lock_automations=True,
+            items=[],
+            sort_order=10,
+        ),
+    }
+
+
+@dataclass
+class GlobalSettings:
+    """Global non-intrusive settings for IQLight."""
+
+    default_transition: float = DEFAULT_TRANSITION
+    auto_backup_before_activate: bool = True
+    sync_blockers_enabled: bool = False  # Off by default: never touch existing helpers unasked
+    global_sync_blockers: list[str] = field(default_factory=list)
+    default_auto_reset_entity: str | None = None
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "default_transition": self.default_transition,
+            "auto_backup_before_activate": self.auto_backup_before_activate,
+            "sync_blockers_enabled": self.sync_blockers_enabled,
+            "global_sync_blockers": list(self.global_sync_blockers),
+            "default_auto_reset_entity": self.default_auto_reset_entity,
+        }
+
+    @classmethod
+    def from_dict(cls, raw: dict[str, Any] | None) -> GlobalSettings:
+        if not isinstance(raw, dict):
+            return cls()
+        blockers = [
+            str(b).strip()
+            for b in raw.get("global_sync_blockers", [])
+            if isinstance(b, str) and b.strip().startswith("input_boolean.")
+        ]
+        reset_ent = raw.get("default_auto_reset_entity")
+        reset_ent = reset_ent.strip() or None if isinstance(reset_ent, str) else None
+        return cls(
+            default_transition=max(
+                0.0, min(60.0, float(raw.get("default_transition", DEFAULT_TRANSITION)))
+            ),
+            auto_backup_before_activate=bool(raw.get("auto_backup_before_activate", True)),
+            sync_blockers_enabled=bool(raw.get("sync_blockers_enabled", False)),
+            global_sync_blockers=blockers,
+            default_auto_reset_entity=reset_ent,
+        )
+
+
+@dataclass
+class UndoSnapshot:
+    """Automatic backup captured right before activating a profile."""
+
+    captured_at: float
+    previous_profile_id: str
+    target_profile_id: str
+    items: list[ProfileItem] = field(default_factory=list)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "captured_at": self.captured_at,
+            "previous_profile_id": self.previous_profile_id,
+            "target_profile_id": self.target_profile_id,
+            "items": [item.to_dict() for item in self.items],
+        }
+
+    @classmethod
+    def from_dict(cls, raw: dict[str, Any] | None) -> UndoSnapshot | None:
+        if not isinstance(raw, dict):
+            return None
+        items = []
+        for entry in raw.get("items", []):
+            try:
+                items.append(ProfileItem.from_dict(entry))
+            except ValueError:
+                continue
+        return cls(
+            captured_at=float(raw.get("captured_at", time.time())),
+            previous_profile_id=str(raw.get("previous_profile_id", NORMAL_PROFILE_ID)),
+            target_profile_id=str(raw.get("target_profile_id", NORMAL_PROFILE_ID)),
+            items=items,
+        )
+
+
+@dataclass
+class Configuration:
+    """Top-level persisted IQLight configuration."""
+
+    profiles: dict[str, LightProfile] = field(default_factory=default_profiles)
+    settings: GlobalSettings = field(default_factory=GlobalSettings)
+
+    def ensure_builtins(self) -> None:
+        defaults = default_profiles()
+        for pid, profile in defaults.items():
+            if pid not in self.profiles:
+                self.profiles[pid] = profile
+            else:
+                self.profiles[pid].builtin = True
+        self.profiles[NORMAL_PROFILE_ID].lock_automations = False
+
+    def ordered_profiles(self) -> list[LightProfile]:
+        return sorted(
+            self.profiles.values(),
+            key=lambda p: (p.sort_order, p.name.lower(), p.id),
+        )
+
+    def to_dict(self) -> dict[str, Any]:
+        self.ensure_builtins()
+        return {
+            "profiles": {pid: p.to_dict() for pid, p in self.profiles.items()},
+            "settings": self.settings.to_dict(),
+        }
+
+    @classmethod
+    def from_dict(cls, raw: dict[str, Any] | None) -> Configuration:
+        if not isinstance(raw, dict):
+            cfg = cls()
+            cfg.ensure_builtins()
+            return cfg
+        profiles: dict[str, LightProfile] = {}
+        raw_profiles = raw.get("profiles", {})
+        if isinstance(raw_profiles, dict):
+            for pid, pdata in raw_profiles.items():
+                if isinstance(pdata, dict):
+                    merged = {**pdata, "id": pdata.get("id") or pid}
+                    prof = LightProfile.from_dict(merged)
+                    profiles[prof.id] = prof
+        cfg = cls(
+            profiles=profiles,
+            settings=GlobalSettings.from_dict(raw.get("settings")),
+        )
+        cfg.ensure_builtins()
+        return cfg
+
+
+@dataclass
+class ExecutionResult:
+    """Outcome summary of applying a profile or restoring a snapshot."""
+
+    profile_id: str
+    applied: int = 0
+    skipped: int = 0
+    errors: list[str] = field(default_factory=list)
+    timestamp: float = field(default_factory=time.time)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "profile_id": self.profile_id,
+            "applied": self.applied,
+            "skipped": self.skipped,
+            "errors": list(self.errors),
+            "timestamp": self.timestamp,
+        }
