@@ -1,5 +1,5 @@
-/* IQLight 0.3.0 · custom Lovelace card · zero dependencies */
-import { escapeHtml } from "./iqlight-utils.js?v=0.3.0";
+/* IQLight 0.4.0 · custom Lovelace card · zero dependencies */
+import { escapeHtml } from "./iqlight-utils.js?v=0.4.0";
 
 const CARD_CSS = `
 ha-card { padding: 14px; }
@@ -19,6 +19,24 @@ ha-card { padding: 14px; }
 }
 .badge.lock { background: rgba(245,158,11,0.18); color: #f59e0b; }
 .badge.open { background: rgba(16,185,129,0.18); color: #10b981; }
+.badge.off { background: rgba(239,68,68,0.18); color: #ef4444; }
+.head-right { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.master-btn {
+  appearance: none;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  padding: 3px 10px;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.master-btn.on { background: rgba(16,185,129,0.2); color: #10b981; border-color: rgba(16,185,129,0.45); }
+.master-btn.off { background: rgba(239,68,68,0.2); color: #ef4444; border-color: rgba(239,68,68,0.45); }
+.grid.disabled { opacity: 0.45; }
+.tile:disabled { cursor: not-allowed; }
 .grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));
@@ -126,12 +144,21 @@ class IQLightCard extends HTMLElement {
   }
 
   async _activate(id) {
-    if (!this._hass) return;
+    if (!this._hass || this._state?.enabled === false) return;
     await this._hass.callWS({ type: "iqlight/profile/activate", profile_id: id });
   }
 
-  async _undo() {
+  async _setEnabled(enabled) {
     if (!this._hass) return;
+    const res = await this._hass.callWS({ type: "iqlight/set_enabled", enabled: Boolean(enabled) });
+    if (res?.state) {
+      this._state = res.state;
+      this._render();
+    }
+  }
+
+  async _undo() {
+    if (!this._hass || this._state?.enabled === false) return;
     await this._hass.callWS({ type: "iqlight/undo" });
   }
 
@@ -143,6 +170,7 @@ class IQLightCard extends HTMLElement {
       return;
     }
 
+    const enabled = st.enabled !== false;
     this.shadowRoot.innerHTML = `
       <style>${CARD_CSS}</style>
       <ha-card>
@@ -151,15 +179,21 @@ class IQLightCard extends HTMLElement {
             <ha-icon icon="mdi:lightbulb-group"></ha-icon>
             ${escapeHtml(title)}
           </div>
-          <span class="badge ${st.automations_locked ? "lock" : "open"}">
-            ${st.automations_locked ? "Automatik gesperrt" : "Automatik aktiv"}
-          </span>
+          <div class="head-right">
+            <button id="master-btn" class="master-btn ${enabled ? "on" : "off"}" title="IQLight Hauptschalter">
+              <ha-icon icon="${enabled ? "mdi:power" : "mdi:power-off"}" style="--mdc-icon-size:14px;"></ha-icon>
+              ${enabled ? "AN" : "AUS"}
+            </button>
+            <span class="badge ${!enabled ? "off" : st.automations_locked ? "lock" : "open"}">
+              ${!enabled ? "Pausiert" : st.automations_locked ? "Automatik gesperrt" : "Automatik aktiv"}
+            </span>
+          </div>
         </div>
-        <div class="grid">
+        <div class="grid ${enabled ? "" : "disabled"}">
           ${st.profiles
             .map(
               (p) => `
-              <button class="tile ${p.id === st.active_profile_id ? "active" : ""}" style="--accent:${escapeHtml(p.color)}" data-id="${escapeHtml(p.id)}">
+              <button class="tile ${p.id === st.active_profile_id ? "active" : ""}" style="--accent:${escapeHtml(p.color)}" data-id="${escapeHtml(p.id)}" ${enabled ? "" : "disabled"}>
                 <ha-icon icon="${escapeHtml(p.icon)}"></ha-icon>
                 <span>${escapeHtml(p.name)}</span>
               </button>`
@@ -167,13 +201,14 @@ class IQLightCard extends HTMLElement {
             .join("")}
         </div>
         ${
-          st.undo_available
+          enabled && st.undo_available
             ? `<div class="foot"><button id="undo-btn">Vorherigen Zustand wiederherstellen</button></div>`
             : ""
         }
       </ha-card>
     `;
 
+    this.shadowRoot.getElementById("master-btn")?.addEventListener("click", () => this._setEnabled(!enabled));
     this.shadowRoot.querySelectorAll("[data-id]").forEach((el) =>
       el.addEventListener("click", () => this._activate(el.dataset.id))
     );

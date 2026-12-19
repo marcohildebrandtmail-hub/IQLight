@@ -73,18 +73,44 @@ class IQLightRuntime:
         )
 
     @property
+    def enabled(self) -> bool:
+        return bool(self.config.settings.enabled)
+
+    @property
     def automations_locked(self) -> bool:
-        return bool(self.active_profile.lock_automations)
+        return self.enabled and bool(self.active_profile.lock_automations)
 
     def is_area_locked(self, area_id: str) -> bool:
         """True if the active profile pauses automatic lighting in this area.
 
         A locking profile without `locked_areas` locks the whole house.
         """
+        if not self.enabled:
+            return False
         profile = self.active_profile
         if not profile.lock_automations:
             return False
         return not profile.locked_areas or area_id in profile.locked_areas
+
+    def _apply_enabled_state(self) -> None:
+        if not self.enabled:
+            self._cancel_repeat()
+            self._clear_auto_reset_listener()
+            if self._room_unsub is not None:
+                self._room_unsub()
+                self._room_unsub = None
+            self.rooms.reset_all()
+        else:
+            self._refresh_auto_reset_listener()
+            self._refresh_room_listener()
+
+    async def set_enabled(self, enabled: bool) -> bool:
+        """Turn IQLight on or off persistently without losing configuration."""
+        self.config.settings.enabled = bool(enabled)
+        self._apply_enabled_state()
+        await self.store.async_save(config=self.config)
+        self.publish()
+        return self.enabled
 
     async def start(self) -> None:
         await self.store.async_load()
@@ -106,6 +132,8 @@ class IQLightRuntime:
         if self._room_unsub is not None:
             self._room_unsub()
             self._room_unsub = None
+        if not self.enabled:
+            return
         tracked = self.rooms.tracked_entities()
         if not tracked:
             return
@@ -152,6 +180,8 @@ class IQLightRuntime:
 
     def _refresh_auto_reset_listener(self) -> None:
         self._clear_auto_reset_listener()
+        if not self.enabled:
+            return
         profile = self.active_profile
         if profile.id == NORMAL_PROFILE_ID:
             return
@@ -176,11 +206,12 @@ class IQLightRuntime:
         undo = self.store.last_undo
         return {
             "version": VERSION,
+            "enabled": self.enabled,
             "active_profile_id": active.id,
             "active_profile_name": active.name,
             "active_profile_icon": active.icon,
             "active_profile_color": active.color,
-            "automations_locked": active.lock_automations,
+            "automations_locked": self.automations_locked,
             "locked_areas": list(active.locked_areas),
             "last_applied_at": self.store.last_applied_at,
             "last_result": self.last_result.to_dict() if self.last_result else None,
@@ -210,6 +241,10 @@ class IQLightRuntime:
         transition: float | None = None,
     ) -> ExecutionResult:
         """Activate a profile by ID, optionally backing up affected entities first."""
+        if not self.enabled:
+            raise ValueError(
+                "IQLight ist ausgeschaltet (Hauptschalter AUS). Bitte zuerst einschalten."
+            )
         if profile_id not in self.config.profiles:
             raise ValueError(f"Unbekanntes Profil: {profile_id}")
         async with self._apply_lock:
@@ -364,6 +399,10 @@ class IQLightRuntime:
 
     async def restore_previous(self, *, switch_to_normal: bool = False) -> ExecutionResult:
         """Restore the automatically captured UndoSnapshot."""
+        if not self.enabled:
+            raise ValueError(
+                "IQLight ist ausgeschaltet (Hauptschalter AUS). Bitte zuerst einschalten."
+            )
         async with self._apply_lock:
             return await self._restore_locked(switch_to_normal)
 
@@ -566,9 +605,10 @@ class IQLightRuntime:
 
     async def save_settings(self, raw_settings: dict[str, Any]) -> GlobalSettings:
         """Update global settings."""
-        self.config.settings = GlobalSettings.from_dict(raw_settings)
+        merged = {"enabled": self.config.settings.enabled, **raw_settings}
+        self.config.settings = GlobalSettings.from_dict(merged)
         await self.store.async_save(config=self.config)
-        self._refresh_auto_reset_listener()
+        self._apply_enabled_state()
         self.publish()
         return self.config.settings
 

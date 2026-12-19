@@ -40,6 +40,7 @@ async def async_setup_entry(
 
 
 ROOM_STATUS_TEXT = {
+    "disabled": "Deaktiviert (Hauptschalter aus)",
     "motion": "Bewegungsmelder aktiv",
     "paused": "Pausiert",
     "window": "Fenster offen",
@@ -65,8 +66,9 @@ class IQLightActiveProfileSensor(IQLightEntity, SensorEntity):
     def extra_state_attributes(self) -> dict[str, Any]:
         profile = self.runtime.active_profile
         return {
+            "enabled": self.runtime.enabled,
             "profile_id": profile.id,
-            "lock_automations": profile.lock_automations,
+            "lock_automations": self.runtime.automations_locked,
             "locked_areas": list(profile.locked_areas),
             "item_count": len(profile.items),
             "total_profiles": len(self.runtime.config.profiles),

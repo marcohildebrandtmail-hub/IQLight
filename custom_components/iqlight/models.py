@@ -450,6 +450,7 @@ def default_profiles() -> dict[str, LightProfile]:
 class GlobalSettings:
     """Global non-intrusive settings for IQLight."""
 
+    enabled: bool = True
     default_transition: float = DEFAULT_TRANSITION
     auto_backup_before_activate: bool = True
     sync_blockers_enabled: bool = False  # Off by default: never touch existing helpers unasked
@@ -458,6 +459,7 @@ class GlobalSettings:
 
     def to_dict(self) -> dict[str, Any]:
         return {
+            "enabled": self.enabled,
             "default_transition": self.default_transition,
             "auto_backup_before_activate": self.auto_backup_before_activate,
             "sync_blockers_enabled": self.sync_blockers_enabled,
@@ -477,6 +479,7 @@ class GlobalSettings:
         reset_ent = raw.get("default_auto_reset_entity")
         reset_ent = reset_ent.strip() or None if isinstance(reset_ent, str) else None
         return cls(
+            enabled=bool(raw.get("enabled", True)),
             default_transition=max(
                 0.0, min(60.0, float(raw.get("default_transition", DEFAULT_TRANSITION)))
             ),

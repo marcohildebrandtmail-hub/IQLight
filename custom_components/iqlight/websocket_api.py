@@ -23,6 +23,7 @@ def register(hass: HomeAssistant) -> None:
     for handler in (
         ws_get,
         ws_subscribe,
+        ws_set_enabled,
         ws_catalog,
         ws_preview_capture,
         ws_activate,
@@ -74,6 +75,26 @@ def ws_subscribe(
     unsub = rt.subscribe(_push)
     connection.subscriptions[msg["id"]] = unsub
     connection.send_result(msg["id"], rt.snapshot())
+
+
+@websocket_api.websocket_command(
+    {
+        "type": "iqlight/set_enabled",
+        vol.Required("enabled"): bool,
+    }
+)
+@websocket_api.async_response
+async def ws_set_enabled(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict,
+) -> None:
+    try:
+        rt = get_runtime(hass)
+        await rt.set_enabled(bool(msg["enabled"]))
+        connection.send_result(msg["id"], {"enabled": rt.enabled, "state": rt.snapshot()})
+    except (ValueError, HomeAssistantError) as err:
+        connection.send_error(msg["id"], "set_enabled_failed", str(err))
 
 
 @websocket_api.websocket_command({"type": "iqlight/catalog"})

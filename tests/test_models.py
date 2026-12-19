@@ -55,6 +55,14 @@ class TestModels(unittest.TestCase):
         self.assertFalse(cfg.profiles[const.NORMAL_PROFILE_ID].lock_automations)
         self.assertTrue(cfg.profiles[const.FREE_DESIGN_PROFILE_ID].lock_automations)
         self.assertFalse(cfg.settings.sync_blockers_enabled)
+        self.assertTrue(cfg.settings.enabled)
+
+    def test_global_settings_enabled_roundtrip(self) -> None:
+        settings = models.GlobalSettings.from_dict({"enabled": False})
+        self.assertFalse(settings.enabled)
+        restored = models.GlobalSettings.from_dict(settings.to_dict())
+        self.assertFalse(restored.enabled)
+        self.assertTrue(models.GlobalSettings.from_dict({}).enabled)
 
     def test_builtin_profiles_never_hold_items(self) -> None:
         stored_item = {"entity_id": "light.wz", "state": "on"}

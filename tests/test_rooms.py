@@ -682,6 +682,41 @@ class EngineTests(unittest.TestCase):
 
         run(go())
 
+    def test_master_switch_disabled_blocks_events_and_timers(self) -> None:
+        cfg, room = _config_with_room()
+        cfg.profiles["normal"].room_defaults.window_action = "lights_off_and_block"
+        h = Harness(cfg)
+
+        async def go():
+            # Start an off-timer while enabled.
+            await h.change("binary_sensor.kueche_bewegung", "on")
+            self.assertEqual(h.hass.states.get("light.kueche").state, "on")
+            await h.change("binary_sensor.kueche_bewegung", "off")
+            h.hass.services.calls.clear()
+
+            # Disable master switch: timers reset and no events react.
+            cfg.settings.enabled = False
+            h.engine.reset_all()
+            self.assertEqual(h.engine.room_status(room)["status"], "disabled")
+            self.assertIsNone(h.engine.room_status(room)["paused_until"])
+
+            await h.clock.advance(10 * 60)
+            await h.change("binary_sensor.kueche_bewegung", "on")
+            await h.change("event.kueche_taster", "t_off")
+            await h.change("binary_sensor.kueche_fenster", "on")
+            self.assertEqual(h.hass.services.calls, [])
+            self.assertEqual(h.hass.states.get("light.kueche").state, "on")
+
+            # Re-enable master switch: open window is detected again, closing returns to motion.
+            cfg.settings.enabled = True
+            self.assertEqual(h.engine.room_status(room)["status"], "window")
+            await h.change("binary_sensor.kueche_fenster", "off")
+            self.assertEqual(h.engine.room_status(room)["status"], "motion")
+            await h.change("event.kueche_taster", "t_on")
+            self.assertTrue(len(h.hass.services.calls) > 0)
+
+        run(go())
+
 
 if __name__ == "__main__":
     unittest.main()

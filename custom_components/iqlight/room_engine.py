@@ -123,6 +123,9 @@ class RoomEngine:
         _LOGGER.debug("IQLight %s: %s", room.name, text)
         self._on_change()
 
+    def is_enabled(self) -> bool:
+        return bool(self._get_config().settings.enabled)
+
     def _is_on(self, entity_id: str) -> bool:
         return _state(self.hass.states.get(entity_id)) == "on"
 
@@ -337,6 +340,8 @@ class RoomEngine:
 
     # -------------------------------------------------------------------- events
     async def async_handle_state_change(self, entity_id: str, old: Any, new: Any) -> None:
+        if not self.is_enabled():
+            return
         for room, role in self.rooms_for(entity_id):
             if role == "motion":
                 old_s, new_s = _state(old), _state(new)
@@ -355,6 +360,8 @@ class RoomEngine:
                     self._on_change()
 
     async def async_motion_detected(self, room: Room, sensor: str) -> None:
+        if not self.is_enabled():
+            return
         mode = self._get_mode()
         behavior = mode.room_behavior(room.id)
         settings = mode.room_settings(room.id)
@@ -446,6 +453,8 @@ class RoomEngine:
         return None
 
     async def async_motion_cleared(self, room: Room) -> None:
+        if not self.is_enabled():
+            return
         mode = self._get_mode()
         behavior = mode.room_behavior(room.id)
         rs = self._rs(room.id)
@@ -467,7 +476,12 @@ class RoomEngine:
 
         async def _off() -> None:
             rs.off_cancel = None
-            if not rs.auto_on or self.is_paused(room.id) or self.motion_active(room):
+            if (
+                not self.is_enabled()
+                or not rs.auto_on
+                or self.is_paused(room.id)
+                or self.motion_active(room)
+            ):
                 return
             await self._lights(room, on=False)
             rs.auto_on = False
@@ -477,6 +491,8 @@ class RoomEngine:
         rs.off_cancel = self._call_later(minutes * 60.0, _off)
 
     async def async_switch_pressed(self, room: Room, switch: str) -> None:
+        if not self.is_enabled():
+            return
         mode = self._get_mode()
         behavior = mode.room_behavior(room.id)
         settings = mode.room_settings(room.id)
@@ -549,6 +565,8 @@ class RoomEngine:
             self.pause(room, pause_min)
 
     async def async_window_opened(self, room: Room, window: str) -> None:
+        if not self.is_enabled():
+            return
         action = self.window_action_for(room, window)
         if action in ("lights_off", "lights_off_and_block"):
             rs = self._rs(room.id)
@@ -570,6 +588,8 @@ class RoomEngine:
 
         async def _resume() -> None:
             rs.pause_cancel = None
+            if not self.is_enabled():
+                return
             await self.async_resume(room, note="Pause vorbei, Bewegungsmelder wieder aktiv")
 
         rs.pause_cancel = self._call_later(minutes * 60.0, _resume)
@@ -593,13 +613,27 @@ class RoomEngine:
             self._cancel_off(rs)
             self._cancel_pause(rs)
 
+    def reset_all(self) -> None:
+        """Cancel all timers and forget runtime light ownership flags."""
+        self.stop()
+        for rs in self.states.values():
+            rs.paused_until = None
+            rs.auto_on = False
+            rs.switch_on = False
+            rs.mode_on = False
+            rs.active_off_minutes = None
+            rs.last_switch_press.clear()
+
     # ------------------------------------------------------------------- status
     def room_status(self, room: Room) -> dict[str, Any]:
         mode = self._get_mode()
         behavior = mode.room_behavior(room.id)
         rs = self._rs(room.id)
-        paused = self.is_paused(room.id)
-        if not behavior.motion_enabled:
+        enabled = self.is_enabled()
+        paused = enabled and self.is_paused(room.id)
+        if not enabled:
+            status = "disabled"
+        elif not behavior.motion_enabled:
             status = "manual"
         elif paused:
             status = "paused"

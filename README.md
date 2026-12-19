@@ -4,7 +4,11 @@ Lokale Home-Assistant-Integration für **Lichtprofile, Live-Snapshots und Automa
 
 > **Wichtig:** IQLight greift nach der Installation **nicht** in bestehende Home-Assistant-Automatisierungen ein. Alles läuft vollständig lokal und opt-in.
 
-## Funktionen (v0.3.0)
+## Funktionen (v0.4.0)
+
+### Hauptschalter (An / Aus)
+
+Mit dem **Hauptschalter** (oben im IQLight-Panel, auf der Lovelace-Karte und als `switch.iqlight_hauptschalter` in Home Assistant) schaltest du IQLight komplett **AN** oder **AUS** – perfekt, um erst alles in Ruhe zu konfigurieren, zwischendurch zu testen und bei Bedarf sofort wieder stillzulegen. Wenn der Hauptschalter **AUS** ist, werden keine Bewegungsmelder, Lichtschalter, Fenster oder Modi automatisch ausgeführt und keine externen Automatisierungen gesperrt; der Einzel-Raum-„Live testen“-Button bleibt verfügbar.
 
 ### Modi statt hunderter Automationen
 
@@ -57,6 +61,7 @@ Im Tab **Räume** bekommt jeder Raum einen eigenen farbig markierten Kasten mit:
 | `binary_sensor.iqlight_automatik_gesperrt_<raum>` | Ein Sensor pro Home-Assistant-Bereich: `on`, wenn das aktive Profil diesen Raum sperrt (keine gesperrten Bereiche gewählt = ganzes Haus). Neue Bereiche bekommen automatisch einen Sensor |
 | `sensor.iqlight_aktives_profil` | Zeigt das aktive Profil mit Attributen (`profile_id`, `locked_areas`, `item_count`, `undo_available`) |
 | `sensor.iqlight_raum_<raum>` | Pro Raum: *Bewegungsmelder aktiv*, *Pausiert*, *Fenster offen* oder *Modus-Licht*, mit letztem Ereignis als Attribut |
+| `switch.iqlight_hauptschalter` | Hauptschalter (AN/AUS): pausiert alle Reaktionen & Sperren, während du konfigurierst oder pausierst |
 | `switch.iqlight_freies_design` | 1-Klick-Schalter für *Freies Design* (Automatik sperren ohne Lichtwechsel) |
 
 ## Installation über HACS

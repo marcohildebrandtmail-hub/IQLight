@@ -1,4 +1,4 @@
-/* IQLight 0.3.0 · native ES module sidebar panel · zero build step */
+/* IQLight 0.4.0 · native ES module sidebar panel · zero build step */
 import {
   PRESET_COLORS,
   PRESET_ICONS,
@@ -10,8 +10,8 @@ import {
   itemSwatchColor,
   percentToBrightness,
   profileStatsText,
-} from "./iqlight-utils.js?v=0.3.0";
-import { bindModeRooms, bindRoomsTab, renderModeRooms, renderRoomsTab } from "./iqlight-rooms.js?v=0.3.0";
+} from "./iqlight-utils.js?v=0.4.0";
+import { bindModeRooms, bindRoomsTab, renderModeRooms, renderRoomsTab } from "./iqlight-rooms.js?v=0.4.0";
 
 const PANEL_CSS = `
 :host {
@@ -437,6 +437,36 @@ details.room-box[open] > summary { margin-bottom: 10px; }
 .mode-pills .chip { display: inline-flex; align-items: center; gap: 5px; }
 .kelvin-btns { display: inline-flex; gap: 3px; }
 .kelvin-btns .btn-sm { padding: 4px 6px; font-size: 10px; }
+.master-btn {
+  appearance: none;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  padding: 8px 14px;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.master-btn.on { background: rgba(16,185,129,0.2); color: #10b981; border-color: rgba(16,185,129,0.45); }
+.master-btn.off { background: rgba(239,68,68,0.2); color: #ef4444; border-color: rgba(239,68,68,0.45); }
+.master-off-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 12px 15px;
+  border-radius: 12px;
+  background: rgba(239,68,68,0.12);
+  border: 1px solid rgba(239,68,68,0.38);
+  color: var(--primary-text-color, #f3f4f6);
+  font-size: 13px;
+  line-height: 1.4;
+  margin-bottom: 14px;
+}
+.btn:disabled { opacity: 0.45; cursor: not-allowed; }
 `;
 
 class IQLightPanel extends HTMLElement {
@@ -720,6 +750,23 @@ class IQLightPanel extends HTMLElement {
     }
   }
 
+  async _setEnabled(enabled) {
+    try {
+      const res = await this._hass.callWS({
+        type: "iqlight/set_enabled",
+        enabled: Boolean(enabled),
+      });
+      this._state = res.state;
+      this._showToast(
+        res.enabled
+          ? "IQLight eingeschaltet"
+          : "IQLight ausgeschaltet – alle Automatik-Reaktionen pausiert"
+      );
+    } catch (err) {
+      this._showToast(`Fehler: ${err?.message || err}`, true);
+    }
+  }
+
   async _saveSettings(formData) {
     try {
       const res = await this._hass.callWS({
@@ -736,6 +783,7 @@ class IQLightPanel extends HTMLElement {
   _renderProfilesTab() {
     const profiles = this._state?.profiles || [];
     const activeId = this._state?.active_profile_id;
+    const enabled = this._state?.enabled !== false;
     return `
       <div style="display:flex;justify-content:flex-end;margin-bottom:10px;">
         <button class="btn btn-primary" id="btn-new-mode"><ha-icon icon="mdi:plus"></ha-icon> Neuer Modus</button>
@@ -763,7 +811,7 @@ class IQLightPanel extends HTMLElement {
               </div>
               ${p.description ? `<div class="card-desc">${escapeHtml(p.description)}</div>` : ""}
               <div class="card-actions">
-                <button class="btn btn-primary" data-act="activate" data-id="${escapeHtml(p.id)}">
+                <button class="btn btn-primary" data-act="activate" data-id="${escapeHtml(p.id)}" ${enabled ? "" : `disabled title="Hauptschalter ist AUS"`}>
                   <ha-icon icon="mdi:play"></ha-icon> ${isActive ? "Erneut anwenden" : "Aktivieren"}
                 </button>
                 <button class="btn btn-sm" data-act="edit" data-id="${escapeHtml(p.id)}">
@@ -1178,6 +1226,7 @@ class IQLightPanel extends HTMLElement {
         <div class="item-row"><div><b>binary_sensor.iqlight_automatik_gesperrt_&lt;raum&gt;</b><div class="item-meta">Pro Bereich: AN, wenn das aktive Profil diesen Raum sperrt (gesperrte Bereiche leer = ganzes Haus)</div></div></div>
         <div class="item-row"><div><b>sensor.iqlight_aktives_profil</b><div class="item-meta">Status-Sensor mit Profilname, Elementanzahl &amp; gesperrten Bereichen</div></div></div>
         <div class="item-row"><div><b>sensor.iqlight_raum_&lt;raum&gt;</b><div class="item-meta">Pro IQLight-Raum: Bewegungsmelder aktiv, Pausiert, Fenster offen oder Modus-Licht – mit letztem Ereignis als Attribut</div></div></div>
+        <div class="item-row"><div><b>switch.iqlight_hauptschalter</b><div class="item-meta">Hauptschalter für IQLight (AN/AUS) – ideal zum Konfigurieren &amp; Testen</div></div></div>
         <div class="item-row"><div><b>switch.iqlight_freies_design</b><div class="item-meta">1-Klick-Schalter für „Freies Design“ ohne Lichtänderung</div></div></div>
       </div>
     `;
@@ -1190,6 +1239,7 @@ class IQLightPanel extends HTMLElement {
       return;
     }
 
+    const enabled = st.enabled !== false;
     const bodyHtml =
       this._tab === "profiles"
         ? this._renderProfilesTab()
@@ -1212,27 +1262,40 @@ class IQLightPanel extends HTMLElement {
               <small>Lichtmodi, Räume &amp; Bewegungsmelder · v${escapeHtml(st.version)}</small>
             </div>
           </div>
-          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+          <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+            <button class="master-btn ${enabled ? "on" : "off"}" id="btn-master-toggle" title="IQLight Hauptschalter">
+              <ha-icon icon="${enabled ? "mdi:power" : "mdi:power-off"}" style="--mdc-icon-size:18px;"></ha-icon>
+              Hauptschalter: ${enabled ? "AN" : "AUS"}
+            </button>
             ${
               st.undo_available
-                ? `<button class="btn" id="btn-undo"><ha-icon icon="mdi:undo"></ha-icon> Rückgängig</button>`
+                ? `<button class="btn" id="btn-undo" ${enabled ? "" : "disabled"}><ha-icon icon="mdi:undo"></ha-icon> Rückgängig</button>`
                 : ""
             }
             ${
               st.active_profile_id !== "normal"
-                ? `<button class="btn btn-primary" id="btn-normal"><ha-icon icon="mdi:white-balance-sunny"></ha-icon> Zurück zu ${escapeHtml(st.profiles.find((x) => x.id === "normal")?.name || "Normal")}</button>`
+                ? `<button class="btn btn-primary" id="btn-normal" ${enabled ? "" : "disabled"}><ha-icon icon="mdi:white-balance-sunny"></ha-icon> Zurück zu ${escapeHtml(st.profiles.find((x) => x.id === "normal")?.name || "Normal")}</button>`
                 : ""
             }
           </div>
         </div>
 
-        <div class="status-banner" style="--accent:${escapeHtml(st.active_profile_color || "#10b981")}">
+        ${
+          enabled
+            ? ""
+            : `<div class="master-off-banner">
+                <div><b>Hauptschalter ist AUS</b> – IQLight schaltet aktuell nichts automatisch (Bewegungsmelder, Schalter, Fenster und Modi sind pausiert). Du kannst in Ruhe alles konfigurieren und zum Testen jederzeit wieder einschalten.</div>
+                <button class="btn btn-primary" id="btn-master-enable"><ha-icon icon="mdi:power"></ha-icon> Jetzt einschalten</button>
+              </div>`
+        }
+
+        <div class="status-banner" style="--accent:${escapeHtml(enabled ? st.active_profile_color || "#10b981" : "#ef4444")}">
           <div class="status-main">
-            <div class="pill-icon" style="background:${escapeHtml(st.active_profile_color || "#10b981")}">
-              <ha-icon icon="${escapeHtml(st.active_profile_icon || "mdi:brightness-auto")}"></ha-icon>
+            <div class="pill-icon" style="background:${escapeHtml(enabled ? st.active_profile_color || "#10b981" : "#6b7280")}">
+              <ha-icon icon="${escapeHtml(enabled ? st.active_profile_icon || "mdi:brightness-auto" : "mdi:power-off")}"></ha-icon>
             </div>
             <div>
-              <div class="status-title">Aktiv: ${escapeHtml(st.active_profile_name)}</div>
+              <div class="status-title">${enabled ? `Aktiv: ${escapeHtml(st.active_profile_name)}` : `Pausiert (gewählt: ${escapeHtml(st.active_profile_name)})`}</div>
               <div class="status-sub">Zuletzt geschaltet: ${formatTimestamp(st.last_applied_at)}</div>
             </div>
           </div>
@@ -1267,6 +1330,10 @@ class IQLightPanel extends HTMLElement {
       })
     );
 
+    r.getElementById("btn-master-toggle")?.addEventListener("click", () =>
+      this._setEnabled(this._state?.enabled === false)
+    );
+    r.getElementById("btn-master-enable")?.addEventListener("click", () => this._setEnabled(true));
     r.getElementById("btn-undo")?.addEventListener("click", () => this._undo());
     r.getElementById("btn-new-mode")?.addEventListener("click", () => this._newMode());
     if (this._tab === "rooms") bindRoomsTab(this);
@@ -1487,6 +1554,7 @@ class IQLightPanel extends HTMLElement {
       );
       r.getElementById("btn-set-save")?.addEventListener("click", () => {
         const next = {
+          enabled: s.enabled !== false,
           default_transition: Number(r.getElementById("set-trans")?.value || 1),
           auto_backup_before_activate: Boolean(r.getElementById("set-backup")?.checked),
           sync_blockers_enabled: Boolean(r.getElementById("set-sync-en")?.checked),

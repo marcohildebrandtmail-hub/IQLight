@@ -1,4 +1,4 @@
-/* IQLight 0.3.0 · rooms tab and per-mode room rules · zero dependencies */
+/* IQLight 0.4.0 · rooms tab and per-mode room rules · zero dependencies */
 import {
   LIGHT_KIND_META,
   brightnessToPercent,
@@ -8,7 +8,7 @@ import {
   itemSwatchColor,
   percentToBrightness,
   roomKindMeta,
-} from "./iqlight-utils.js?v=0.3.0";
+} from "./iqlight-utils.js?v=0.4.0";
 
 export const SWITCH_ACTIONS = [
   ["ignore", "Nichts tun (Schalter gesperrt)"],
@@ -111,6 +111,7 @@ export const DEFAULT_BEHAVIOR = {
 };
 
 export const ROOM_STATUS = {
+  disabled: { label: "Hauptschalter aus", cls: "badge-lock", icon: "mdi:power-off" },
   motion: { label: "Bewegungsmelder aktiv", cls: "badge-open", icon: "mdi:motion-sensor" },
   paused: { label: "Pausiert", cls: "badge-lock", icon: "mdi:pause-circle-outline" },
   window: { label: "Fenster offen", cls: "badge-lock", icon: "mdi:window-open-variant" },

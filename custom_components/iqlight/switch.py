@@ -1,4 +1,4 @@
-"""Switch entity for quick 'Freies Design' toggle."""
+"""Switch entities for IQLight master toggle and quick 'Freies Design' toggle."""
 
 from __future__ import annotations
 
@@ -20,7 +20,36 @@ async def async_setup_entry(
     async_add_entities: AddEntitiesCallback,
 ) -> None:
     runtime: IQLightRuntime = entry.runtime_data
-    async_add_entities([IQLightFreeDesignSwitch(runtime)])
+    async_add_entities([IQLightMasterSwitch(runtime), IQLightFreeDesignSwitch(runtime)])
+
+
+class IQLightMasterSwitch(IQLightEntity, SwitchEntity):
+    """Master ON/OFF switch so IQLight can be configured and tested safely."""
+
+    def __init__(self, runtime: IQLightRuntime) -> None:
+        super().__init__(runtime, "master_enabled", "Hauptschalter")
+
+    @property
+    def is_on(self) -> bool:
+        return self.runtime.enabled
+
+    @property
+    def icon(self) -> str:
+        return "mdi:power" if self.is_on else "mdi:power-off"
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        return {
+            "active_profile_id": self.runtime.active_profile_id,
+            "active_profile_name": self.runtime.active_profile.name,
+            "rooms_count": len(self.runtime.config.rooms),
+        }
+
+    async def async_turn_on(self, **kwargs: Any) -> None:
+        await self.runtime.set_enabled(True)
+
+    async def async_turn_off(self, **kwargs: Any) -> None:
+        await self.runtime.set_enabled(False)
 
 
 class IQLightFreeDesignSwitch(IQLightEntity, SwitchEntity):
