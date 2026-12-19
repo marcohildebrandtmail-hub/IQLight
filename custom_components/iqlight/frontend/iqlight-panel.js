@@ -1,4 +1,4 @@
-/* IQLight 0.4.0 · native ES module sidebar panel · zero build step */
+/* IQLight 0.4.1 · native ES module sidebar panel · zero build step */
 import {
   PRESET_COLORS,
   PRESET_ICONS,
@@ -10,8 +10,8 @@ import {
   itemSwatchColor,
   percentToBrightness,
   profileStatsText,
-} from "./iqlight-utils.js?v=0.4.0";
-import { bindModeRooms, bindRoomsTab, renderModeRooms, renderRoomsTab } from "./iqlight-rooms.js?v=0.4.0";
+} from "./iqlight-utils.js?v=0.4.1";
+import { bindModeRooms, bindRoomsTab, renderModeRooms, renderRoomsTab } from "./iqlight-rooms.js?v=0.4.1";
 
 const PANEL_CSS = `
 :host {
@@ -99,6 +99,11 @@ const PANEL_CSS = `
 .badge-lock { background: rgba(245, 158, 11, 0.18); color: #f59e0b; }
 .badge-open { background: rgba(16, 185, 129, 0.18); color: #10b981; }
 .badge-info { background: rgba(59, 130, 246, 0.16); color: #60a5fa; }
+.tabs,
+.section,
+.room-card {
+  scroll-margin-top: 12px;
+}
 .tabs {
   display: flex;
   gap: 6px;
@@ -604,6 +609,7 @@ class IQLightPanel extends HTMLElement {
       rooms: {},
     };
     this._tab = "editor";
+    this._scrollTo = ".tabs";
     this._render();
   }
 
@@ -704,6 +710,7 @@ class IQLightPanel extends HTMLElement {
       this._state = res.state;
       this._editProfile = JSON.parse(JSON.stringify(res.profile));
       this._tab = "editor";
+      this._scrollTo = ".tabs";
       this._showToast(`Modus „${res.profile.name}“ erstellt`);
     } catch (err) {
       this._showToast(`Duplizieren fehlgeschlagen: ${err?.message || err}`, true);
@@ -732,6 +739,7 @@ class IQLightPanel extends HTMLElement {
     if (!prof) return;
     this._editProfile = JSON.parse(JSON.stringify(prof));
     this._tab = "editor";
+    this._scrollTo = ".tabs";
     this._render();
   }
 
@@ -1319,6 +1327,25 @@ class IQLightPanel extends HTMLElement {
     `;
 
     this._bindEvents();
+    this._applyPendingScroll();
+  }
+
+  // The panel is re-rendered from scratch, so the browser keeps the old scroll
+  // offset. When an editor opens above the list (or a tab changes) the user
+  // would land somewhere in the middle of new content – especially on phones.
+  // Scroll the element that was just opened into view instead.
+  _applyPendingScroll() {
+    const selector = this._scrollTo;
+    if (!selector) return;
+    this._scrollTo = null;
+    requestAnimationFrame(() => {
+      const el = this.shadowRoot.querySelector(selector);
+      if (!el) return;
+      // Leave the page alone when the target is already near the top of the screen.
+      const top = el.getBoundingClientRect().top;
+      if (top >= 0 && top <= window.innerHeight * 0.4) return;
+      el.scrollIntoView({ block: "start" });
+    });
   }
 
   _bindEvents() {
@@ -1326,6 +1353,7 @@ class IQLightPanel extends HTMLElement {
     r.querySelectorAll("[data-tab]").forEach((el) =>
       el.addEventListener("click", () => {
         this._tab = el.dataset.tab;
+        this._scrollTo = ".tabs";
         this._render();
       })
     );
