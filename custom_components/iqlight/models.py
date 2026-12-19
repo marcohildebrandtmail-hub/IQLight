@@ -11,8 +11,10 @@ from .const import (
     DEFAULT_TRANSITION,
     FREE_DESIGN_PROFILE_ID,
     NORMAL_PROFILE_ID,
+    SEED_VERSION,
     SUPPORTED_ITEM_DOMAINS,
 )
+from .room_models import ModeRoomSettings, Room, RoomBehavior
 
 _ID_RE = re.compile(r"[^a-z0-9_]+")
 _COLOR_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
@@ -206,7 +208,23 @@ class LightProfile:
     auto_reset_entity: str | None = None
     auto_reset_state: str = "on"
     sort_order: int = 100
+    room_defaults: RoomBehavior = field(default_factory=RoomBehavior)
+    rooms: dict[str, ModeRoomSettings] = field(default_factory=dict)
     updated_at: float = field(default_factory=time.time)
+
+    def room_settings(self, room_id: str) -> ModeRoomSettings:
+        """Per-room settings of this mode (fresh defaults if the room is not configured)."""
+        settings = self.rooms.get(room_id)
+        if settings is None:
+            return ModeRoomSettings(behavior=RoomBehavior.from_dict(None, self.room_defaults))
+        return settings
+
+    def room_behavior(self, room_id: str) -> RoomBehavior:
+        """Effective rules for a room: the mode defaults or the room's own rules."""
+        settings = self.rooms.get(room_id)
+        if settings is None or settings.use_defaults:
+            return self.room_defaults
+        return settings.behavior
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -227,6 +245,8 @@ class LightProfile:
             "auto_reset_entity": self.auto_reset_entity,
             "auto_reset_state": self.auto_reset_state,
             "sort_order": self.sort_order,
+            "room_defaults": self.room_defaults.to_dict(),
+            "rooms": {rid: r.to_dict() for rid, r in self.rooms.items()},
             "updated_at": self.updated_at,
         }
 
@@ -261,6 +281,22 @@ class LightProfile:
         else:
             auto_reset_entity = None
 
+        room_defaults = RoomBehavior.from_dict(
+            raw.get("room_defaults"), _default_behavior(pid)
+        )
+        rooms: dict[str, ModeRoomSettings] = {}
+        raw_rooms = raw.get("rooms")
+        if isinstance(raw_rooms, dict):
+            for rid, rdata in raw_rooms.items():
+                if not isinstance(rid, str) or not rid.strip():
+                    continue
+                settings = ModeRoomSettings.from_dict(rdata, room_defaults)
+                # Validate fixed light items with the same rules as profile items.
+                settings.items = [ProfileItem.from_dict(i).to_dict() for i in settings.items]
+                if settings.on_activate == "scene" and not settings.activate_scene:
+                    settings.on_activate = "keep"
+                rooms[rid.strip()] = settings
+
         return cls(
             id=pid,
             name=name,
@@ -279,8 +315,100 @@ class LightProfile:
             auto_reset_entity=auto_reset_entity,
             auto_reset_state=str(raw.get("auto_reset_state", "on")).strip() or "on",
             sort_order=int(raw.get("sort_order", 100)),
+            room_defaults=room_defaults,
+            rooms=rooms,
             updated_at=float(raw.get("updated_at", time.time())),
         )
+
+
+# Behaviour of a freshly created mode: party-like modes own the light, so motion
+# sensors and wall switches leave it alone. Only "Natürliches Licht" runs on motion.
+_EVENT_BEHAVIOR = {
+    "motion_enabled": False,
+    "switch_action": "ignore",
+    "switch_pause_minutes": 0.0,
+    "window_action": "normal",
+}
+
+
+def _default_behavior(profile_id: str) -> RoomBehavior:
+    if profile_id == NORMAL_PROFILE_ID:
+        return RoomBehavior()
+    if profile_id == FREE_DESIGN_PROFILE_ID:
+        return RoomBehavior.from_dict(
+            {"motion_enabled": False, "switch_action": "toggle", "switch_pause_minutes": 0}
+        )
+    return RoomBehavior.from_dict(_EVENT_BEHAVIOR)
+
+
+OLD_NORMAL_NAME = "Normal / Automatik"
+NORMAL_NAME = "Natürliches Licht"
+
+# Starter modes Marco asked for. They are ordinary modes: editable and deletable.
+STARTER_MODES: tuple[dict[str, Any], ...] = (
+    {
+        "id": "besuch_abends",
+        "name": "Besuch abends",
+        "icon": "mdi:account-group",
+        "color": "#f97316",
+        "description": "Feste Lichtstimmung für Gäste, Bewegungsmelder und Schalter ruhen.",
+        "sort_order": 20,
+    },
+    {
+        "id": "besuch_draussen",
+        "name": "Besuch draußen",
+        "icon": "mdi:pine-tree-variant-outline",
+        "color": "#14b8a6",
+        "description": "Garten und Terrasse fest beleuchtet, innen läuft die Bewegung weiter.",
+        "sort_order": 30,
+        "room_defaults": {
+            "motion_enabled": True,
+            "switch_action": "bright",
+            "switch_pause_minutes": 10,
+            "window_action": "normal",
+        },
+    },
+    {
+        "id": "halloween",
+        "name": "Halloween",
+        "icon": "mdi:halloween",
+        "color": "#ea580c",
+        "description": "Gruselige Farben, keine Bewegungsmelder.",
+        "sort_order": 40,
+    },
+    {
+        "id": "weihnachten",
+        "name": "Weihnachten",
+        "icon": "mdi:pine-tree",
+        "color": "#dc2626",
+        "description": "Warme Weihnachtsstimmung, keine Bewegungsmelder.",
+        "sort_order": 50,
+    },
+    {
+        "id": "geburtstag_sophie",
+        "name": "Geburtstag Sophie",
+        "icon": "mdi:cake-variant",
+        "color": "#ec4899",
+        "description": "Partylicht für Sophies Geburtstag, Schalter gesperrt.",
+        "sort_order": 60,
+    },
+    {
+        "id": "silvester",
+        "name": "Silvester",
+        "icon": "mdi:party-popper",
+        "color": "#eab308",
+        "description": "Partylicht zum Jahreswechsel, Schalter gesperrt.",
+        "sort_order": 70,
+    },
+)
+
+
+def starter_modes() -> dict[str, LightProfile]:
+    out: dict[str, LightProfile] = {}
+    for raw in STARTER_MODES:
+        profile = LightProfile.from_dict({**raw, "builtin": False, "lock_automations": True})
+        out[profile.id] = profile
+    return out
 
 
 def default_profiles() -> dict[str, LightProfile]:
@@ -288,10 +416,13 @@ def default_profiles() -> dict[str, LightProfile]:
     return {
         NORMAL_PROFILE_ID: LightProfile(
             id=NORMAL_PROFILE_ID,
-            name="Normal / Automatik",
-            icon="mdi:brightness-auto",
+            name=NORMAL_NAME,
+            icon="mdi:white-balance-sunny",
             color="#10b981",
-            description="Alltagsmodus: Alle Licht-Automatisierungen laufen normal.",
+            description=(
+                "Alltag: Bewegungsmelder schalten pro Raum die hinterlegte Szene, "
+                "Lichtschalter pausieren die Bewegung."
+            ),
             builtin=True,
             lock_automations=False,
             items=[],
@@ -310,6 +441,7 @@ def default_profiles() -> dict[str, LightProfile]:
             lock_automations=True,
             items=[],
             sort_order=10,
+            room_defaults=_default_behavior(FREE_DESIGN_PROFILE_ID),
         ),
     }
 
@@ -396,6 +528,23 @@ class Configuration:
 
     profiles: dict[str, LightProfile] = field(default_factory=default_profiles)
     settings: GlobalSettings = field(default_factory=GlobalSettings)
+    rooms: dict[str, Room] = field(default_factory=dict)
+    seed_version: int = 0
+
+    def ensure_seeded(self) -> None:
+        """Add starter modes once; deleted starter modes stay deleted afterwards."""
+        if self.seed_version >= SEED_VERSION:
+            return
+        for pid, profile in starter_modes().items():
+            self.profiles.setdefault(pid, profile)
+        normal = self.profiles.get(NORMAL_PROFILE_ID)
+        if normal is not None and normal.name == OLD_NORMAL_NAME:
+            normal.name = NORMAL_NAME
+            normal.icon = "mdi:white-balance-sunny"
+        self.seed_version = SEED_VERSION
+
+    def ordered_rooms(self) -> list[Room]:
+        return sorted(self.rooms.values(), key=lambda r: (r.sort_order, r.name.lower(), r.id))
 
     def ensure_builtins(self) -> None:
         defaults = default_profiles()
@@ -420,6 +569,8 @@ class Configuration:
         return {
             "profiles": {pid: p.to_dict() for pid, p in self.profiles.items()},
             "settings": self.settings.to_dict(),
+            "rooms": {rid: r.to_dict() for rid, r in self.rooms.items()},
+            "seed_version": self.seed_version,
         }
 
     @classmethod
@@ -427,6 +578,7 @@ class Configuration:
         if not isinstance(raw, dict):
             cfg = cls()
             cfg.ensure_builtins()
+            cfg.ensure_seeded()
             return cfg
         profiles: dict[str, LightProfile] = {}
         raw_profiles = raw.get("profiles", {})
@@ -436,11 +588,25 @@ class Configuration:
                     merged = {**pdata, "id": pdata.get("id") or pid}
                     prof = LightProfile.from_dict(merged)
                     profiles[prof.id] = prof
+        rooms: dict[str, Room] = {}
+        raw_rooms = raw.get("rooms", {})
+        if isinstance(raw_rooms, dict):
+            for rid, rdata in raw_rooms.items():
+                if isinstance(rdata, dict):
+                    room = Room.from_dict({**rdata, "id": rdata.get("id") or rid})
+                    rooms[room.id] = room
+        try:
+            seed_version = int(raw.get("seed_version", 0))
+        except (TypeError, ValueError):
+            seed_version = 0
         cfg = cls(
             profiles=profiles,
             settings=GlobalSettings.from_dict(raw.get("settings")),
+            rooms=rooms,
+            seed_version=seed_version,
         )
         cfg.ensure_builtins()
+        cfg.ensure_seeded()
         return cfg
 
 

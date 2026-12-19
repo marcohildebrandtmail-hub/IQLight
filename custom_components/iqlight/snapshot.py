@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 from homeassistant.core import HomeAssistant, State
@@ -240,6 +241,47 @@ def affected_entities(hass: HomeAssistant, items: list[ProfileItem]) -> list[str
     return result
 
 
+MOTION_CLASSES = ("motion", "occupancy", "presence")
+WINDOW_CLASSES = ("window", "door", "opening", "garage_door")
+_MOTION_NAME_RE = re.compile(
+    r"motion|beweg|pr[äa]senz|belegung|occupancy|presence|\bbwm\b", re.I
+)
+_WINDOW_NAME_RE = re.compile(r"fenster|t[üu]r|window|door|kontakt", re.I)
+_BUTTON_EVENT_HINT_RE = re.compile(
+    r"press|push|click|release|hold|tap|button|turn|rotate|single|double|triple|long|short",
+    re.I,
+)
+
+
+def _entity_platform(entity_id: str, ent_reg: er.EntityRegistry | None) -> str:
+    if ent_reg is None:
+        return ""
+    entry = ent_reg.async_get(entity_id)
+    if entry is None:
+        return ""
+    return str(getattr(entry, "platform", "") or "").lower()
+
+
+def _detect_light_kind(
+    entity_id: str, state: State, ent_reg: er.EntityRegistry | None
+) -> tuple[str, str]:
+    platform = _entity_platform(entity_id, ent_reg)
+    low = entity_id.lower()
+    if state.attributes.get("is_hue_group"):
+        return "hue_group", platform or "hue"
+    if isinstance(state.attributes.get("entity_id"), (list, tuple)) or platform == "group":
+        return "group", platform or "group"
+    if platform == "hue":
+        return "hue", "hue"
+    if platform == "wled" or "wled" in low:
+        return "wled", platform or "wled"
+    if platform == "shelly" or "shelly" in low:
+        return "shelly", platform or "shelly"
+    if platform == "matter":
+        return "matter", "matter"
+    return "other", platform
+
+
 def build_catalog(hass: HomeAssistant) -> dict[str, Any]:
     """Return HA areas, lights, scenes, preset selects, and blocker input_booleans for the UI."""
     area_reg = ar.async_get(hass)
@@ -256,18 +298,21 @@ def build_catalog(hass: HomeAssistant) -> dict[str, Any]:
     presets: list[dict[str, Any]] = []
     switches: list[dict[str, Any]] = []
     blockers: list[dict[str, Any]] = []
+    motion: list[dict[str, Any]] = []
+    windows: list[dict[str, Any]] = []
+    buttons: list[dict[str, Any]] = []
+    lux: list[dict[str, Any]] = []
 
     for st in sorted(hass.states.async_all(), key=lambda s: s.entity_id):
         eid = st.entity_id
         dom = entity_domain(eid)
         fn = str(st.attributes.get("friendly_name", eid))
         area_id = _resolve_area_id(eid, ent_reg, dev_reg)
+        platform = _entity_platform(eid, ent_reg)
 
         if dom == "light":
-            is_group = bool(
-                st.attributes.get("is_hue_group")
-                or isinstance(st.attributes.get("entity_id"), (list, tuple))
-            )
+            kind, plat = _detect_light_kind(eid, st, ent_reg)
+            is_group = kind in ("hue_group", "group")
             lights.append(
                 {
                     "entity_id": eid,
@@ -278,11 +323,29 @@ def build_catalog(hass: HomeAssistant) -> dict[str, Any]:
                     "rgb_color": st.attributes.get("rgb_color"),
                     "color_temp_kelvin": st.attributes.get("color_temp_kelvin"),
                     "is_group": is_group,
+                    "kind": kind,
+                    "platform": plat,
+                    "supported_color_modes": list(st.attributes.get("supported_color_modes") or []),
+                    "effect_list": list(st.attributes.get("effect_list") or [])[:60],
                 }
             )
         elif dom == "scene":
-            scenes.append({"entity_id": eid, "name": fn, "area_id": area_id})
+            scenes.append(
+                {
+                    "entity_id": eid,
+                    "name": fn,
+                    "area_id": area_id,
+                    "group_name": st.attributes.get("group_name"),
+                }
+            )
         elif dom in ("select", "input_select") and _is_preset_select(eid, st):
+            low = eid.lower()
+            is_wled_preset = (
+                platform == "wled"
+                or "wled" in low
+                or "_voreinstellung" in low
+                or "_preset" in low
+            )
             presets.append(
                 {
                     "entity_id": eid,
@@ -290,14 +353,61 @@ def build_catalog(hass: HomeAssistant) -> dict[str, Any]:
                     "state": st.state,
                     "options": list(st.attributes.get("options", [])),
                     "area_id": area_id,
+                    "kind": "wled_preset" if is_wled_preset else "scene_select",
+                    "platform": platform,
                 }
             )
         elif dom == "switch":
             switches.append(
-                {"entity_id": eid, "name": fn, "state": st.state, "area_id": area_id}
+                {
+                    "entity_id": eid,
+                    "name": fn,
+                    "state": st.state,
+                    "area_id": area_id,
+                    "kind": "switch",
+                    "platform": platform,
+                    "secondary": True,
+                }
             )
         elif dom == "input_boolean":
             blockers.append({"entity_id": eid, "name": fn, "state": st.state})
+
+        # Room building blocks (an entity may appear in several lists).
+        device_class = str(st.attributes.get("device_class") or "")
+        entry = {"entity_id": eid, "name": fn, "area_id": area_id, "device_class": device_class}
+        label_text = f"{eid} {fn}"
+        if dom == "binary_sensor" and (
+            device_class in MOTION_CLASSES
+            or (not device_class and _MOTION_NAME_RE.search(label_text))
+        ):
+            motion.append(entry)
+        elif dom == "binary_sensor" and (
+            device_class in WINDOW_CLASSES
+            or (not device_class and _WINDOW_NAME_RE.search(label_text))
+        ):
+            windows.append(entry)
+        elif dom == "sensor" and device_class == "illuminance":
+            lux.append(entry)
+        if dom == "event":
+            event_types = st.attributes.get("event_types")
+            if (
+                isinstance(event_types, (list, tuple))
+                and event_types
+                and not any(_BUTTON_EVENT_HINT_RE.search(str(t)) for t in event_types)
+            ):
+                buttons.append({**entry, "secondary": True})
+            else:
+                buttons.append(entry)
+        elif dom in ("input_button", "button") or (
+            dom == "sensor" and (eid.endswith("_action") or eid.endswith("_click"))
+        ):
+            buttons.append(entry)
+        elif dom in ("switch", "input_boolean") or (
+            dom == "binary_sensor"
+            and device_class not in MOTION_CLASSES
+            and device_class not in WINDOW_CLASSES
+        ):
+            buttons.append({**entry, "secondary": True})
 
     return {
         "areas": areas,
@@ -306,4 +416,8 @@ def build_catalog(hass: HomeAssistant) -> dict[str, Any]:
         "presets": presets,
         "switches": switches,
         "blockers": blockers,
+        "motion": motion,
+        "windows": windows,
+        "buttons": buttons,
+        "lux": lux,
     }

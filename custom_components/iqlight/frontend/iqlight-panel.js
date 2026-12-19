@@ -1,4 +1,4 @@
-/* IQLight 0.1.0 · native ES module sidebar panel · zero build step */
+/* IQLight 0.3.0 · native ES module sidebar panel · zero build step */
 import {
   PRESET_COLORS,
   PRESET_ICONS,
@@ -10,7 +10,8 @@ import {
   itemSwatchColor,
   percentToBrightness,
   profileStatsText,
-} from "./iqlight-utils.js?v=0.1.0";
+} from "./iqlight-utils.js?v=0.3.0";
+import { bindModeRooms, bindRoomsTab, renderModeRooms, renderRoomsTab } from "./iqlight-rooms.js?v=0.3.0";
 
 const PANEL_CSS = `
 :host {
@@ -228,7 +229,7 @@ label.field {
   font-weight: 600;
   color: var(--secondary-text-color, #9ca3af);
 }
-input[type="text"], input[type="number"], select, textarea {
+input[type="text"], input[type="number"], input[type="time"], select, textarea {
   width: 100%;
   padding: 9px 11px;
   border-radius: 9px;
@@ -236,6 +237,15 @@ input[type="text"], input[type="number"], select, textarea {
   background: var(--primary-background-color, #111827);
   color: var(--primary-text-color, #f3f4f6);
   font-size: 13px;
+}
+input[type="color"] {
+  width: 36px;
+  height: 32px;
+  padding: 2px;
+  border-radius: 7px;
+  border: 1px solid var(--divider-color, rgba(255,255,255,0.16));
+  background: var(--primary-background-color, #111827);
+  cursor: pointer;
 }
 .chips {
   display: flex;
@@ -320,7 +330,113 @@ input[type="text"], input[type="number"], select, textarea {
   border: 2px solid transparent;
   cursor: pointer;
 }
+.room-slots {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+  margin-top: 10px;
+}
+.room-slot {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: rgba(128,128,128,0.08);
+}
+.room-slot b { margin-left: auto; }
+.room-editor-slots {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 12px;
+  margin-top: 14px;
+}
+.room-box {
+  border: 1px solid var(--divider-color, rgba(255,255,255,0.12));
+  border-radius: 12px;
+  padding: 12px;
+  margin-bottom: 10px;
+}
+details.room-box > summary {
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  list-style: none;
+}
+details.room-box > summary::-webkit-details-marker { display: none; }
+details.room-box[open] > summary { margin-bottom: 10px; }
+.room-box-body { padding-top: 4px; }
+.form-grid.compact { margin-top: 8px; }
+.chip-x {
+  border: none;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  font-size: 14px;
+  padding: 0 0 0 4px;
+}
 .color-dot.selected { border-color: #fff; transform: scale(1.1); }
+.pill-icon.sm { width: 28px; height: 28px; border-radius: 8px; }
+.room-mode-box { background: rgba(128,128,128,0.04); }
+.pill-badges { display: inline-flex; flex-wrap: wrap; gap: 5px; margin-left: auto; }
+.sub-card {
+  background: rgba(128,128,128,0.06);
+  border: 1px solid var(--divider-color, rgba(255,255,255,0.08));
+  border-radius: 10px;
+  padding: 11px 12px;
+  margin-top: 10px;
+}
+.sub-card-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  font-size: 13px;
+  font-weight: 700;
+  margin-bottom: 6px;
+}
+.override-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 7px 0;
+  border-bottom: 1px solid var(--divider-color, rgba(255,255,255,0.07));
+  font-size: 12px;
+}
+.override-row:last-child { border-bottom: none; }
+.override-fields {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  flex: 1;
+  justify-content: flex-end;
+}
+.override-fields select { width: auto; min-width: 140px; max-width: 240px; }
+.kind-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+  background: color-mix(in srgb, var(--kc, #6b7280) 22%, transparent);
+  color: var(--kc, #d1d5db);
+  border: 1px solid color-mix(in srgb, var(--kc, #6b7280) 45%, transparent);
+  white-space: nowrap;
+}
+.filter-row { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 6px; }
+.chip.chip-sm { padding: 3px 8px; font-size: 11px; }
+.mode-pills { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.mode-pills .chip { display: inline-flex; align-items: center; gap: 5px; }
+.kelvin-btns { display: inline-flex; gap: 3px; }
+.kelvin-btns .btn-sm { padding: 4px 6px; font-size: 10px; }
 `;
 
 class IQLightPanel extends HTMLElement {
@@ -350,6 +466,16 @@ class IQLightPanel extends HTMLElement {
     // Editor tab state
     this._editProfile = null;
     this._addEntityId = "";
+    this._openModeRooms = new Set();
+    this._showAllBlockers = false;
+
+    // Rooms tab state
+    this._editRoom = null;
+    this._roomSlotFilters = {};
+    this._roomRulesId = null;
+    this._roomRulesModeId = null;
+    this._roomRulesDraft = null;
+    this._deferredRender = false;
   }
 
   set hass(hass) {
@@ -381,7 +507,7 @@ class IQLightPanel extends HTMLElement {
       const sub = await this._hass.connection.subscribeMessage(
         (msg) => {
           this._state = msg;
-          this._render();
+          this._renderUnlessTyping();
         },
         { type: "iqlight/subscribe" }
       );
@@ -399,6 +525,56 @@ class IQLightPanel extends HTMLElement {
     } finally {
       this._connecting = false;
     }
+  }
+
+  // Live pushes (e.g. motion in a room) must not steal focus while typing.
+  _renderUnlessTyping() {
+    const active = this.shadowRoot.activeElement;
+    if (active && ["INPUT", "SELECT", "TEXTAREA"].includes(active.tagName)) {
+      if (!this._deferredRender) {
+        this._deferredRender = true;
+        active.addEventListener(
+          "blur",
+          () => {
+            this._deferredRender = false;
+            setTimeout(() => this._render(), 0);
+          },
+          { once: true }
+        );
+      }
+      return;
+    }
+    this._render();
+  }
+
+  _newMode() {
+    this._editProfile = {
+      name: "Neuer Modus",
+      icon: "mdi:party-popper",
+      color: "#8b5cf6",
+      description: "",
+      lock_automations: true,
+      locked_areas: [],
+      sync_blockers: [],
+      items: [],
+      transition: 1,
+      repeat_count: 1,
+      room_defaults: {
+        motion_enabled: false,
+        motion_off_minutes: 5,
+        motion_max_lux: null,
+        motion_only_when_dark: false,
+        motion_time_from: null,
+        motion_time_to: null,
+        switch_action: "ignore",
+        switch_brightness_pct: 100,
+        switch_pause_minutes: 0,
+        window_action: "normal",
+      },
+      rooms: {},
+    };
+    this._tab = "editor";
+    this._render();
   }
 
   _showToast(message, isErr = false) {
@@ -420,7 +596,8 @@ class IQLightPanel extends HTMLElement {
       this._state = res.state;
       const r = res.result;
       const errNote = r.errors?.length ? ` (${r.errors.length} Hinweise)` : "";
-      this._showToast(`Profil aktiviert: ${r.applied} Elemente geschaltet${errNote}`);
+      const prof = res.state.profiles.find((p) => p.id === profileId);
+      this._showToast(`Modus „${prof?.name || profileId}“ aktiv${r.applied ? ` · ${r.applied} Elemente geschaltet` : ""}${errNote}`);
     } catch (err) {
       this._showToast(`Fehler: ${err?.message || err}`, true);
     }
@@ -457,7 +634,7 @@ class IQLightPanel extends HTMLElement {
       ? this._state.profiles.find((p) => p.id === overwriteProfileId)?.name || this._snapName
       : this._snapName.trim();
     if (!name) {
-      this._showToast("Bitte zuerst einen Profilnamen eingeben", true);
+      this._showToast("Bitte zuerst einen Namen für den Modus eingeben", true);
       return;
     }
     try {
@@ -481,17 +658,32 @@ class IQLightPanel extends HTMLElement {
       this._snapPreview = null;
       this._tab = "profiles";
       this._showToast(
-        `Profil „${res.profile.name}“ gespeichert (${res.profile.items.length} Elemente)`
+        `Modus „${res.profile.name}“ gespeichert (${res.profile.items.length} Elemente)`
       );
     } catch (err) {
       this._showToast(`Speichern fehlgeschlagen: ${err?.message || err}`, true);
     }
   }
 
+  async _duplicateProfile(profileId) {
+    try {
+      const res = await this._hass.callWS({
+        type: "iqlight/profile/duplicate",
+        profile_id: profileId,
+      });
+      this._state = res.state;
+      this._editProfile = JSON.parse(JSON.stringify(res.profile));
+      this._tab = "editor";
+      this._showToast(`Modus „${res.profile.name}“ erstellt`);
+    } catch (err) {
+      this._showToast(`Duplizieren fehlgeschlagen: ${err?.message || err}`, true);
+    }
+  }
+
   async _deleteProfile(profileId) {
     const prof = this._state?.profiles?.find((p) => p.id === profileId);
     if (!prof) return;
-    if (!window.confirm(`Profil „${prof.name}“ wirklich löschen?`)) return;
+    if (!window.confirm(`Modus „${prof.name}“ wirklich löschen?`)) return;
     try {
       const res = await this._hass.callWS({
         type: "iqlight/profile/delete",
@@ -499,7 +691,7 @@ class IQLightPanel extends HTMLElement {
       });
       this._state = res.state;
       if (this._editProfile?.id === profileId) this._editProfile = null;
-      this._showToast(`Profil „${prof.name}“ gelöscht`);
+      this._showToast(`Modus „${prof.name}“ gelöscht`);
     } catch (err) {
       this._showToast(`Löschen fehlgeschlagen: ${err?.message || err}`, true);
     }
@@ -522,7 +714,7 @@ class IQLightPanel extends HTMLElement {
       });
       this._state = res.state;
       this._editProfile = JSON.parse(JSON.stringify(res.profile));
-      this._showToast(`Profil „${res.profile.name}“ gespeichert`);
+      this._showToast(`Modus „${res.profile.name}“ gespeichert`);
     } catch (err) {
       this._showToast(`Speichern fehlgeschlagen: ${err?.message || err}`, true);
     }
@@ -545,6 +737,9 @@ class IQLightPanel extends HTMLElement {
     const profiles = this._state?.profiles || [];
     const activeId = this._state?.active_profile_id;
     return `
+      <div style="display:flex;justify-content:flex-end;margin-bottom:10px;">
+        <button class="btn btn-primary" id="btn-new-mode"><ha-icon icon="mdi:plus"></ha-icon> Neuer Modus</button>
+      </div>
       <div class="grid">
         ${profiles
           .map((p) => {
@@ -561,8 +756,9 @@ class IQLightPanel extends HTMLElement {
                     <div class="item-meta">${escapeHtml(profileStatsText(p))}</div>
                   </div>
                 </div>
-                <span class="badge ${p.lock_automations ? "badge-lock" : "badge-open"}">
-                  ${p.lock_automations ? "Gesperrt" : "Automatik"}
+                <span class="badge ${p.room_defaults?.motion_enabled ? "badge-open" : "badge-lock"}">
+                  <ha-icon icon="${p.room_defaults?.motion_enabled ? "mdi:motion-sensor" : "mdi:motion-sensor-off"}" style="--mdc-icon-size:14px;"></ha-icon>
+                  ${p.room_defaults?.motion_enabled ? "Bewegung" : "Ohne Bewegung"}
                 </span>
               </div>
               ${p.description ? `<div class="card-desc">${escapeHtml(p.description)}</div>` : ""}
@@ -572,6 +768,9 @@ class IQLightPanel extends HTMLElement {
                 </button>
                 <button class="btn btn-sm" data-act="edit" data-id="${escapeHtml(p.id)}">
                   <ha-icon icon="mdi:pencil-outline"></ha-icon> Bearbeiten
+                </button>
+                <button class="btn btn-sm" data-act="duplicate" data-id="${escapeHtml(p.id)}" title="Modus duplizieren">
+                  <ha-icon icon="mdi:content-copy"></ha-icon>
                 </button>
                 ${
                   !p.builtin
@@ -621,12 +820,12 @@ class IQLightPanel extends HTMLElement {
 
     return `
       <div class="section">
-        <h2>Live-Snapshot als neues Profil speichern</h2>
+        <h2>Live-Snapshot als neuen Modus speichern</h2>
         <div class="notice">
-          Stelle dein Haus einfach live so ein, wie es dir gefällt (Hue, Shellys, WLED-Presets) – und speichere den Zustand hier mit einem Klick als Profil. Bestehende Automatisierungen werden dabei nicht verändert.
+          Stelle dein Haus einfach live so ein, wie es dir gefällt (Hue, Shellys, WLED-Presets) – und speichere den Zustand hier mit einem Klick als Modus. Bestehende Automatisierungen werden dabei nicht verändert.
         </div>
         <div class="form-grid">
-          <label class="field">Profilname
+          <label class="field">Name des Modus
             <input type="text" id="snap-name" placeholder="z. B. Party, Halloween, Gemütlich" value="${escapeHtml(this._snapName)}" />
           </label>
           <label class="field">Kurzbeschreibung (optional)
@@ -673,7 +872,7 @@ class IQLightPanel extends HTMLElement {
 
         <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:14px;">
           <button class="btn" id="btn-snap-preview"><ha-icon icon="mdi:eye-outline"></ha-icon> Vorschau laden</button>
-          <button class="btn btn-primary" id="btn-snap-save"><ha-icon icon="mdi:content-save-outline"></ha-icon> Als Profil speichern</button>
+          <button class="btn btn-primary" id="btn-snap-save"><ha-icon icon="mdi:content-save-outline"></ha-icon> Als Modus speichern</button>
         </div>
       </div>
 
@@ -688,8 +887,8 @@ class IQLightPanel extends HTMLElement {
     if (!this._editProfile) {
       return `
         <div class="section">
-          <h2>Profil-Editor</h2>
-          <p class="card-desc">Wähle im Tab <b>Profile</b> ein Profil über „Bearbeiten“ aus, um Name, Einstellungen oder einzelne Lichter anzupassen.</p>
+          <h2>Modus-Editor</h2>
+          <p class="card-desc">Wähle im Tab <b>Modi</b> einen Modus über „Bearbeiten“ aus oder lege mit „Neuer Modus“ einen eigenen an.</p>
         </div>`;
     }
     const p = this._editProfile;
@@ -711,11 +910,18 @@ class IQLightPanel extends HTMLElement {
     const lockedAreas = new Set(p.locked_areas || []);
     const profileBlockers = new Set(p.sync_blockers || []);
     const isBuiltinNoItems = p.id === "normal" || p.id === "free_design";
+    const visibleBlockers = this._showAllBlockers
+      ? cat.blockers
+      : cat.blockers.filter(
+          (b) =>
+            profileBlockers.has(b.entity_id) ||
+            /party|block|sperr|licht|besuch/i.test(`${b.entity_id} ${b.name}`)
+        );
 
     return `
       <div class="section">
         <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-bottom:12px;">
-          <h2 style="margin:0;">Profil bearbeiten: ${escapeHtml(p.name)}</h2>
+          <h2 style="margin:0;">${p.id ? "Modus bearbeiten" : "Neuer Modus"}: ${escapeHtml(p.name)}</h2>
           <div style="display:flex;gap:8px;">
             <button class="btn btn-primary" id="btn-edit-save"><ha-icon icon="mdi:content-save"></ha-icon> Speichern</button>
             <button class="btn" id="btn-edit-back">Zurück</button>
@@ -728,6 +934,14 @@ class IQLightPanel extends HTMLElement {
           <label class="field">Beschreibung
             <input type="text" id="ed-desc" value="${escapeHtml(p.description || "")}" />
           </label>
+          <label class="field">Akzentfarbe
+            <div class="swatch-picker">
+              ${PRESET_COLORS.map(
+                (c) =>
+                  `<button type="button" class="color-dot ${p.color === c ? "selected" : ""}" style="background:${c}" data-ed-color="${c}"></button>`
+              ).join("")}
+            </div>
+          </label>
           <label class="field">Symbol
             <select id="ed-icon">
               ${PRESET_ICONS.map(
@@ -735,74 +949,22 @@ class IQLightPanel extends HTMLElement {
               ).join("")}
             </select>
           </label>
-          <label class="field">Übergangszeit (s)
-            <input type="number" id="ed-trans" min="0" max="60" step="0.5" value="${p.transition ?? 1}" />
-          </label>
-          <label class="field">Wiederholungen (z. B. 2× für langsame Geräte)
-            <input type="number" id="ed-repeat" min="1" max="3" step="1" value="${p.repeat_count ?? 1}" />
-          </label>
-          <label class="field">Auto-Reset Auslöser (optional, z. B. Im Bett)
-            <select id="ed-reset">
-              <option value="">Kein automatischer Reset</option>
-              ${cat.blockers
-                .map(
-                  (b) =>
-                    `<option value="${escapeHtml(b.entity_id)}" ${p.auto_reset_entity === b.entity_id ? "selected" : ""}>${escapeHtml(b.name)} (${escapeHtml(b.entity_id)})</option>`
-                )
-                .join("")}
-            </select>
-          </label>
-          <label class="field">Auto-Reset bei Zustand
-            <input type="text" id="ed-reset-state" placeholder="on" value="${escapeHtml(p.auto_reset_state || "on")}" />
-          </label>
-        </div>
-        ${
-          p.id !== "normal"
-            ? `<label class="check-row" style="margin-top:10px;"><input type="checkbox" id="ed-lock" ${p.lock_automations ? "checked" : ""} /> Automatik-Sperre aktivieren</label>`
-            : ""
-        }
-        ${
-          p.id !== "normal" && p.lock_automations
-            ? `<div style="margin-top:10px;">
-                <div style="font-size:12px;font-weight:600;margin-bottom:6px;">Gesperrte Bereiche (nichts gewählt = ganzes Haus)</div>
-                <div class="chips">
-                  ${cat.areas
-                    .map(
-                      (a) =>
-                        `<button type="button" class="chip ${lockedAreas.has(a.area_id) ? "selected" : ""}" data-ed-area="${escapeHtml(a.area_id)}">${escapeHtml(a.name)}</button>`
-                    )
-                    .join("")}
-                </div>
-               </div>`
-            : ""
-        }
-        <div style="margin-top:10px;">
-          <div style="font-size:12px;font-weight:600;margin-bottom:6px;">Zusätzliche Blocker-Helfer für dieses Profil${
-            this._state?.settings?.sync_blockers_enabled
-              ? ""
-              : ` <span class="item-meta">(wirkt erst, wenn die Blocker-Synchronisation in den Einstellungen aktiv ist)</span>`
-          }</div>
-          <div class="chips">
-            ${cat.blockers
-              .map(
-                (b) =>
-                  `<button type="button" class="chip ${profileBlockers.has(b.entity_id) ? "selected" : ""}" data-ed-blocker="${escapeHtml(b.entity_id)}">${escapeHtml(b.name)}</button>`
-              )
-              .join("")}
-          </div>
         </div>
       </div>
+
+      ${renderModeRooms(this)}
 
       ${
         isBuiltinNoItems
           ? `<div class="section"><div class="item-meta">${
               p.id === "normal"
-                ? "„Normal / Automatik“ schaltet selbst keine Lichter, sondern gibt die Steuerung an deine Automationen zurück."
+                ? "„Natürliches Licht“ schaltet hausweit keine festen Lichter – die Räume oben legen fest, was beim Aktivieren und bei Bewegung passiert."
                 : "„Freies Design“ schaltet bewusst keine Lichter, sondern friert nur den aktuellen Zustand ein."
             }</div></div>`
           : `
       <div class="section">
-        <h2>Elemente im Profil (${p.items.length})</h2>
+        <h2>Zusätzliche Lichter für das ganze Haus (${p.items.length})</h2>
+        <div class="item-meta" style="margin-bottom:10px;">Optional: Szenen, WLED-Presets, Lichter oder Schalter außerhalb deiner Räume (z. B. Garten), die beim Aktivieren gesetzt werden.</div>
         <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px;">
           <select id="ed-add-select" style="flex:1;min-width:220px;">
             <option value="">Entität hinzufügen (Szene, Preset, Licht, Schalter)…</option>
@@ -814,7 +976,7 @@ class IQLightPanel extends HTMLElement {
         </div>
         ${
           p.items.length === 0
-            ? `<div class="item-meta">Noch keine Elemente in diesem Profil.</div>`
+            ? `<div class="item-meta">Keine zusätzlichen Lichter.</div>`
             : p.items
                 .map((item, idx) => {
                   const pct = brightnessToPercent(item.brightness);
@@ -825,6 +987,10 @@ class IQLightPanel extends HTMLElement {
                   const presetMeta = isSelect
                     ? cat.presets.find((pr) => pr.entity_id === item.entity_id)
                     : null;
+                  const rgb = Array.isArray(item.rgb_color) ? item.rgb_color : null;
+                  const hex = rgb
+                    ? `#${rgb.map((c) => Number(c).toString(16).padStart(2, "0")).join("")}`
+                    : "#ffffff";
                   return `
                   <div class="item-row">
                     <div class="item-left">
@@ -842,7 +1008,14 @@ class IQLightPanel extends HTMLElement {
                       }
                       ${
                         isLight && item.state === "on"
-                          ? `<input type="number" min="1" max="100" value="${pct ?? 100}" style="width:74px;" data-ed-bri="${idx}" title="Helligkeit %" />`
+                          ? `<input type="number" min="1" max="100" value="${pct ?? 100}" style="width:70px;" data-ed-bri="${idx}" title="Helligkeit %" />
+                             <input type="color" value="${hex}" data-ed-color-item="${idx}" title="RGB-Farbe" />
+                             <input type="number" min="1500" max="10000" step="100" value="${item.color_temp_kelvin ?? ""}" placeholder="K" style="width:76px;" data-ed-kelvin="${idx}" title="Farbtemperatur in Kelvin" />
+                             <span class="kelvin-btns">
+                               <button type="button" class="btn btn-sm" data-ed-kpreset="${idx}|2700" title="Warmweiß 2700 K">W</button>
+                               <button type="button" class="btn btn-sm" data-ed-kpreset="${idx}|4000" title="Neutralweiß 4000 K">N</button>
+                               <button type="button" class="btn btn-sm" data-ed-kpreset="${idx}|6000" title="Kaltweiß 6000 K">K</button>
+                             </span>`
                           : ""
                       }
                       ${
@@ -865,6 +1038,84 @@ class IQLightPanel extends HTMLElement {
         }
       </div>`
       }
+
+      <details class="room-box section" style="margin-top:14px;">
+        <summary>
+          <ha-icon icon="mdi:cog-outline" style="--mdc-icon-size:18px;"></ha-icon>
+          <b>Erweiterte Optionen &amp; alte HA-Automationen</b>
+          <span class="item-meta">Übergangszeit, Wiederholungen, Auto-Reset &amp; Kompatibilitäts-Sperren</span>
+        </summary>
+        <div class="room-box-body">
+          <div class="form-grid">
+            <label class="field">Übergangszeit (s)
+              <input type="number" id="ed-trans" min="0" max="60" step="0.5" value="${p.transition ?? 1}" />
+            </label>
+            <label class="field">Wiederholungen (z. B. 2× für langsame Geräte)
+              <input type="number" id="ed-repeat" min="1" max="3" step="1" value="${p.repeat_count ?? 1}" />
+            </label>
+            <label class="field">Auto-Reset Auslöser (optional, z. B. Im Bett)
+              <select id="ed-reset">
+                <option value="">Kein automatischer Reset</option>
+                ${cat.blockers
+                  .map(
+                    (b) =>
+                      `<option value="${escapeHtml(b.entity_id)}" ${p.auto_reset_entity === b.entity_id ? "selected" : ""}>${escapeHtml(b.name)} (${escapeHtml(b.entity_id)})</option>`
+                  )
+                  .join("")}
+              </select>
+            </label>
+            <label class="field">Auto-Reset bei Zustand
+              <input type="text" id="ed-reset-state" placeholder="on" value="${escapeHtml(p.auto_reset_state || "on")}" />
+            </label>
+          </div>
+          ${
+            p.id !== "normal"
+              ? `<label class="check-row" style="margin-top:10px;"><input type="checkbox" id="ed-lock" ${p.lock_automations ? "checked" : ""} /> Externe Automationen sperren (<code>binary_sensor.iqlight_automatik_gesperrt</code>, nur nötig für alte HA-Automationen)</label>`
+              : ""
+          }
+          ${
+            p.id !== "normal" && p.lock_automations
+              ? `<div style="margin-top:10px;">
+                  <div style="font-size:12px;font-weight:600;margin-bottom:6px;">Gesperrte Bereiche (nichts gewählt = ganzes Haus)</div>
+                  <div class="chips">
+                    ${cat.areas
+                      .map(
+                        (a) =>
+                          `<button type="button" class="chip ${lockedAreas.has(a.area_id) ? "selected" : ""}" data-ed-area="${escapeHtml(a.area_id)}">${escapeHtml(a.name)}</button>`
+                      )
+                      .join("")}
+                  </div>
+                 </div>`
+              : ""
+          }
+          <div style="margin-top:12px;">
+            <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;margin-bottom:6px;">
+              <div style="font-size:12px;font-weight:600;">Zusätzliche Blocker-Helfer${
+                this._state?.settings?.sync_blockers_enabled
+                  ? ""
+                  : ` <span class="item-meta">(wirkt erst bei aktiver Blocker-Synchronisation)</span>`
+              }</div>
+              ${
+                cat.blockers.length > visibleBlockers.length || this._showAllBlockers
+                  ? `<button type="button" class="btn btn-sm" id="ed-show-blockers">${this._showAllBlockers ? "Nur relevante zeigen" : `Alle ${cat.blockers.length} zeigen`}</button>`
+                  : ""
+              }
+            </div>
+            <div class="chips">
+              ${
+                visibleBlockers.length
+                  ? visibleBlockers
+                      .map(
+                        (b) =>
+                          `<button type="button" class="chip ${profileBlockers.has(b.entity_id) ? "selected" : ""}" data-ed-blocker="${escapeHtml(b.entity_id)}">${escapeHtml(b.name)}</button>`
+                      )
+                      .join("")
+                  : `<span class="item-meta">Keine passenden Helfer gefunden.</span>`
+              }
+            </div>
+          </div>
+        </div>
+      </details>
     `;
   }
 
@@ -896,13 +1147,13 @@ class IQLightPanel extends HTMLElement {
           </label>
         </div>
         <div style="margin-top:10px;">
-          <label class="check-row"><input type="checkbox" id="set-backup" ${s.auto_backup_before_activate !== false ? "checked" : ""} /> Vor jedem Profilwechsel automatisch Undo-Backup sichern</label>
+          <label class="check-row"><input type="checkbox" id="set-backup" ${s.auto_backup_before_activate !== false ? "checked" : ""} /> Vor jedem Moduswechsel automatisch Undo-Backup sichern</label>
           <label class="check-row"><input type="checkbox" id="set-sync-en" ${s.sync_blockers_enabled ? "checked" : ""} /> Optional: Externe Blocker-Helfer synchronisieren (Standard: AUS)</label>
         </div>
         ${
           s.sync_blockers_enabled
             ? `<div style="margin-top:10px;">
-                <div style="font-size:12px;font-weight:600;margin-bottom:6px;">Welche <code>input_boolean</code>-Helfer sollen bei gesperrten Profilen mitgeschaltet werden?</div>
+                <div style="font-size:12px;font-weight:600;margin-bottom:6px;">Welche <code>input_boolean</code>-Helfer sollen bei gesperrten Modi mitgeschaltet werden?</div>
                 <div class="chips">
                   ${blockers
                     .filter((b) => /party|block|sperr|licht|besuch/i.test(b.entity_id + b.name))
@@ -922,10 +1173,11 @@ class IQLightPanel extends HTMLElement {
 
       <div class="section">
         <h2>IQLight Entitäten in Home Assistant</h2>
-        <div class="item-row"><div><b>select.iqlight_profil</b><div class="item-meta">Aktives Profil per Dropdown oder Automation umschalten</div></div></div>
+        <div class="item-row"><div><b>select.iqlight_profil</b><div class="item-meta">Aktiven Modus per Dropdown oder Automation umschalten</div></div></div>
         <div class="item-row"><div><b>binary_sensor.iqlight_automatik_gesperrt</b><div class="item-meta">AN, wenn das aktive Profil Bewegungs-/Automatiklicht sperrt</div></div></div>
         <div class="item-row"><div><b>binary_sensor.iqlight_automatik_gesperrt_&lt;raum&gt;</b><div class="item-meta">Pro Bereich: AN, wenn das aktive Profil diesen Raum sperrt (gesperrte Bereiche leer = ganzes Haus)</div></div></div>
         <div class="item-row"><div><b>sensor.iqlight_aktives_profil</b><div class="item-meta">Status-Sensor mit Profilname, Elementanzahl &amp; gesperrten Bereichen</div></div></div>
+        <div class="item-row"><div><b>sensor.iqlight_raum_&lt;raum&gt;</b><div class="item-meta">Pro IQLight-Raum: Bewegungsmelder aktiv, Pausiert, Fenster offen oder Modus-Licht – mit letztem Ereignis als Attribut</div></div></div>
         <div class="item-row"><div><b>switch.iqlight_freies_design</b><div class="item-meta">1-Klick-Schalter für „Freies Design“ ohne Lichtänderung</div></div></div>
       </div>
     `;
@@ -941,7 +1193,9 @@ class IQLightPanel extends HTMLElement {
     const bodyHtml =
       this._tab === "profiles"
         ? this._renderProfilesTab()
-        : this._tab === "snapshot"
+        : this._tab === "rooms"
+          ? renderRoomsTab(this)
+          : this._tab === "snapshot"
           ? this._renderSnapshotTab()
           : this._tab === "editor"
             ? this._renderEditorTab()
@@ -955,7 +1209,7 @@ class IQLightPanel extends HTMLElement {
             <div class="brand-icon"><ha-icon icon="mdi:lightbulb-group"></ha-icon></div>
             <div>
               <h1>IQLight</h1>
-              <small>Lichtprofile &amp; Live-Snapshots · v${escapeHtml(st.version)}</small>
+              <small>Lichtmodi, Räume &amp; Bewegungsmelder · v${escapeHtml(st.version)}</small>
             </div>
           </div>
           <div style="display:flex;gap:8px;flex-wrap:wrap;">
@@ -966,7 +1220,7 @@ class IQLightPanel extends HTMLElement {
             }
             ${
               st.active_profile_id !== "normal"
-                ? `<button class="btn btn-primary" id="btn-normal"><ha-icon icon="mdi:brightness-auto"></ha-icon> Zurück auf Normal</button>`
+                ? `<button class="btn btn-primary" id="btn-normal"><ha-icon icon="mdi:white-balance-sunny"></ha-icon> Zurück zu ${escapeHtml(st.profiles.find((x) => x.id === "normal")?.name || "Normal")}</button>`
                 : ""
             }
           </div>
@@ -984,12 +1238,13 @@ class IQLightPanel extends HTMLElement {
           </div>
           <span class="badge ${st.automations_locked ? "badge-lock" : "badge-open"}">
             <ha-icon icon="${st.automations_locked ? "mdi:lock" : "mdi:lock-open-variant-outline"}" style="--mdc-icon-size:14px;"></ha-icon>
-            ${st.automations_locked ? "Automatik gesperrt" : "Automatik aktiv"}
+            ${st.automations_locked ? "Externe Automatik gesperrt" : "Externe Automatik frei"}
           </span>
         </div>
 
         <div class="tabs">
-          <button class="tab ${this._tab === "profiles" ? "active" : ""}" data-tab="profiles"><ha-icon icon="mdi:view-grid-outline"></ha-icon> Profile (${st.profiles.length})</button>
+          <button class="tab ${this._tab === "profiles" ? "active" : ""}" data-tab="profiles"><ha-icon icon="mdi:view-grid-outline"></ha-icon> Modi (${st.profiles.length})</button>
+          <button class="tab ${this._tab === "rooms" ? "active" : ""}" data-tab="rooms"><ha-icon icon="mdi:floor-plan"></ha-icon> Räume (${(st.rooms || []).length})</button>
           <button class="tab ${this._tab === "snapshot" ? "active" : ""}" data-tab="snapshot"><ha-icon icon="mdi:camera-outline"></ha-icon> Live-Snapshot</button>
           <button class="tab ${this._tab === "editor" ? "active" : ""}" data-tab="editor"><ha-icon icon="mdi:tune"></ha-icon> Editor</button>
           <button class="tab ${this._tab === "settings" ? "active" : ""}" data-tab="settings"><ha-icon icon="mdi:cog-outline"></ha-icon> Einstellungen</button>
@@ -1013,6 +1268,8 @@ class IQLightPanel extends HTMLElement {
     );
 
     r.getElementById("btn-undo")?.addEventListener("click", () => this._undo());
+    r.getElementById("btn-new-mode")?.addEventListener("click", () => this._newMode());
+    if (this._tab === "rooms") bindRoomsTab(this);
     r.getElementById("btn-normal")?.addEventListener("click", () => this._activate("normal"));
 
     r.querySelectorAll("[data-act='activate']").forEach((el) =>
@@ -1020,6 +1277,9 @@ class IQLightPanel extends HTMLElement {
     );
     r.querySelectorAll("[data-act='edit']").forEach((el) =>
       el.addEventListener("click", () => this._openEditor(el.dataset.id))
+    );
+    r.querySelectorAll("[data-act='duplicate']").forEach((el) =>
+      el.addEventListener("click", () => this._duplicateProfile(el.dataset.id))
     );
     r.querySelectorAll("[data-act='delete']").forEach((el) =>
       el.addEventListener("click", () => this._deleteProfile(el.dataset.id))
@@ -1075,6 +1335,13 @@ class IQLightPanel extends HTMLElement {
       r.getElementById("ed-icon")?.addEventListener("change", (e) => {
         this._editProfile.icon = e.target.value;
       });
+      r.querySelectorAll("[data-ed-color]").forEach((el) =>
+        el.addEventListener("click", () => {
+          this._editProfile.color = el.dataset.edColor;
+          this._render();
+        })
+      );
+      bindModeRooms(this);
       r.getElementById("ed-trans")?.addEventListener("input", (e) => {
         this._editProfile.transition = Number(e.target.value || 0);
       });
@@ -1104,6 +1371,10 @@ class IQLightPanel extends HTMLElement {
       r.querySelectorAll("[data-ed-blocker]").forEach((el) =>
         el.addEventListener("click", () => toggleIn("sync_blockers", el.dataset.edBlocker))
       );
+      r.getElementById("ed-show-blockers")?.addEventListener("click", () => {
+        this._showAllBlockers = !this._showAllBlockers;
+        this._render();
+      });
       r.getElementById("btn-edit-save")?.addEventListener("click", () => this._saveEditor());
       r.getElementById("btn-edit-back")?.addEventListener("click", () => {
         this._tab = "profiles";
@@ -1138,6 +1409,47 @@ class IQLightPanel extends HTMLElement {
           const i = Number(el.dataset.edBri);
           const item = this._editProfile.items[i];
           if (item) item.brightness = percentToBrightness(el.value);
+        })
+      );
+      r.querySelectorAll("[data-ed-color-item]").forEach((el) =>
+        el.addEventListener("change", () => {
+          const i = Number(el.dataset.edColorItem);
+          const item = this._editProfile.items[i];
+          const m = /^#?([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(el.value || "");
+          if (item && m) {
+            item.rgb_color = [parseInt(m[1], 16), parseInt(m[2], 16), parseInt(m[3], 16)];
+            for (const k of ["color_temp_kelvin", "hs_color", "xy_color", "rgbw_color", "rgbww_color"]) {
+              delete item[k];
+            }
+            this._render();
+          }
+        })
+      );
+      r.querySelectorAll("[data-ed-kelvin]").forEach((el) =>
+        el.addEventListener("change", () => {
+          const i = Number(el.dataset.edKelvin);
+          const item = this._editProfile.items[i];
+          if (!item) return;
+          if (el.value === "") delete item.color_temp_kelvin;
+          else {
+            item.color_temp_kelvin = Math.max(1500, Math.min(10000, Math.round(Number(el.value))));
+            for (const k of ["rgb_color", "hs_color", "xy_color", "rgbw_color", "rgbww_color"]) {
+              delete item[k];
+            }
+          }
+          this._render();
+        })
+      );
+      r.querySelectorAll("[data-ed-kpreset]").forEach((el) =>
+        el.addEventListener("click", () => {
+          const [iText, kText] = el.dataset.edKpreset.split("|");
+          const item = this._editProfile.items[Number(iText)];
+          if (!item) return;
+          item.color_temp_kelvin = Number(kText);
+          for (const k of ["rgb_color", "hs_color", "xy_color", "rgbw_color", "rgbww_color"]) {
+            delete item[k];
+          }
+          this._render();
         })
       );
       r.querySelectorAll("[data-ed-opt]").forEach((el) =>

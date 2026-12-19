@@ -28,9 +28,15 @@ def register(hass: HomeAssistant) -> None:
         ws_activate,
         ws_capture,
         ws_save_profile,
+        ws_duplicate_profile,
         ws_delete_profile,
         ws_save_settings,
         ws_undo,
+        ws_save_room,
+        ws_delete_room,
+        ws_pause_room,
+        ws_resume_room,
+        ws_preview_room,
     ):
         websocket_api.async_register_command(hass, handler)
 
@@ -201,6 +207,28 @@ async def ws_save_profile(
 
 @websocket_api.websocket_command(
     {
+        "type": "iqlight/profile/duplicate",
+        vol.Required("profile_id"): str,
+        vol.Optional("name"): str,
+    }
+)
+@websocket_api.require_admin
+@websocket_api.async_response
+async def ws_duplicate_profile(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict,
+) -> None:
+    try:
+        rt = get_runtime(hass)
+        prof = await rt.duplicate_profile(msg["profile_id"], msg.get("name"))
+        connection.send_result(msg["id"], {"profile": prof.to_dict(), "state": rt.snapshot()})
+    except (ValueError, TypeError, HomeAssistantError) as err:
+        connection.send_error(msg["id"], "duplicate_failed", str(err))
+
+
+@websocket_api.websocket_command(
+    {
         "type": "iqlight/profile/delete",
         vol.Required("profile_id"): str,
     }
@@ -263,3 +291,113 @@ async def ws_undo(
         connection.send_result(msg["id"], {"result": res.to_dict(), "state": rt.snapshot()})
     except (ValueError, HomeAssistantError) as err:
         connection.send_error(msg["id"], "undo_failed", str(err))
+
+
+@websocket_api.websocket_command(
+    {
+        "type": "iqlight/room/save",
+        vol.Required("room"): dict,
+    }
+)
+@websocket_api.require_admin
+@websocket_api.async_response
+async def ws_save_room(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict,
+) -> None:
+    try:
+        rt = get_runtime(hass)
+        room = await rt.save_room(msg["room"])
+        connection.send_result(msg["id"], {"room": room.to_dict(), "state": rt.snapshot()})
+    except (ValueError, TypeError, HomeAssistantError) as err:
+        connection.send_error(msg["id"], "room_save_failed", str(err))
+
+
+@websocket_api.websocket_command(
+    {
+        "type": "iqlight/room/delete",
+        vol.Required("room_id"): str,
+    }
+)
+@websocket_api.require_admin
+@websocket_api.async_response
+async def ws_delete_room(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict,
+) -> None:
+    try:
+        rt = get_runtime(hass)
+        await rt.delete_room(msg["room_id"])
+        connection.send_result(msg["id"], {"state": rt.snapshot()})
+    except (ValueError, HomeAssistantError) as err:
+        connection.send_error(msg["id"], "room_delete_failed", str(err))
+
+
+@websocket_api.websocket_command(
+    {
+        "type": "iqlight/room/pause",
+        vol.Required("room_id"): str,
+        vol.Optional("minutes", default=30.0): vol.Coerce(float),
+    }
+)
+@websocket_api.async_response
+async def ws_pause_room(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict,
+) -> None:
+    try:
+        rt = get_runtime(hass)
+        await rt.pause_room(msg["room_id"], msg.get("minutes", 30.0))
+        connection.send_result(msg["id"], {"state": rt.snapshot()})
+    except (ValueError, HomeAssistantError) as err:
+        connection.send_error(msg["id"], "room_pause_failed", str(err))
+
+
+@websocket_api.websocket_command(
+    {
+        "type": "iqlight/room/resume",
+        vol.Required("room_id"): str,
+    }
+)
+@websocket_api.async_response
+async def ws_resume_room(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict,
+) -> None:
+    try:
+        rt = get_runtime(hass)
+        await rt.resume_room(msg["room_id"])
+        connection.send_result(msg["id"], {"state": rt.snapshot()})
+    except (ValueError, HomeAssistantError) as err:
+        connection.send_error(msg["id"], "room_resume_failed", str(err))
+
+
+@websocket_api.websocket_command(
+    {
+        "type": "iqlight/room/preview",
+        vol.Required("room_id"): str,
+        vol.Required("settings"): dict,
+        vol.Optional("transition", default=1.0): vol.Coerce(float),
+    }
+)
+@websocket_api.require_admin
+@websocket_api.async_response
+async def ws_preview_room(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict,
+) -> None:
+    try:
+        rt = get_runtime(hass)
+        res = await rt.preview_room_mode(
+            msg["room_id"],
+            msg["settings"],
+            transition=float(msg.get("transition", 1.0)),
+        )
+        connection.send_result(msg["id"], {"result": res.to_dict(), "state": rt.snapshot()})
+    except (ValueError, TypeError, HomeAssistantError) as err:
+        connection.send_error(msg["id"], "room_preview_failed", str(err))

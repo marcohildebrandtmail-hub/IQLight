@@ -101,6 +101,23 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                 partial(_svc_restore_previous, hass),
                 schema=vol.Schema({}),
             )
+            hass.services.async_register(
+                DOMAIN,
+                "pause_room",
+                partial(_svc_pause_room, hass),
+                schema=vol.Schema(
+                    {
+                        vol.Required("room_id"): str,
+                        vol.Optional("minutes", default=30.0): vol.Coerce(float),
+                    }
+                ),
+            )
+            hass.services.async_register(
+                DOMAIN,
+                "resume_room",
+                partial(_svc_resume_room, hass),
+                schema=vol.Schema({vol.Required("room_id"): str}),
+            )
             data["services_registered"] = True
 
         if DOMAIN in hass.data.get(frontend.DATA_PANELS, {}):
@@ -181,5 +198,19 @@ async def _svc_reset_normal(hass: HomeAssistant, call: ServiceCall) -> None:
 async def _svc_restore_previous(hass: HomeAssistant, call: ServiceCall) -> None:
     try:
         await get_runtime(hass).restore_previous()
+    except ValueError as err:
+        raise ServiceValidationError(str(err)) from err
+
+
+async def _svc_pause_room(hass: HomeAssistant, call: ServiceCall) -> None:
+    try:
+        await get_runtime(hass).pause_room(call.data["room_id"], call.data.get("minutes", 30.0))
+    except ValueError as err:
+        raise ServiceValidationError(str(err)) from err
+
+
+async def _svc_resume_room(hass: HomeAssistant, call: ServiceCall) -> None:
+    try:
+        await get_runtime(hass).resume_room(call.data["room_id"])
     except ValueError as err:
         raise ServiceValidationError(str(err)) from err

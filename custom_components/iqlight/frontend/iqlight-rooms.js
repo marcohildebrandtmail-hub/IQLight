@@ -1,0 +1,1549 @@
+/* IQLight 0.3.0 · rooms tab and per-mode room rules · zero dependencies */
+import {
+  LIGHT_KIND_META,
+  brightnessToPercent,
+  escapeHtml,
+  formatTimestamp,
+  itemSummary,
+  itemSwatchColor,
+  percentToBrightness,
+  roomKindMeta,
+} from "./iqlight-utils.js?v=0.3.0";
+
+export const SWITCH_ACTIONS = [
+  ["ignore", "Nichts tun (Schalter gesperrt)"],
+  ["toggle", "An / Aus umschalten"],
+  ["bright", "Hell schalten (nochmal drücken = aus)"],
+  ["off", "Licht ausschalten"],
+  ["scene", "Szene schalten (nochmal drücken = aus)"],
+  ["restore", "Licht des Modus wiederherstellen"],
+];
+
+export const WINDOW_ACTIONS = [
+  ["normal", "Keine Auswirkung"],
+  ["block_motion", "Bewegungsmelder ignorieren"],
+  ["lights_off", "Licht ausschalten"],
+  ["lights_off_and_block", "Licht aus & Bewegung sperren"],
+];
+
+export const ACTIVATE_ACTIONS = [
+  ["keep", "Nichts ändern"],
+  ["off", "Licht ausschalten"],
+  ["scene", "Szene aktivieren"],
+  ["items", "Feste Lichtstimmung"],
+];
+
+export const ROOM_ICONS = [
+  "mdi:sofa-outline",
+  "mdi:silverware-fork-knife",
+  "mdi:bed-outline",
+  "mdi:shower",
+  "mdi:desk",
+  "mdi:door",
+  "mdi:stairs",
+  "mdi:human-child",
+  "mdi:garage-variant",
+  "mdi:flower-outline",
+  "mdi:balcony",
+  "mdi:washing-machine",
+];
+
+export const ROOM_COLORS = [
+  "#10b981",
+  "#3b82f6",
+  "#8b5cf6",
+  "#ec4899",
+  "#f97316",
+  "#eab308",
+  "#ef4444",
+  "#14b8a6",
+];
+
+const LIGHT_FILTER_CHIPS = [
+  ["all", "Alle"],
+  ["hue_group", "Hue-Gruppe"],
+  ["hue", "Hue"],
+  ["wled", "WLED"],
+  ["shelly", "Shelly"],
+  ["matter", "Matter"],
+  ["wled_preset", "Preset"],
+  ["switch", "Schalter"],
+];
+
+export const ROOM_SLOTS = [
+  {
+    key: "lights",
+    label: "Lichter & Presets",
+    hint: "Hue-Gruppen, Hue, WLED (+ Presets), Shelly, Matter, andere Lampen",
+    icon: "mdi:lightbulb-outline",
+  },
+  {
+    key: "switches",
+    label: "Lichtschalter / Taster",
+    hint: "Hue-Dimmer, Taster, Shelly-Inputs, Homematic, Zigbee …",
+    icon: "mdi:light-switch",
+  },
+  {
+    key: "motion_sensors",
+    label: "Bewegungsmelder",
+    hint: "Bewegung, Präsenz, Belegung, Gruppen",
+    icon: "mdi:motion-sensor",
+  },
+  {
+    key: "windows",
+    label: "Fenster / Türen",
+    hint: "Kontakte, die das Verhalten ändern können",
+    icon: "mdi:window-open-variant",
+  },
+];
+
+export const DEFAULT_BEHAVIOR = {
+  motion_enabled: true,
+  motion_off_minutes: 5,
+  motion_max_lux: null,
+  motion_only_when_dark: false,
+  motion_time_from: null,
+  motion_time_to: null,
+  switch_action: "bright",
+  switch_brightness_pct: 100,
+  switch_pause_minutes: 10,
+  window_action: "normal",
+};
+
+export const ROOM_STATUS = {
+  motion: { label: "Bewegungsmelder aktiv", cls: "badge-open", icon: "mdi:motion-sensor" },
+  paused: { label: "Pausiert", cls: "badge-lock", icon: "mdi:pause-circle-outline" },
+  window: { label: "Fenster offen", cls: "badge-lock", icon: "mdi:window-open-variant" },
+  manual: { label: "Modus-Licht", cls: "badge-info", icon: "mdi:palette-outline" },
+};
+
+const LABEL_CSS = "font-size:12px;font-weight:700;margin-bottom:6px;display:flex;align-items:center;gap:6px;flex-wrap:wrap;";
+
+export function guessRoomColor(index = 0) {
+  return ROOM_COLORS[Math.abs(Number(index) || 0) % ROOM_COLORS.length];
+}
+
+export function guessRoomIcon(name) {
+  const n = String(name || "").toLowerCase();
+  if (/k[üu]che|essz|essen/.test(n)) return "mdi:silverware-fork-knife";
+  if (/schlaf|bett|eltern/.test(n)) return "mdi:bed-outline";
+  if (/bad|dusche|wc|toilet/.test(n)) return "mdi:shower";
+  if (/b[üu]ro|arbeit|office|pc/.test(n)) return "mdi:desk";
+  if (/flur|eingang|garderob|diele/.test(n)) return "mdi:door";
+  if (/treppe|stiege/.test(n)) return "mdi:stairs";
+  if (/kind|sophie|spiel/.test(n)) return "mdi:human-child";
+  if (/garage|carport|werkstatt/.test(n)) return "mdi:garage-variant";
+  if (/garten|drau[ßs]|beet|hof|einfahrt/.test(n)) return "mdi:flower-outline";
+  if (/terrasse|balkon|loggia/.test(n)) return "mdi:balcony";
+  if (/hwr|wasch|hauswirt|keller|technik/.test(n)) return "mdi:washing-machine";
+  return "mdi:sofa-outline";
+}
+
+function inferKindKey(entry) {
+  if (!entry) return "other";
+  if (entry.kind && LIGHT_KIND_META[entry.kind]) return entry.kind;
+  const eid = entry.entity_id || "";
+  if (eid.startsWith("select.") || eid.startsWith("input_select.")) return "wled_preset";
+  if (eid.startsWith("switch.")) return "switch";
+  if (eid.startsWith("scene.")) return "scene_select";
+  if (entry.is_group) return "hue_group";
+  return "other";
+}
+
+function isWledPresetEntry(p) {
+  if (!p) return false;
+  if (p.kind === "wled_preset") return true;
+  if (p.kind === "scene_select") return false;
+  return /wled|_voreinstellung|_preset/i.test(p.entity_id || "");
+}
+
+/** Options for one room slot: catalog entries, entities in the room's area first. */
+export function slotOptions(catalog, slot, areaId) {
+  const cat = catalog || {};
+  let list;
+  if (slot === "lights") {
+    const wledPresets = (cat.presets || []).filter(isWledPresetEntry);
+    list = [...(cat.lights || []), ...wledPresets, ...(cat.switches || [])];
+  } else if (slot === "switches") list = cat.buttons || [];
+  else if (slot === "motion_sensors") list = cat.motion || [];
+  else if (slot === "windows") list = cat.windows || [];
+  else if (slot === "lux_sensor") list = cat.lux || [];
+  else list = [];
+  const seen = new Set();
+  const out = [];
+  for (const e of list) {
+    if (seen.has(e.entity_id)) continue;
+    seen.add(e.entity_id);
+    out.push(e);
+  }
+  return out.sort((a, b) => {
+    const aa = areaId && a.area_id === areaId ? 0 : 1;
+    const bb = areaId && b.area_id === areaId ? 0 : 1;
+    if (aa !== bb) return aa - bb;
+    const as = a.secondary ? 1 : 0;
+    const bs = b.secondary ? 1 : 0;
+    if (as !== bs) return as - bs;
+    return String(a.name).localeCompare(String(b.name), "de");
+  });
+}
+
+/** Filter slot options by live search query, device kind and area toggle. */
+export function filterSlotOptions(
+  catalog,
+  slot,
+  areaId,
+  { query = "", kind = "all", onlyArea = false } = {}
+) {
+  const q = String(query || "").trim().toLowerCase();
+  return slotOptions(catalog, slot, areaId).filter((e) => {
+    if (onlyArea && areaId && e.area_id !== areaId) return false;
+    if (slot === "lights" && kind && kind !== "all" && inferKindKey(e) !== kind) return false;
+    if (q) {
+      const hay = `${e.name || ""} ${e.entity_id || ""}`.toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+    return true;
+  });
+}
+
+/** Fill a room's entity slots from a Home Assistant area (keeps existing entries). */
+export function fillRoomFromArea(room, catalog, areaId) {
+  const areaName = (catalog?.areas || []).find((a) => a.area_id === areaId)?.name || "";
+  const next = {
+    ...room,
+    area_id: areaId,
+    icon:
+      !room.icon || room.icon === "mdi:sofa-outline"
+        ? guessRoomIcon(room.name || areaName)
+        : room.icon,
+    color: room.color || ROOM_COLORS[0],
+  };
+  for (const slot of ["lights", "switches", "motion_sensors", "windows"]) {
+    const current = new Set(next[slot] || []);
+    for (const e of slotOptions(catalog, slot, areaId)) {
+      if (e.area_id !== areaId || e.secondary) continue;
+      current.add(e.entity_id);
+    }
+    next[slot] = Array.from(current);
+  }
+  const groups = (catalog?.lights || []).filter((l) => l.area_id === areaId && l.is_group);
+  if (groups.length) {
+    // Only drop individual Hue bulbs when a Hue/light group exists; keep WLED, Shelly and Matter.
+    const hueSingles = new Set(
+      (catalog?.lights || [])
+        .filter(
+          (l) => l.area_id === areaId && !l.is_group && (!l.kind || l.kind === "hue")
+        )
+        .map((l) => l.entity_id)
+    );
+    const keep = new Set(room.lights || []);
+    next.lights = next.lights.filter((eid) => !hueSingles.has(eid) || keep.has(eid));
+  }
+  if (!next.lux_sensor) {
+    const lux = (catalog?.lux || []).find((l) => l.area_id === areaId);
+    if (lux) next.lux_sensor = lux.entity_id;
+  }
+  return next;
+}
+
+export function emptyRoomSettings(defaults) {
+  return {
+    use_defaults: true,
+    behavior: { ...DEFAULT_BEHAVIOR, ...(defaults || {}) },
+    on_activate: "keep",
+    activate_scene: null,
+    items: [],
+    motion_scene: null,
+    switch_scene: null,
+    sensor_overrides: {},
+    switch_overrides: {},
+    window_overrides: {},
+  };
+}
+
+/** Short German sentence describing what a mode does in a room. */
+export function behaviorSummary(behavior) {
+  const b = { ...DEFAULT_BEHAVIOR, ...(behavior || {}) };
+  const parts = [];
+  if (b.motion_enabled) {
+    const extras = [
+      b.motion_off_minutes > 0 ? `aus nach ${b.motion_off_minutes} min` : "bleibt an",
+    ];
+    if (b.motion_only_when_dark) extras.push("nur dunkel");
+    if (b.motion_time_from && b.motion_time_to) {
+      extras.push(`${b.motion_time_from}–${b.motion_time_to}`);
+    }
+    parts.push(`Bewegung an (${extras.join(", ")})`);
+  } else {
+    parts.push("Bewegung aus");
+  }
+  const sw = SWITCH_ACTIONS.find(([k]) => k === b.switch_action);
+  parts.push(`Schalter: ${sw ? sw[1].split(" (")[0] : b.switch_action}`);
+  if (b.motion_enabled && b.switch_action !== "ignore" && b.switch_pause_minutes > 0) {
+    parts.push(`Pause ${b.switch_pause_minutes} min`);
+  }
+  if (b.window_action !== "normal") {
+    const w = WINDOW_ACTIONS.find(([k]) => k === b.window_action);
+    parts.push(`Fenster: ${w ? w[1] : b.window_action}`);
+  }
+  return parts.join(" · ");
+}
+
+function findEntry(catalog, eid) {
+  const cat = catalog || {};
+  for (const key of ["lights", "presets", "switches", "buttons", "motion", "windows", "lux", "scenes"]) {
+    const hit = (cat[key] || []).find((e) => e.entity_id === eid);
+    if (hit) return hit;
+  }
+  return null;
+}
+
+function nameOf(catalog, eid) {
+  return findEntry(catalog, eid)?.name || eid;
+}
+
+function kindTagHtml(entryOrEid, catalog) {
+  const entry = typeof entryOrEid === "string" ? findEntry(catalog, entryOrEid) || { entity_id: entryOrEid } : entryOrEid;
+  const meta = roomKindMeta(entry);
+  return `<span class="kind-tag" style="--kc:${meta.color}">${escapeHtml(meta.label)}</span>`;
+}
+
+function roomKindSummaryBadges(room, catalog) {
+  const counts = new Map();
+  for (const eid of room.lights || []) {
+    const entry = findEntry(catalog, eid) || { entity_id: eid };
+    const meta = roomKindMeta(entry);
+    counts.set(meta.label, { color: meta.color, count: (counts.get(meta.label)?.count || 0) + 1 });
+  }
+  if (!counts.size) return "";
+  return `<div class="chips" style="margin-top:4px;">${Array.from(counts.entries())
+    .map(
+      ([label, info]) =>
+        `<span class="kind-tag" style="--kc:${info.color}">${escapeHtml(label)} · ${info.count}</span>`
+    )
+    .join("")}</div>`;
+}
+
+function options(list, value) {
+  return list
+    .map(
+      ([k, label]) =>
+        `<option value="${escapeHtml(k)}" ${value === k ? "selected" : ""}>${escapeHtml(label)}</option>`
+    )
+    .join("");
+}
+
+function slotOptionsScenes(catalog, room) {
+  const areaId = typeof room === "string" ? room : room?.area_id;
+  const roomName = typeof room === "object" && room?.name ? room.name.trim().toLowerCase() : "";
+  const isMatch = (s) =>
+    Boolean(
+      (areaId && s.area_id === areaId) ||
+        (roomName && String(s.group_name || "").trim().toLowerCase() === roomName)
+    );
+  return [...(catalog?.scenes || [])]
+    .map((s) => ({ ...s, _match: isMatch(s) }))
+    .sort((a, b) => {
+      if (a._match !== b._match) return a._match ? -1 : 1;
+      return String(a.name).localeCompare(String(b.name), "de");
+    });
+}
+
+function sceneSelect(attr, catalog, room, value, emptyLabel) {
+  const scenes = slotOptionsScenes(catalog, room);
+  return `<select ${attr}>
+    <option value="">${escapeHtml(emptyLabel)}</option>
+    ${scenes
+      .map(
+        (s) =>
+          `<option value="${escapeHtml(s.entity_id)}" ${value === s.entity_id ? "selected" : ""}>${s._match ? "★ " : ""}${escapeHtml(s.name)}</option>`
+      )
+      .join("")}
+    ${
+      value && !scenes.some((s) => s.entity_id === value)
+        ? `<option value="${escapeHtml(value)}" selected>${escapeHtml(value)}</option>`
+        : ""
+    }
+  </select>`;
+}
+
+function getSlotFilter(panel, slotKey) {
+  panel._roomSlotFilters = panel._roomSlotFilters || {};
+  if (!panel._roomSlotFilters[slotKey]) {
+    panel._roomSlotFilters[slotKey] = { query: "", kind: "all", onlyArea: false };
+  }
+  return panel._roomSlotFilters[slotKey];
+}
+
+function buildSlotSelectOptionsHtml(cat, slotKey, areaId, selected, filter) {
+  const selectedSet = new Set(selected || []);
+  const opts = filterSlotOptions(cat, slotKey, areaId, filter).filter(
+    (e) => !selectedSet.has(e.entity_id)
+  );
+  const head = `<option value="">Hinzufügen… (${opts.length} verfügbar)</option>`;
+  const body = opts
+    .slice(0, 300)
+    .map((e) => {
+      const prefix =
+        slotKey === "lights" ? `[${roomKindMeta(e).label}] ` : "";
+      const areaMark = areaId && e.area_id === areaId ? "★ " : "";
+      return `<option value="${escapeHtml(e.entity_id)}">${areaMark}${escapeHtml(prefix + e.name)} (${escapeHtml(e.entity_id)})</option>`;
+    })
+    .join("");
+  return head + body;
+}
+
+/* ------------------------------------------------------------------ rooms tab */
+
+export function renderRoomsTab(panel) {
+  const st = panel._state;
+  const rooms = st.rooms || [];
+  const status = st.room_status || {};
+  const cat = panel._catalog || {};
+  const areaName = (id) => (cat.areas || []).find((a) => a.area_id === id)?.name;
+
+  const editor = panel._editRoom ? renderRoomEditor(panel) : "";
+  const rulesDrawer = panel._roomRulesId ? renderRoomRulesDrawer(panel) : "";
+  const unusedAreas = (cat.areas || []).filter((a) => !rooms.some((r) => r.area_id === a.area_id));
+
+  return `
+    ${rulesDrawer}
+    ${editor}
+    <div class="section">
+      <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;">
+        <h2 style="margin:0;">Räume (${rooms.length})</h2>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+          ${
+            unusedAreas.length
+              ? `<button class="btn" id="btn-room-import"><ha-icon icon="mdi:home-import-outline"></ha-icon> Aus HA-Bereichen anlegen (${unusedAreas.length})</button>`
+              : ""
+          }
+          <button class="btn btn-primary" id="btn-room-new"><ha-icon icon="mdi:plus"></ha-icon> Raum hinzufügen</button>
+        </div>
+      </div>
+      <div class="item-meta" style="margin-top:6px;">
+        Jeder Raum bündelt Hue-Gruppen, Einzellampen, WLED (+ Presets), Shelly, Matter, Lichtschalter, Bewegungsmelder und Fenster. Was in welchem Modus passiert, stellst du direkt über <b>„Modus-Regeln“</b> am Raum oder im Modus-Editor ein.
+      </div>
+    </div>
+    <div class="grid">
+      ${rooms
+        .map((room) => {
+          const s = status[room.id] || {};
+          const meta = ROOM_STATUS[s.status] || ROOM_STATUS.motion;
+          const color = room.color || "#3b82f6";
+          const pausedText =
+            s.status === "paused" && s.paused_until
+              ? ` bis ${new Date(s.paused_until * 1000).toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" })}`
+              : "";
+          return `
+          <div class="card room-card" style="border-left:4px solid ${escapeHtml(color)};--accent:${escapeHtml(color)};">
+            <div class="card-head">
+              <div class="card-title-row">
+                <div class="pill-icon" style="background:${s.lights_on ? "#f59e0b" : escapeHtml(color)}">
+                  <ha-icon icon="${escapeHtml(room.icon)}"></ha-icon>
+                </div>
+                <div>
+                  <div class="card-name">${escapeHtml(room.name)}</div>
+                  <div class="item-meta">${escapeHtml(areaName(room.area_id) || "kein HA-Bereich")} · Licht ${s.lights_on ? "an" : "aus"}${s.motion ? " · Bewegung" : ""}</div>
+                </div>
+              </div>
+              <span class="badge ${meta.cls}"><ha-icon icon="${meta.icon}" style="--mdc-icon-size:14px;"></ha-icon> ${meta.label}${pausedText}</span>
+            </div>
+            ${roomKindSummaryBadges(room, cat)}
+            <div class="room-slots">
+              ${ROOM_SLOTS.map(
+                (slot) => `
+                <div class="room-slot">
+                  <ha-icon icon="${slot.icon}" style="--mdc-icon-size:16px;"></ha-icon>
+                  <span>${slot.key === "lights" ? "Lichter" : slot.label.split(" /")[0]}</span>
+                  <b>${(room[slot.key] || []).length}</b>
+                </div>`
+              ).join("")}
+            </div>
+            ${
+              s.last_event
+                ? `<div class="item-meta" style="margin-top:8px;">${escapeHtml(s.last_event)} · ${formatTimestamp(s.last_event_at)}</div>`
+                : ""
+            }
+            <div class="card-actions">
+              <button class="btn btn-sm btn-primary" data-room-rules="${escapeHtml(room.id)}"><ha-icon icon="mdi:tune"></ha-icon> Modus-Regeln</button>
+              <button class="btn btn-sm" data-room-edit="${escapeHtml(room.id)}"><ha-icon icon="mdi:pencil-outline"></ha-icon> Bearbeiten</button>
+              ${
+                s.status === "paused"
+                  ? `<button class="btn btn-sm" data-room-resume="${escapeHtml(room.id)}"><ha-icon icon="mdi:play"></ha-icon> Fortsetzen</button>`
+                  : s.status === "motion"
+                    ? `<button class="btn btn-sm" data-room-pause="${escapeHtml(room.id)}"><ha-icon icon="mdi:pause"></ha-icon> 30 min</button>`
+                    : ""
+              }
+              <button class="btn btn-sm btn-danger" data-room-del="${escapeHtml(room.id)}"><ha-icon icon="mdi:delete-outline"></ha-icon></button>
+            </div>
+          </div>`;
+        })
+        .join("")}
+    </div>
+  `;
+}
+
+function renderRoomEditor(panel) {
+  const room = panel._editRoom;
+  const cat = panel._catalog || {};
+  const isNew = !room.id || !(panel._state.rooms || []).some((r) => r.id === room.id);
+  const color = room.color || ROOM_COLORS[0];
+  return `
+    <div class="section" style="border-left:4px solid ${escapeHtml(color)};">
+      <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-bottom:12px;">
+        <h2 style="margin:0;">${isNew ? "Neuer Raum" : `Raum bearbeiten: ${escapeHtml(room.name)}`}</h2>
+        <div style="display:flex;gap:8px;">
+          <button class="btn btn-primary" id="btn-room-save"><ha-icon icon="mdi:content-save"></ha-icon> Speichern</button>
+          <button class="btn" id="btn-room-cancel">Abbrechen</button>
+        </div>
+      </div>
+      <div class="form-grid">
+        <label class="field">Name
+          <input type="text" id="room-name" value="${escapeHtml(room.name || "")}" placeholder="z. B. Küche" />
+        </label>
+        <label class="field">Symbol
+          <select id="room-icon">
+            ${ROOM_ICONS.map((ic) => `<option value="${ic}" ${room.icon === ic ? "selected" : ""}>${ic.replace("mdi:", "")}</option>`).join("")}
+          </select>
+        </label>
+        <label class="field">Raum-Farbe
+          <div class="swatch-picker">
+            ${ROOM_COLORS.map(
+              (c) =>
+                `<button type="button" class="color-dot ${color === c ? "selected" : ""}" style="background:${c}" data-room-color="${c}"></button>`
+            ).join("")}
+          </div>
+        </label>
+        <label class="field">Home-Assistant-Bereich
+          <div style="display:flex;gap:6px;">
+            <select id="room-area">
+              <option value="">Kein Bereich</option>
+              ${(cat.areas || [])
+                .map((a) => `<option value="${escapeHtml(a.area_id)}" ${room.area_id === a.area_id ? "selected" : ""}>${escapeHtml(a.name)}</option>`)
+                .join("")}
+            </select>
+            <button class="btn btn-sm" id="btn-room-fill" title="Lichter, Melder und Fenster aus dem Bereich übernehmen"><ha-icon icon="mdi:auto-fix"></ha-icon> Übernehmen</button>
+          </div>
+        </label>
+        <label class="field">Helligkeitssensor (optional)
+          <select id="room-lux">
+            <option value="">Keiner</option>
+            ${slotOptions(cat, "lux_sensor", room.area_id)
+              .map((e) => `<option value="${escapeHtml(e.entity_id)}" ${room.lux_sensor === e.entity_id ? "selected" : ""}>${escapeHtml(e.name)}</option>`)
+              .join("")}
+          </select>
+        </label>
+      </div>
+      <div class="room-editor-slots">
+        ${ROOM_SLOTS.map((slot) => {
+          const selected = room[slot.key] || [];
+          const filter = getSlotFilter(panel, slot.key);
+          const filteredCount = filterSlotOptions(cat, slot.key, room.area_id, filter).filter(
+            (e) => !selected.includes(e.entity_id)
+          ).length;
+          return `
+          <div class="room-box">
+            <div style="${LABEL_CSS}"><ha-icon icon="${slot.icon}" style="--mdc-icon-size:16px;"></ha-icon> ${slot.label} <span class="item-meta">(${selected.length}) · ${slot.hint}</span></div>
+            <div class="chips" style="margin-bottom:8px;">
+              ${
+                selected.length
+                  ? selected
+                      .map(
+                        (eid) =>
+                          `<span class="chip selected" title="${escapeHtml(eid)}" style="display:inline-flex;align-items:center;gap:4px;">${slot.key === "lights" ? kindTagHtml(eid, cat) : ""}${escapeHtml(nameOf(cat, eid))} <button class="chip-x" data-room-rm="${slot.key}|${escapeHtml(eid)}">×</button></span>`
+                      )
+                      .join("")
+                  : `<span class="item-meta">Noch nichts zugeordnet</span>`
+              }
+            </div>
+            <div class="filter-row">
+              ${
+                room.area_id
+                  ? `<button type="button" class="chip chip-sm ${filter.onlyArea ? "selected" : ""}" data-room-filter-area="${slot.key}">Nur Bereich</button>`
+                  : ""
+              }
+              ${
+                slot.key === "lights"
+                  ? LIGHT_FILTER_CHIPS.map(
+                      ([k, lbl]) =>
+                        `<button type="button" class="chip chip-sm ${filter.kind === k ? "selected" : ""}" data-room-filter-kind="${slot.key}|${k}">${lbl}</button>`
+                    ).join("")
+                  : ""
+              }
+            </div>
+            <div style="display:flex;gap:6px;margin-top:6px;align-items:center;">
+              <input type="text" data-room-search="${slot.key}" value="${escapeHtml(filter.query)}" placeholder="Suchen…" style="max-width:160px;" />
+              <select data-room-add-sel="${slot.key}" style="flex:1;">
+                ${buildSlotSelectOptionsHtml(cat, slot.key, room.area_id, selected, filter)}
+              </select>
+              <button class="btn btn-sm" data-room-add="${slot.key}"><ha-icon icon="mdi:plus"></ha-icon></button>
+            </div>
+            <div class="item-meta" data-room-count="${slot.key}" style="margin-top:4px;">${filteredCount} passende Einträge${filteredCount > 300 ? " (erste 300 angezeigt – Suche nutzen)" : ""}</div>
+          </div>`;
+        }).join("")}
+      </div>
+    </div>`;
+}
+
+function renderRoomRulesDrawer(panel) {
+  const room = (panel._state.rooms || []).find((r) => r.id === panel._roomRulesId);
+  const draft = panel._roomRulesDraft;
+  if (!room || !draft) return "";
+  const profiles = panel._state.profiles || [];
+  const cat = panel._catalog || {};
+  const color = room.color || "#3b82f6";
+  return `
+    <div class="section" style="border-left:4px solid ${escapeHtml(color)};">
+      <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-bottom:10px;">
+        <div style="display:flex;align-items:center;gap:10px;">
+          <div class="pill-icon" style="background:${escapeHtml(color)}"><ha-icon icon="${escapeHtml(room.icon)}"></ha-icon></div>
+          <div>
+            <h2 style="margin:0;">Modus-Regeln für „${escapeHtml(room.name)}“</h2>
+            <div class="item-meta">Wähle einen Modus und stelle ein, wie Licht, Bewegungsmelder, Schalter und Fenster reagieren.</div>
+          </div>
+        </div>
+        <div style="display:flex;gap:8px;">
+          <button class="btn btn-primary" id="btn-rr-save"><ha-icon icon="mdi:content-save"></ha-icon> Für Modus speichern</button>
+          <button class="btn" id="btn-rr-close">Schließen</button>
+        </div>
+      </div>
+      <div class="mode-pills">
+        ${profiles
+          .map(
+            (p) =>
+              `<button type="button" class="chip ${p.id === draft.id ? "selected" : ""}" style="${p.id === draft.id ? `background:${escapeHtml(p.color)};border-color:transparent;` : ""}" data-rr-mode="${escapeHtml(p.id)}"><ha-icon icon="${escapeHtml(p.icon)}" style="--mdc-icon-size:15px;"></ha-icon> ${escapeHtml(p.name)}</button>`
+          )
+          .join("")}
+      </div>
+      <div style="margin-top:12px;">
+        ${renderSingleRoomModeBody(draft, room, cat)}
+      </div>
+    </div>`;
+}
+
+export function bindRoomsTab(panel) {
+  const r = panel.shadowRoot;
+  const call = async (msg, okText) => {
+    try {
+      const res = await panel._hass.callWS(msg);
+      panel._state = res.state;
+      if (okText) panel._showToast(okText);
+      else panel._render();
+      return res;
+    } catch (err) {
+      panel._showToast(`Fehler: ${err?.message || err}`, true);
+      return null;
+    }
+  };
+
+  r.getElementById("btn-room-new")?.addEventListener("click", () => {
+    const idx = (panel._state.rooms || []).length;
+    panel._editRoom = {
+      name: "",
+      icon: "mdi:sofa-outline",
+      color: guessRoomColor(idx),
+      lights: [],
+      switches: [],
+      motion_sensors: [],
+      windows: [],
+    };
+    panel._roomSlotFilters = {};
+    panel._render();
+  });
+  r.getElementById("btn-room-import")?.addEventListener("click", async () => {
+    const rooms = panel._state.rooms || [];
+    const areas = (panel._catalog?.areas || []).filter((a) => !rooms.some((x) => x.area_id === a.area_id));
+    let created = 0;
+    for (const area of areas) {
+      const room = fillRoomFromArea(
+        {
+          name: area.name,
+          icon: guessRoomIcon(area.name),
+          color: guessRoomColor(rooms.length + created),
+          lights: [],
+          switches: [],
+          motion_sensors: [],
+          windows: [],
+        },
+        panel._catalog,
+        area.area_id
+      );
+      if (!room.lights.length && !room.motion_sensors.length) continue;
+      const res = await call({ type: "iqlight/room/save", room });
+      if (res) created += 1;
+    }
+    panel._showToast(
+      created ? `${created} Räume angelegt` : "Keine Bereiche mit Lichtern oder Bewegungsmeldern gefunden"
+    );
+  });
+  r.querySelectorAll("[data-room-edit]").forEach((el) =>
+    el.addEventListener("click", () => {
+      const room = (panel._state.rooms || []).find((x) => x.id === el.dataset.roomEdit);
+      panel._editRoom = JSON.parse(JSON.stringify(room));
+      panel._roomSlotFilters = {};
+      panel._render();
+    })
+  );
+  r.querySelectorAll("[data-room-rules]").forEach((el) =>
+    el.addEventListener("click", () => {
+      const rid = el.dataset.roomRules;
+      const modeId = panel._roomRulesModeId || panel._state.active_profile_id || "normal";
+      const prof =
+        (panel._state.profiles || []).find((x) => x.id === modeId) ||
+        (panel._state.profiles || [])[0];
+      if (!prof) return;
+      panel._roomRulesId = rid;
+      panel._roomRulesModeId = prof.id;
+      panel._roomRulesDraft = JSON.parse(JSON.stringify(prof));
+      panel._render();
+    })
+  );
+  r.querySelectorAll("[data-room-del]").forEach((el) =>
+    el.addEventListener("click", () => {
+      const room = (panel._state.rooms || []).find((x) => x.id === el.dataset.roomDel);
+      if (
+        !room ||
+        !window.confirm(
+          `Raum „${room.name}“ wirklich löschen? Die Raum-Einstellungen in allen Modi gehen verloren.`
+        )
+      ) {
+        return;
+      }
+      if (panel._editRoom?.id === room.id) panel._editRoom = null;
+      if (panel._roomRulesId === room.id) {
+        panel._roomRulesId = null;
+        panel._roomRulesDraft = null;
+      }
+      call({ type: "iqlight/room/delete", room_id: room.id }, `Raum „${room.name}“ gelöscht`);
+    })
+  );
+  r.querySelectorAll("[data-room-pause]").forEach((el) =>
+    el.addEventListener("click", () =>
+      call(
+        { type: "iqlight/room/pause", room_id: el.dataset.roomPause, minutes: 30 },
+        "Bewegungsmelder 30 Minuten pausiert"
+      )
+    )
+  );
+  r.querySelectorAll("[data-room-resume]").forEach((el) =>
+    el.addEventListener("click", () =>
+      call({ type: "iqlight/room/resume", room_id: el.dataset.roomResume }, "Bewegungsmelder wieder aktiv")
+    )
+  );
+
+  // Room-centric mode rules drawer bindings
+  if (panel._roomRulesId && panel._roomRulesDraft) {
+    r.getElementById("btn-rr-close")?.addEventListener("click", () => {
+      panel._roomRulesId = null;
+      panel._roomRulesDraft = null;
+      panel._render();
+    });
+    r.querySelectorAll("[data-rr-mode]").forEach((el) =>
+      el.addEventListener("click", () => {
+        const prof = (panel._state.profiles || []).find((x) => x.id === el.dataset.rrMode);
+        if (!prof) return;
+        panel._roomRulesModeId = prof.id;
+        panel._roomRulesDraft = JSON.parse(JSON.stringify(prof));
+        panel._render();
+      })
+    );
+    r.getElementById("btn-rr-save")?.addEventListener("click", async () => {
+      const res = await call(
+        { type: "iqlight/profile/save", profile: panel._roomRulesDraft },
+        `Regeln für „${panel._roomRulesDraft.name}“ gespeichert`
+      );
+      if (res?.profile) {
+        panel._roomRulesDraft = JSON.parse(JSON.stringify(res.profile));
+        if (panel._editProfile?.id === res.profile.id) {
+          panel._editProfile = JSON.parse(JSON.stringify(res.profile));
+        }
+        panel._render();
+      }
+    });
+    bindSingleRoomModeEvents(panel, panel._roomRulesDraft);
+  }
+
+  const room = panel._editRoom;
+  if (!room) return;
+  r.getElementById("room-name")?.addEventListener("input", (e) => {
+    room.name = e.target.value;
+  });
+  r.getElementById("room-icon")?.addEventListener("change", (e) => {
+    room.icon = e.target.value;
+  });
+  r.querySelectorAll("[data-room-color]").forEach((el) =>
+    el.addEventListener("click", () => {
+      room.color = el.dataset.roomColor;
+      panel._render();
+    })
+  );
+  r.getElementById("room-lux")?.addEventListener("change", (e) => {
+    room.lux_sensor = e.target.value || null;
+  });
+  r.getElementById("room-area")?.addEventListener("change", (e) => {
+    room.area_id = e.target.value || null;
+    if (!room.name && room.area_id) {
+      room.name = (panel._catalog?.areas || []).find((a) => a.area_id === room.area_id)?.name || "";
+      room.icon = guessRoomIcon(room.name);
+    }
+    panel._render();
+  });
+  r.getElementById("btn-room-fill")?.addEventListener("click", () => {
+    if (!room.area_id) {
+      panel._showToast("Bitte zuerst einen Bereich wählen", true);
+      return;
+    }
+    panel._editRoom = fillRoomFromArea(room, panel._catalog, room.area_id);
+    panel._render();
+  });
+  r.querySelectorAll("[data-room-filter-area]").forEach((el) =>
+    el.addEventListener("click", () => {
+      const filter = getSlotFilter(panel, el.dataset.roomFilterArea);
+      filter.onlyArea = !filter.onlyArea;
+      panel._render();
+    })
+  );
+  r.querySelectorAll("[data-room-filter-kind]").forEach((el) =>
+    el.addEventListener("click", () => {
+      const [slotKey, kind] = el.dataset.roomFilterKind.split("|");
+      const filter = getSlotFilter(panel, slotKey);
+      filter.kind = kind;
+      panel._render();
+    })
+  );
+  r.querySelectorAll("[data-room-search]").forEach((el) =>
+    el.addEventListener("input", () => {
+      const slotKey = el.dataset.roomSearch;
+      const filter = getSlotFilter(panel, slotKey);
+      filter.query = el.value;
+      const sel = r.querySelector(`[data-room-add-sel="${slotKey}"]`);
+      const selected = room[slotKey] || [];
+      if (sel) {
+        sel.innerHTML = buildSlotSelectOptionsHtml(
+          panel._catalog || {},
+          slotKey,
+          room.area_id,
+          selected,
+          filter
+        );
+      }
+      const cntEl = r.querySelector(`[data-room-count="${slotKey}"]`);
+      if (cntEl) {
+        const filteredCount = filterSlotOptions(
+          panel._catalog || {},
+          slotKey,
+          room.area_id,
+          filter
+        ).filter((e) => !selected.includes(e.entity_id)).length;
+        cntEl.textContent = `${filteredCount} passende Einträge${filteredCount > 300 ? " (erste 300 angezeigt – Suche nutzen)" : ""}`;
+      }
+    })
+  );
+  r.querySelectorAll("[data-room-add]").forEach((el) =>
+    el.addEventListener("click", () => {
+      const slot = el.dataset.roomAdd;
+      const sel = r.querySelector(`[data-room-add-sel="${slot}"]`);
+      if (!sel?.value) return;
+      room[slot] = [...(room[slot] || []), sel.value];
+      panel._render();
+    })
+  );
+  r.querySelectorAll("[data-room-rm]").forEach((el) =>
+    el.addEventListener("click", () => {
+      const [slot, eid] = el.dataset.roomRm.split("|");
+      room[slot] = (room[slot] || []).filter((x) => x !== eid);
+      panel._render();
+    })
+  );
+  r.getElementById("btn-room-cancel")?.addEventListener("click", () => {
+    panel._editRoom = null;
+    panel._render();
+  });
+  r.getElementById("btn-room-save")?.addEventListener("click", async () => {
+    if (!String(room.name || "").trim()) {
+      panel._showToast("Bitte einen Raumnamen eingeben", true);
+      return;
+    }
+    const res = await call({ type: "iqlight/room/save", room }, `Raum „${room.name}“ gespeichert`);
+    if (res) {
+      panel._editRoom = null;
+      panel._render();
+    }
+  });
+}
+
+/* ------------------------------------------------- mode editor: room rules */
+
+function behaviorForm(scope, b, hasLux) {
+  const motion = b.motion_enabled;
+  return `
+    <label class="check-row"><input type="checkbox" data-rb="${escapeHtml(scope)}|motion_enabled" ${motion ? "checked" : ""} /> Bewegungsmelder schalten das Licht</label>
+    <div class="form-grid compact">
+      ${
+        motion
+          ? `<label class="field">Licht aus nach … Minuten ohne Bewegung (0 = bleibt an)
+              <input type="number" min="0" max="720" step="0.5" value="${b.motion_off_minutes}" data-rb="${escapeHtml(scope)}|motion_off_minutes" />
+            </label>
+            <label class="field">Zeitfenster von (optional)
+              <input type="time" value="${escapeHtml(b.motion_time_from || "")}" data-rb="${escapeHtml(scope)}|motion_time_from" />
+            </label>
+            <label class="field">Zeitfenster bis (optional)
+              <input type="time" value="${escapeHtml(b.motion_time_to || "")}" data-rb="${escapeHtml(scope)}|motion_time_to" />
+            </label>`
+          : ""
+      }
+      ${
+        motion && hasLux
+          ? `<label class="field">Nur einschalten unter … Lux (leer = immer)
+              <input type="number" min="0" step="1" value="${b.motion_max_lux ?? ""}" data-rb="${escapeHtml(scope)}|motion_max_lux" />
+            </label>`
+          : ""
+      }
+      <label class="field">Lichtschalter gedrückt
+        <select data-rb="${escapeHtml(scope)}|switch_action">${options(SWITCH_ACTIONS, b.switch_action)}</select>
+      </label>
+      ${
+        b.switch_action === "bright" || b.switch_action === "toggle"
+          ? `<label class="field">Helligkeit beim Einschalten (%)
+              <input type="number" min="1" max="100" step="1" value="${b.switch_brightness_pct}" data-rb="${escapeHtml(scope)}|switch_brightness_pct" />
+            </label>`
+          : ""
+      }
+      ${
+        motion && b.switch_action !== "ignore"
+          ? `<label class="field">Bewegungsmelder danach pausieren (Minuten)
+              <input type="number" min="0" max="720" step="1" value="${b.switch_pause_minutes}" data-rb="${escapeHtml(scope)}|switch_pause_minutes" />
+            </label>`
+          : ""
+      }
+      <label class="field">Fenster / Tür offen
+        <select data-rb="${escapeHtml(scope)}|window_action">${options(WINDOW_ACTIONS, b.window_action)}</select>
+      </label>
+    </div>
+    ${
+      motion
+        ? `<label class="check-row" style="margin-top:6px;"><input type="checkbox" data-rb="${escapeHtml(scope)}|motion_only_when_dark" ${b.motion_only_when_dark ? "checked" : ""} /> Nur bei Dunkelheit (<code>sun.sun</code> unter dem Horizont)</label>`
+        : ""
+    }`;
+}
+
+function renderSingleRoomModeBody(profile, room, cat) {
+  const defaults = { ...DEFAULT_BEHAVIOR, ...(profile.room_defaults || {}) };
+  const rs = { ...emptyRoomSettings(defaults), ...((profile.rooms || {})[room.id] || {}) };
+  const b = rs.use_defaults ? defaults : { ...DEFAULT_BEHAVIOR, ...rs.behavior };
+
+  return `
+    <div class="sub-card">
+      <div class="sub-card-title">
+        <ha-icon icon="mdi:lightbulb-on-outline" style="--mdc-icon-size:17px;"></ha-icon>
+        Lichtstimmung beim Modus-Start
+        ${
+          rs.on_activate !== "keep"
+            ? `<button type="button" class="btn btn-sm" style="margin-left:auto;" data-mr-preview="${escapeHtml(room.id)}"><ha-icon icon="mdi:play"></ha-icon> Live testen</button>`
+            : ""
+        }
+      </div>
+      <div class="form-grid compact">
+        <label class="field">Beim Aktivieren des Modus
+          <select data-mr="${escapeHtml(room.id)}|on_activate">${options(ACTIVATE_ACTIONS, rs.on_activate)}</select>
+        </label>
+        ${
+          rs.on_activate === "scene"
+            ? `<label class="field">Szene
+                ${sceneSelect(`data-mr="${escapeHtml(room.id)}|activate_scene"`, cat, room, rs.activate_scene, "Szene wählen…")}
+              </label>`
+            : ""
+        }
+      </div>
+      ${rs.on_activate === "items" ? renderRoomItems(room, rs, cat) : ""}
+    </div>
+
+    <div class="sub-card">
+      <div class="sub-card-title">
+        <ha-icon icon="mdi:motion-sensor" style="--mdc-icon-size:17px;"></ha-icon>
+        Bewegungsmelder
+        <span class="badge ${b.motion_enabled ? "badge-open" : "badge-lock"}" style="margin-left:auto;">${b.motion_enabled ? "Aktiv" : "Aus"}</span>
+      </div>
+      ${
+        b.motion_enabled
+          ? `<div class="form-grid compact">
+              <label class="field">Standard-Szene bei Bewegung
+                ${sceneSelect(`data-mr="${escapeHtml(room.id)}|motion_scene"`, cat, room, rs.motion_scene, "Keine Szene – Lichter einfach an")}
+              </label>
+            </div>
+            ${
+              room.motion_sensors.length
+                ? `<div style="margin-top:10px;">
+                    <div class="item-meta" style="margin-bottom:6px;">Einzeln pro Bewegungsmelder einstellbar (leer = Raum-Standard):</div>
+                    ${room.motion_sensors
+                      .map((eid) => {
+                        const ov = rs.sensor_overrides?.[eid] || { enabled: true, scene: null, off_minutes: null, max_lux: null, only_when_dark: null };
+                        const darkVal = ov.only_when_dark === true ? "true" : ov.only_when_dark === false ? "false" : "";
+                        return `
+                        <div class="override-row">
+                          <label class="check-row" style="margin:0;min-width:170px;">
+                            <input type="checkbox" data-mro="${escapeHtml(room.id)}|${escapeHtml(eid)}|enabled" ${ov.enabled !== false ? "checked" : ""} />
+                            <b>${escapeHtml(nameOf(cat, eid))}</b>
+                          </label>
+                          ${
+                            ov.enabled !== false
+                              ? `<div class="override-fields">
+                                  ${sceneSelect(`data-mro="${escapeHtml(room.id)}|${escapeHtml(eid)}|scene"`, cat, room, ov.scene, "Raum-Szene")}
+                                  <input type="number" min="0" max="720" step="0.5" value="${ov.off_minutes ?? ""}" placeholder="Aus (min)" title="Eigene Nachlaufzeit (Minuten)" style="width:96px;" data-mro="${escapeHtml(room.id)}|${escapeHtml(eid)}|off_minutes" />
+                                  ${
+                                    room.lux_sensor
+                                      ? `<input type="number" min="0" step="1" value="${ov.max_lux ?? ""}" placeholder="Max Lux" title="Eigene Lux-Grenze" style="width:92px;" data-mro="${escapeHtml(room.id)}|${escapeHtml(eid)}|max_lux" />`
+                                      : ""
+                                  }
+                                  <select title="Nur bei Dunkelheit" style="width:140px;" data-mro="${escapeHtml(room.id)}|${escapeHtml(eid)}|only_when_dark">
+                                    <option value="" ${darkVal === "" ? "selected" : ""}>Dunkel: Standard</option>
+                                    <option value="true" ${darkVal === "true" ? "selected" : ""}>Nur dunkel</option>
+                                    <option value="false" ${darkVal === "false" ? "selected" : ""}>Immer</option>
+                                  </select>
+                                </div>`
+                              : `<span class="badge badge-lock">In diesem Modus aus</span>`
+                          }
+                        </div>`;
+                      })
+                      .join("")}
+                  </div>`
+                : `<div class="item-meta" style="margin-top:6px;">Keine Bewegungsmelder in diesem Raum zugeordnet.</div>`
+            }`
+          : `<div class="item-meta">In diesem Modus schalten Bewegungsmelder das Licht in diesem Raum nicht.</div>`
+      }
+    </div>
+
+    <div class="sub-card">
+      <div class="sub-card-title">
+        <ha-icon icon="mdi:light-switch" style="--mdc-icon-size:17px;"></ha-icon>
+        Lichtschalter / Taster
+        <span class="badge ${b.switch_action === "ignore" ? "badge-lock" : "badge-info"}" style="margin-left:auto;">${escapeHtml((SWITCH_ACTIONS.find(([k]) => k === b.switch_action)?.[1] || b.switch_action).split(" (")[0])}</span>
+      </div>
+      ${
+        b.switch_action === "scene"
+          ? `<div class="form-grid compact">
+              <label class="field">Szene für den Lichtschalter
+                ${sceneSelect(`data-mr="${escapeHtml(room.id)}|switch_scene"`, cat, room, rs.switch_scene, "Keine Szene – hell schalten")}
+              </label>
+            </div>`
+          : ""
+      }
+      ${
+        room.switches.length
+          ? `<div style="margin-top:10px;">
+              <div class="item-meta" style="margin-bottom:6px;">Einzeln pro Schalter / Taster einstellbar (leer = Raum-Standard):</div>
+              ${room.switches
+                .map((eid) => {
+                  const ov = rs.switch_overrides?.[eid] || { enabled: true, action: null, scene: null, brightness_pct: null, pause_minutes: null };
+                  const effAction = ov.action || b.switch_action;
+                  return `
+                  <div class="override-row">
+                    <label class="check-row" style="margin:0;min-width:170px;">
+                      <input type="checkbox" data-mrsw="${escapeHtml(room.id)}|${escapeHtml(eid)}|enabled" ${ov.enabled !== false ? "checked" : ""} />
+                      <b>${escapeHtml(nameOf(cat, eid))}</b>
+                    </label>
+                    ${
+                      ov.enabled !== false
+                        ? `<div class="override-fields">
+                            <select data-mrsw="${escapeHtml(room.id)}|${escapeHtml(eid)}|action" style="min-width:170px;">
+                              <option value="" ${!ov.action ? "selected" : ""}>Standard (${escapeHtml((SWITCH_ACTIONS.find(([k]) => k === b.switch_action)?.[1] || "").split(" (")[0])})</option>
+                              ${options(SWITCH_ACTIONS, ov.action)}
+                            </select>
+                            ${
+                              effAction === "scene"
+                                ? sceneSelect(`data-mrsw="${escapeHtml(room.id)}|${escapeHtml(eid)}|scene"`, cat, room, ov.scene, "Raum-Szene")
+                                : ""
+                            }
+                            ${
+                              effAction === "bright" || effAction === "toggle"
+                                ? `<input type="number" min="1" max="100" step="1" value="${ov.brightness_pct ?? ""}" placeholder="%" title="Eigene Helligkeit %" style="width:74px;" data-mrsw="${escapeHtml(room.id)}|${escapeHtml(eid)}|brightness_pct" />`
+                                : ""
+                            }
+                            ${
+                              b.motion_enabled && effAction !== "ignore"
+                                ? `<input type="number" min="0" max="720" step="1" value="${ov.pause_minutes ?? ""}" placeholder="Pause (m)" title="Eigene Pause nach Druck (Minuten)" style="width:94px;" data-mrsw="${escapeHtml(room.id)}|${escapeHtml(eid)}|pause_minutes" />`
+                                : ""
+                            }
+                          </div>`
+                        : `<span class="badge badge-lock">Schalter gesperrt</span>`
+                    }
+                  </div>`;
+                })
+                .join("")}
+            </div>`
+          : `<div class="item-meta" style="margin-top:6px;">Keine Lichtschalter / Taster in diesem Raum zugeordnet.</div>`
+      }
+    </div>
+
+    <div class="sub-card">
+      <div class="sub-card-title">
+        <ha-icon icon="mdi:window-open-variant" style="--mdc-icon-size:17px;"></ha-icon>
+        Fenster / Türen
+        <span class="badge ${b.window_action === "normal" ? "badge-info" : "badge-lock"}" style="margin-left:auto;">${escapeHtml(WINDOW_ACTIONS.find(([k]) => k === b.window_action)?.[1] || b.window_action)}</span>
+      </div>
+      ${
+        room.windows.length
+          ? `${room.windows
+              .map((eid) => {
+                const ov = rs.window_overrides?.[eid] || { action: null };
+                return `
+                <div class="override-row">
+                  <span style="min-width:170px;"><b>${escapeHtml(nameOf(cat, eid))}</b></span>
+                  <div class="override-fields">
+                    <select data-mrw="${escapeHtml(room.id)}|${escapeHtml(eid)}|action" style="min-width:210px;">
+                      <option value="" ${!ov.action ? "selected" : ""}>Standard (${escapeHtml(WINDOW_ACTIONS.find(([k]) => k === b.window_action)?.[1] || "")})</option>
+                      ${options(WINDOW_ACTIONS, ov.action)}
+                    </select>
+                  </div>
+                </div>`;
+              })
+              .join("")}`
+          : `<div class="item-meta">Keine Fenster / Türen in diesem Raum zugeordnet.</div>`
+      }
+    </div>
+
+    <div class="sub-card">
+      <label class="check-row" style="margin:0;"><input type="checkbox" data-mr-own="${escapeHtml(room.id)}" ${rs.use_defaults ? "" : "checked"} /> <b>Eigene Raum-Regeln</b> (statt Standard des Modus „${escapeHtml(profile.name)}“)</label>
+      ${rs.use_defaults ? "" : `<div style="margin-top:10px;">${behaviorForm(room.id, b, Boolean(room.lux_sensor))}</div>`}
+    </div>`;
+}
+
+export function renderModeRooms(panel) {
+  const p = panel._editProfile;
+  const rooms = panel._state.rooms || [];
+  const cat = panel._catalog || {};
+  const defaults = { ...DEFAULT_BEHAVIOR, ...(p.room_defaults || {}) };
+  const anyLux = rooms.some((r) => r.lux_sensor);
+
+  if (!rooms.length) {
+    return `
+      <div class="section">
+        <h2>Räume in diesem Modus</h2>
+        <div class="item-meta">Lege zuerst im Tab <b>Räume</b> deine Räume mit Lichtern, Schaltern, Bewegungsmeldern und Fenstern an. Danach stellst du hier pro Raum ein, was in diesem Modus passiert.</div>
+      </div>`;
+  }
+
+  return `
+    <div class="section">
+      <h2>Standard für alle Räume in „${escapeHtml(p.name)}“</h2>
+      <div class="item-meta" style="margin-bottom:8px;">Gilt für jeden Raum, der unten keine eigenen Regeln hat.</div>
+      ${behaviorForm("default", defaults, anyLux)}
+    </div>
+    <div class="section">
+      <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-bottom:12px;">
+        <h2 style="margin:0;">Räume in diesem Modus (${rooms.length})</h2>
+        <div style="display:flex;gap:6px;">
+          <button type="button" class="btn btn-sm" id="btn-mr-expand">Alle aufklappen</button>
+          <button type="button" class="btn btn-sm" id="btn-mr-collapse">Alle zuklappen</button>
+        </div>
+      </div>
+      ${rooms
+        .map((room) => {
+          const rs = { ...emptyRoomSettings(defaults), ...((p.rooms || {})[room.id] || {}) };
+          const b = rs.use_defaults ? defaults : { ...DEFAULT_BEHAVIOR, ...rs.behavior };
+          const open = panel._openModeRooms.has(room.id);
+          const color = room.color || "#3b82f6";
+          const activate = ACTIVATE_ACTIONS.find(([k]) => k === rs.on_activate)?.[1] || "";
+          return `
+          <details class="room-box room-mode-box" style="border-left:4px solid ${escapeHtml(color)};" data-mr-details="${escapeHtml(room.id)}" ${open ? "open" : ""}>
+            <summary>
+              <span class="pill-icon sm" style="background:${escapeHtml(color)}"><ha-icon icon="${escapeHtml(room.icon)}" style="--mdc-icon-size:18px;"></ha-icon></span>
+              <b>${escapeHtml(room.name)}</b>
+              <span class="pill-badges">
+                <span class="badge ${b.motion_enabled ? "badge-open" : "badge-lock"}">${b.motion_enabled ? "Bewegung an" : "Bewegung aus"}</span>
+                <span class="badge ${b.switch_action === "ignore" ? "badge-lock" : "badge-info"}">${escapeHtml((SWITCH_ACTIONS.find(([k]) => k === b.switch_action)?.[1] || b.switch_action).split(" (")[0])}</span>
+                ${b.window_action !== "normal" ? `<span class="badge badge-lock">${escapeHtml(WINDOW_ACTIONS.find(([k]) => k === b.window_action)?.[1] || b.window_action)}</span>` : ""}
+                ${rs.use_defaults ? "" : `<span class="badge badge-info">eigene Regeln</span>`}
+              </span>
+              <span class="item-meta" style="width:100%;">Start: ${escapeHtml(activate)}${rs.on_activate === "scene" && rs.activate_scene ? ` (${escapeHtml(nameOf(cat, rs.activate_scene))})` : ""} · ${escapeHtml(behaviorSummary(b))}</span>
+            </summary>
+            <div class="room-box-body">
+              ${renderSingleRoomModeBody(p, room, cat)}
+            </div>
+          </details>`;
+        })
+        .join("")}
+    </div>`;
+}
+
+function renderRoomItems(room, rs, cat) {
+  const items = rs.items || [];
+  const missing = (room.lights || []).filter((eid) => !items.some((i) => i.entity_id === eid));
+  const sceneOpts = slotOptionsScenes(cat, room).filter(
+    (s) => !items.some((i) => i.entity_id === s.entity_id)
+  );
+  return `
+    <div style="margin-top:12px;">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:6px;">
+        <div style="${LABEL_CSS};margin:0;">Feste Lichtstimmung (${items.length})</div>
+        <div style="display:flex;gap:6px;flex-wrap:wrap;">
+          <button type="button" class="btn btn-sm" data-mr-capture="${escapeHtml(room.id)}"><ha-icon icon="mdi:camera-outline"></ha-icon> Aktuelles Licht des Raums übernehmen</button>
+        </div>
+      </div>
+      ${
+        items.length === 0
+          ? `<div class="item-meta">Stelle das Licht im Raum live ein und übernimm es mit einem Klick, oder füge unten Lampen, WLED-Presets oder Szenen hinzu.</div>`
+          : items
+              .map((item, idx) => {
+                const displayName = item.name || nameOf(cat, item.entity_id);
+                const catEntry = findEntry(cat, item.entity_id);
+                const isLight = item.entity_id.startsWith("light.");
+                const isSelect =
+                  item.entity_id.startsWith("select.") ||
+                  item.entity_id.startsWith("input_select.");
+                const isSwitch = item.entity_id.startsWith("switch.");
+                const pct = brightnessToPercent(item.brightness);
+                const rgb = Array.isArray(item.rgb_color) ? item.rgb_color : null;
+                const hex = rgb
+                  ? `#${rgb.map((c) => Number(c).toString(16).padStart(2, "0")).join("")}`
+                  : "#ffffff";
+                const effects = Array.isArray(catEntry?.effect_list) ? catEntry.effect_list : [];
+                const presetOpts = Array.isArray(catEntry?.options) ? catEntry.options : [];
+                return `
+                <div class="item-row">
+                  <div class="item-left">
+                    <span class="swatch" style="background:${itemSwatchColor(item)}"></span>
+                    <div>
+                      <div style="font-size:13px;font-weight:600;display:flex;align-items:center;gap:5px;flex-wrap:wrap;">${kindTagHtml(item.entity_id, cat)}${escapeHtml(displayName)}</div>
+                      <div class="item-meta">${escapeHtml(itemSummary(item))}</div>
+                    </div>
+                  </div>
+                  <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                    ${
+                      isLight || isSwitch
+                        ? `<button type="button" class="btn btn-sm" data-mri="${escapeHtml(room.id)}|${idx}|toggle">${item.state === "on" ? "An" : "Aus"}</button>`
+                        : ""
+                    }
+                    ${
+                      isLight && item.state === "on"
+                        ? `<input type="number" min="1" max="100" value="${pct ?? 100}" style="width:68px;" data-mri="${escapeHtml(room.id)}|${idx}|bri" title="Helligkeit %" />
+                           <input type="color" value="${hex}" data-mri="${escapeHtml(room.id)}|${idx}|color" title="RGB-Farbe" />
+                           <input type="number" min="1500" max="10000" step="100" value="${item.color_temp_kelvin ?? ""}" placeholder="K" style="width:76px;" data-mri="${escapeHtml(room.id)}|${idx}|kelvin" title="Farbtemperatur in Kelvin" />
+                           <span class="kelvin-btns">
+                             <button type="button" class="btn btn-sm" data-mri="${escapeHtml(room.id)}|${idx}|kpreset|2700" title="Warmweiß 2700 K">W</button>
+                             <button type="button" class="btn btn-sm" data-mri="${escapeHtml(room.id)}|${idx}|kpreset|4000" title="Neutralweiß 4000 K">N</button>
+                             <button type="button" class="btn btn-sm" data-mri="${escapeHtml(room.id)}|${idx}|kpreset|6000" title="Kaltweiß 6000 K">K</button>
+                           </span>
+                           ${
+                             effects.length
+                               ? `<select style="width:130px;" data-mri="${escapeHtml(room.id)}|${idx}|effect" title="Effekt">
+                                   <option value="">Kein Effekt</option>
+                                   ${effects
+                                     .map(
+                                       (ef) =>
+                                         `<option value="${escapeHtml(ef)}" ${item.effect === ef ? "selected" : ""}>${escapeHtml(ef)}</option>`
+                                     )
+                                     .join("")}
+                                  </select>`
+                               : ""
+                           }`
+                        : ""
+                    }
+                    ${
+                      isSelect && presetOpts.length
+                        ? `<select style="width:160px;" data-mri="${escapeHtml(room.id)}|${idx}|option">
+                            ${presetOpts
+                              .map(
+                                (opt) =>
+                                  `<option value="${escapeHtml(opt)}" ${item.option === opt ? "selected" : ""}>${escapeHtml(opt)}</option>`
+                              )
+                              .join("")}
+                           </select>`
+                        : ""
+                    }
+                    <button type="button" class="btn btn-sm btn-danger" data-mri="${escapeHtml(room.id)}|${idx}|del"><ha-icon icon="mdi:close"></ha-icon></button>
+                  </div>
+                </div>`;
+              })
+              .join("")
+      }
+      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px;">
+        ${
+          missing.length
+            ? `<div style="display:flex;gap:6px;">
+                <select data-mr-additem-sel="${escapeHtml(room.id)}">
+                  ${missing.map((eid) => `<option value="${escapeHtml(eid)}">[${escapeHtml(roomKindMeta(findEntry(cat, eid) || { entity_id: eid }).label)}] ${escapeHtml(nameOf(cat, eid))}</option>`).join("")}
+                </select>
+                <button type="button" class="btn btn-sm" data-mr-additem="${escapeHtml(room.id)}"><ha-icon icon="mdi:plus"></ha-icon> Licht / Preset</button>
+              </div>`
+            : ""
+        }
+        ${
+          sceneOpts.length
+            ? `<div style="display:flex;gap:6px;">
+                <select data-mr-addscene-sel="${escapeHtml(room.id)}">
+                  <option value="">Szene hinzufügen…</option>
+                  ${sceneOpts
+                    .map(
+                      (s) =>
+                        `<option value="${escapeHtml(s.entity_id)}">${s._match ? "★ " : ""}${escapeHtml(s.name)}</option>`
+                    )
+                    .join("")}
+                </select>
+                <button type="button" class="btn btn-sm" data-mr-addscene="${escapeHtml(room.id)}"><ha-icon icon="mdi:plus"></ha-icon> Szene</button>
+              </div>`
+            : ""
+        }
+      </div>
+    </div>`;
+}
+
+function parseBehaviorValue(field, el) {
+  if (field === "motion_enabled" || field === "motion_only_when_dark") return el.checked;
+  if (field === "switch_action" || field === "window_action") return el.value;
+  if (field === "motion_time_from" || field === "motion_time_to") return el.value || null;
+  if (field === "motion_max_lux") return el.value === "" ? null : Number(el.value);
+  return Number(el.value || 0);
+}
+
+function hexToRgb(hex) {
+  const m = /^#?([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(hex || "");
+  return m ? [parseInt(m[1], 16), parseInt(m[2], 16), parseInt(m[3], 16)] : null;
+}
+
+function bindSingleRoomModeEvents(panel, p) {
+  const r = panel.shadowRoot;
+  if (!p) return;
+  p.rooms = p.rooms || {};
+  p.room_defaults = { ...DEFAULT_BEHAVIOR, ...(p.room_defaults || {}) };
+  const settingsFor = (rid) => {
+    if (!p.rooms[rid]) p.rooms[rid] = emptyRoomSettings(p.room_defaults);
+    return p.rooms[rid];
+  };
+  const rerenderFields = new Set(["motion_enabled", "switch_action"]);
+
+  r.querySelectorAll("[data-rb]").forEach((el) =>
+    el.addEventListener("change", () => {
+      const [scope, field] = el.dataset.rb.split("|");
+      const target = scope === "default" ? p.room_defaults : settingsFor(scope).behavior;
+      target[field] = parseBehaviorValue(field, el);
+      if (rerenderFields.has(field) || el.tagName === "SELECT") panel._render();
+    })
+  );
+  r.querySelectorAll("[data-mr]").forEach((el) =>
+    el.addEventListener("change", () => {
+      const [rid, field] = el.dataset.mr.split("|");
+      settingsFor(rid)[field] = el.value || (field === "on_activate" ? "keep" : null);
+      panel._render();
+    })
+  );
+  r.querySelectorAll("[data-mr-own]").forEach((el) =>
+    el.addEventListener("change", () => {
+      const rs = settingsFor(el.dataset.mrOwn);
+      rs.use_defaults = !el.checked;
+      if (el.checked) rs.behavior = { ...p.room_defaults };
+      panel._render();
+    })
+  );
+  r.querySelectorAll("[data-mro]").forEach((el) =>
+    el.addEventListener("change", () => {
+      const [rid, eid, field] = el.dataset.mro.split("|");
+      const rs = settingsFor(rid);
+      rs.sensor_overrides = rs.sensor_overrides || {};
+      const ov = rs.sensor_overrides[eid] || {
+        enabled: true,
+        scene: null,
+        off_minutes: null,
+        max_lux: null,
+        only_when_dark: null,
+      };
+      if (field === "enabled") {
+        ov.enabled = el.checked;
+        rs.sensor_overrides[eid] = ov;
+        panel._render();
+      } else if (field === "scene") {
+        ov.scene = el.value || null;
+        rs.sensor_overrides[eid] = ov;
+      } else if (field === "off_minutes" || field === "max_lux") {
+        ov[field] = el.value === "" ? null : Number(el.value);
+        rs.sensor_overrides[eid] = ov;
+      } else if (field === "only_when_dark") {
+        ov.only_when_dark = el.value === "true" ? true : el.value === "false" ? false : null;
+        rs.sensor_overrides[eid] = ov;
+      }
+    })
+  );
+  r.querySelectorAll("[data-mrsw]").forEach((el) =>
+    el.addEventListener("change", () => {
+      const [rid, eid, field] = el.dataset.mrsw.split("|");
+      const rs = settingsFor(rid);
+      rs.switch_overrides = rs.switch_overrides || {};
+      const ov = rs.switch_overrides[eid] || {
+        enabled: true,
+        action: null,
+        scene: null,
+        brightness_pct: null,
+        pause_minutes: null,
+      };
+      if (field === "enabled") {
+        ov.enabled = el.checked;
+        rs.switch_overrides[eid] = ov;
+        panel._render();
+      } else if (field === "action") {
+        ov.action = el.value || null;
+        rs.switch_overrides[eid] = ov;
+        panel._render();
+      } else if (field === "scene") {
+        ov.scene = el.value || null;
+        rs.switch_overrides[eid] = ov;
+      } else if (field === "brightness_pct" || field === "pause_minutes") {
+        ov[field] = el.value === "" ? null : Number(el.value);
+        rs.switch_overrides[eid] = ov;
+      }
+    })
+  );
+  r.querySelectorAll("[data-mrw]").forEach((el) =>
+    el.addEventListener("change", () => {
+      const [rid, eid, field] = el.dataset.mrw.split("|");
+      const rs = settingsFor(rid);
+      rs.window_overrides = rs.window_overrides || {};
+      rs.window_overrides[eid] = { action: el.value || null };
+      if (field === "action" && !el.value) delete rs.window_overrides[eid];
+    })
+  );
+  r.querySelectorAll("[data-mri]").forEach((el) => {
+    const [rid, idxText, action, extra] = el.dataset.mri.split("|");
+    const evt = action === "toggle" || action === "del" || action === "kpreset" ? "click" : "change";
+    el.addEventListener(evt, () => {
+      const rs = settingsFor(rid);
+      const idx = Number(idxText);
+      const item = rs.items[idx];
+      if (!item) return;
+      if (action === "toggle") item.state = item.state === "on" ? "off" : "on";
+      else if (action === "del") rs.items.splice(idx, 1);
+      else if (action === "bri") item.brightness = percentToBrightness(el.value);
+      else if (action === "color") {
+        const rgb = hexToRgb(el.value);
+        if (rgb) {
+          item.rgb_color = rgb;
+          for (const k of ["color_temp_kelvin", "hs_color", "xy_color", "rgbw_color", "rgbww_color"]) {
+            delete item[k];
+          }
+        }
+      } else if (action === "kelvin") {
+        if (el.value === "") {
+          delete item.color_temp_kelvin;
+        } else {
+          item.color_temp_kelvin = Math.max(1500, Math.min(10000, Math.round(Number(el.value))));
+          for (const k of ["rgb_color", "hs_color", "xy_color", "rgbw_color", "rgbww_color"]) {
+            delete item[k];
+          }
+        }
+      } else if (action === "kpreset") {
+        item.color_temp_kelvin = Number(extra);
+        for (const k of ["rgb_color", "hs_color", "xy_color", "rgbw_color", "rgbww_color"]) {
+          delete item[k];
+        }
+      } else if (action === "effect") {
+        if (el.value) item.effect = el.value;
+        else delete item.effect;
+      } else if (action === "option") {
+        item.option = el.value;
+      }
+      panel._render();
+    });
+  });
+  r.querySelectorAll("[data-mr-additem]").forEach((el) =>
+    el.addEventListener("click", () => {
+      const rid = el.dataset.mrAdditem;
+      const sel = r.querySelector(`[data-mr-additem-sel="${rid}"]`);
+      if (!sel?.value) return;
+      const eid = sel.value;
+      const entry = findEntry(panel._catalog, eid);
+      const isSelect = eid.startsWith("select.") || eid.startsWith("input_select.");
+      const item = {
+        entity_id: eid,
+        state: isSelect ? "option" : "on",
+        name: entry?.name || eid,
+      };
+      if (eid.startsWith("light.")) item.brightness = 200;
+      if (isSelect && entry?.options?.length) item.option = entry.options[0];
+      settingsFor(rid).items.push(item);
+      panel._render();
+    })
+  );
+  r.querySelectorAll("[data-mr-addscene]").forEach((el) =>
+    el.addEventListener("click", () => {
+      const rid = el.dataset.mrAddscene;
+      const sel = r.querySelector(`[data-mr-addscene-sel="${rid}"]`);
+      if (!sel?.value) return;
+      const eid = sel.value;
+      settingsFor(rid).items.push({
+        entity_id: eid,
+        state: "activate",
+        name: nameOf(panel._catalog, eid),
+      });
+      panel._render();
+    })
+  );
+  r.querySelectorAll("[data-mr-capture]").forEach((el) =>
+    el.addEventListener("click", async () => {
+      const rid = el.dataset.mrCapture;
+      const room = (panel._state.rooms || []).find((x) => x.id === rid);
+      if (!room?.lights?.length) {
+        panel._showToast("Dem Raum sind noch keine Lichter zugeordnet", true);
+        return;
+      }
+      try {
+        const res = await panel._hass.callWS({
+          type: "iqlight/preview_capture",
+          entities: room.lights,
+          include_off: true,
+          include_presets: true,
+          skip_light_groups: false,
+        });
+        const rs = settingsFor(rid);
+        rs.items = res.items || [];
+        rs.on_activate = "items";
+        panel._showToast(
+          `${rs.items.length} Lichter aus „${room.name}“ übernommen – Speichern nicht vergessen`
+        );
+      } catch (err) {
+        panel._showToast(`Übernehmen fehlgeschlagen: ${err?.message || err}`, true);
+      }
+    })
+  );
+  r.querySelectorAll("[data-mr-preview]").forEach((el) =>
+    el.addEventListener("click", async () => {
+      const rid = el.dataset.mrPreview;
+      const rs = settingsFor(rid);
+      try {
+        const res = await panel._hass.callWS({
+          type: "iqlight/room/preview",
+          room_id: rid,
+          settings: rs,
+          transition: p.transition ?? 1,
+        });
+        if (res.state) panel._state = res.state;
+        const rinfo = res.result || {};
+        const errNote = rinfo.errors?.length ? ` (${rinfo.errors.length} Hinweise)` : "";
+        panel._showToast(`Live-Test ausgeführt · ${rinfo.applied || 0} geschaltet${errNote}`);
+      } catch (err) {
+        panel._showToast(`Live-Test fehlgeschlagen: ${err?.message || err}`, true);
+      }
+    })
+  );
+}
+
+export function bindModeRooms(panel) {
+  const r = panel.shadowRoot;
+  const p = panel._editProfile;
+  if (!p) return;
+  const rooms = panel._state.rooms || [];
+  r.getElementById("btn-mr-expand")?.addEventListener("click", () => {
+    for (const room of rooms) panel._openModeRooms.add(room.id);
+    panel._render();
+  });
+  r.getElementById("btn-mr-collapse")?.addEventListener("click", () => {
+    panel._openModeRooms.clear();
+    panel._render();
+  });
+  r.querySelectorAll("[data-mr-details]").forEach((el) =>
+    el.addEventListener("toggle", () => {
+      if (el.open) panel._openModeRooms.add(el.dataset.mrDetails);
+      else panel._openModeRooms.delete(el.dataset.mrDetails);
+    })
+  );
+  bindSingleRoomModeEvents(panel, p);
+}
