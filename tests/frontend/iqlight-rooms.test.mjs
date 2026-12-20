@@ -12,6 +12,7 @@ import {
   hasActiveSwitchOverride,
   hasActiveWindowOverride,
   renderGlobalDefaultsForm,
+  roomLuxSensors,
   renderSingleRoomModeBody,
   slotOptions,
 } from "../../custom_components/iqlight/frontend/iqlight-rooms.js";
@@ -393,7 +394,7 @@ test("renderGlobalDefaultsForm hides switch pause minutes when motion is disable
     { lux: [] }
   );
   assert.match(onHtml, /Bewegungsmelder danach pausieren/);
-  assert.match(onHtml, /Ohne globalen Sensor wird je Raum dessen eigener Raum-Sensor genutzt/);
+  assert.match(onHtml, /Kein Sensor gewählt, weder hier noch in den Räumen/);
 });
 
 test("Global hides device rules; Eigene shows them", () => {
@@ -450,4 +451,18 @@ test("buildCopyRulesMsg builds room or all-rooms copy", () => {
   const all = buildCopyRulesMsg({ targets: ["a", "b"], scope: "all" }, "normal", "sophie");
   assert.equal(all.room_ids, null);
   assert.equal(all.include_defaults, true);
+});
+
+test("global defaults offer the rooms' own lux sensor when none is set globally", () => {
+  const rooms = [
+    { id: "a", lux_sensor: "sensor.haus_lux" },
+    { id: "b", lux_sensor: "sensor.haus_lux" },
+    { id: "c", lux_sensor: null },
+  ];
+  assert.deepEqual(roomLuxSensors(rooms), [["sensor.haus_lux", 2]]);
+  const html = renderGlobalDefaultsForm({ motion_enabled: true, motion_lux_sensor: null }, {}, rooms);
+  assert.match(html, /data-adopt-lux="sensor\.haus_lux"/);
+  assert.match(html, /2 Räume/);
+  const set = renderGlobalDefaultsForm({ motion_enabled: true, motion_lux_sensor: "sensor.haus_lux" }, {}, rooms);
+  assert.doesNotMatch(set, /data-adopt-lux/);
 });

@@ -1,4 +1,4 @@
-/* IQLight 0.9.0 · rooms tab and per-mode room rules · zero dependencies */
+/* IQLight 0.9.1 · rooms tab and per-mode room rules · zero dependencies */
 import {
   LIGHT_KIND_META,
   brightnessToPercent,
@@ -8,7 +8,7 @@ import {
   itemSwatchColor,
   percentToBrightness,
   roomKindMeta,
-} from "./iqlight-utils.js?v=0.9.0";
+} from "./iqlight-utils.js?v=0.9.1";
 
 export const SWITCH_ACTIONS = [
   ["ignore", "Nichts tun (Schalter gesperrt)"],
@@ -612,7 +612,7 @@ function renderRoomsGlobalCard(panel) {
               <button type="button" class="btn" id="btn-rg-close">Schließen</button>
             </div>
             <div id="rg-form" style="margin-top:8px;">
-              ${renderGlobalDefaultsForm(defaults, cat)}
+              ${renderGlobalDefaultsForm(defaults, cat, st.rooms || [])}
             </div>
             <div class="drawer-footer">
               <button type="button" class="btn btn-primary" data-rg-save="1"><ha-icon icon="mdi:content-save"></ha-icon> Globale Vorgaben speichern</button>
@@ -635,7 +635,9 @@ export function renderRoomsTab(panel) {
 
   const editor = panel._editRoom ? renderRoomEditor(panel) : "";
   const rulesDrawer = panel._roomRulesId ? renderRoomRulesDrawer(panel) : "";
-  const globalCard = !panel._roomRulesId && !panel._editRoom ? renderRoomsGlobalCard(panel) : "";
+  // Keep the global card while rules are open: removing content above the
+  // list would shift the tapped room card (the "jumping" on phones).
+  const globalCard = !panel._editRoom ? renderRoomsGlobalCard(panel) : "";
   const unusedAreas = (cat.areas || []).filter((a) => !rooms.some((r) => r.area_id === a.area_id));
 
   return `
@@ -1152,6 +1154,7 @@ export function bindRoomsTab(panel) {
     el.addEventListener("click", saveGlobalCard)
   );
 
+  bindAdoptLux(r.getElementById("rg-form"));
   const rgForm = r.getElementById("rg-form");
   if (panel._roomsGlobalOpen && panel._roomsGlobalDraft && rgForm) {
     const rerenderOnChange = new Set([
@@ -1488,7 +1491,16 @@ function offMinutesFieldLabel(offAction) {
   return "Licht aus nach … Minuten ohne Bewegung (0 = bleibt an)";
 }
 
-export function renderGlobalDefaultsForm(d, cat) {
+/** Lux sensors the rooms bring from "Raum bearbeiten", most used first. */
+export function roomLuxSensors(rooms) {
+  const counts = new Map();
+  for (const room of rooms || []) {
+    if (room?.lux_sensor) counts.set(room.lux_sensor, (counts.get(room.lux_sensor) || 0) + 1);
+  }
+  return [...counts.entries()].sort((a, b) => b[1] - a[1]);
+}
+
+export function renderGlobalDefaultsForm(d, cat, rooms = []) {
   const offAction = d.motion_off_action || "off";
   const luxOpts = slotOptions(cat, "lux_sensor", null);
   return `
@@ -1531,7 +1543,7 @@ export function renderGlobalDefaultsForm(d, cat) {
       <div class="form-grid compact">
         <label class="field">Globaler Helligkeitssensor
           <select data-rb="default|motion_lux_sensor">
-            <option value="" ${!d.motion_lux_sensor ? "selected" : ""}>Kein globaler Sensor (Raum-Sensor nutzen)</option>
+            <option value="" ${!d.motion_lux_sensor ? "selected" : ""}>Je Raum den eigenen Sensor (aus „Raum bearbeiten“)</option>
             ${luxOpts
               .map(
                 (e) =>
@@ -1550,9 +1562,19 @@ export function renderGlobalDefaultsForm(d, cat) {
         </label>
       </div>
       ${
-        d.motion_max_lux != null && !d.motion_lux_sensor
-          ? `<div class="warn-hint" style="margin-top:8px;">Ohne globalen Sensor wird je Raum dessen eigener Raum-Sensor genutzt (Räume ohne Sensor ignorieren die Lux-Grenze).</div>`
-          : ""
+        !d.motion_lux_sensor && roomLuxSensors(rooms).length
+          ? `<div class="notice" style="margin-top:8px;margin-bottom:0;">
+              Hier ist kein globaler Sensor gewählt. Die Räume nutzen deshalb ihren eigenen Sensor aus „Raum bearbeiten“:
+              ${roomLuxSensors(rooms)
+                .map(
+                  ([eid, n]) =>
+                    `<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:6px;"><b>${escapeHtml(nameOf(cat, eid))}</b> <span class="item-meta">(${n} ${n === 1 ? "Raum" : "Räume"})</span> <button type="button" class="btn btn-sm btn-primary" data-adopt-lux="${escapeHtml(eid)}">Als globalen Sensor übernehmen</button></div>`
+                )
+                .join("")}
+            </div>`
+          : d.motion_max_lux != null && !d.motion_lux_sensor
+            ? `<div class="warn-hint" style="margin-top:8px;">Kein Sensor gewählt, weder hier noch in den Räumen: die Lux-Grenze wird ignoriert.</div>`
+            : ""
       }
       <label class="check-row" style="margin-top:6px;"><input type="checkbox" data-rb="default|motion_only_when_dark" ${d.motion_only_when_dark ? "checked" : ""} /> Nur bei Dunkelheit (Sonnenuntergang bis Sonnenaufgang)</label>
     </div>
@@ -1643,14 +1665,15 @@ export function renderSingleRoomModeBody(profile, room, cat, openSubPanels = nul
     }
   }
   const globalLuxSensor = defaults.motion_lux_sensor || room.lux_sensor;
-  const globalLuxLabel = defaults.motion_lux_sensor
-    ? `Global: ${nameOf(cat, defaults.motion_lux_sensor)}`
+  // Say plainly where the lux sensor comes from: the global defaults may leave
+  // it empty, then each room uses the sensor from its own room settings.
+  const globalLuxSource = defaults.motion_lux_sensor
+    ? `Sensor: ${nameOf(cat, defaults.motion_lux_sensor)} (in den Globalen Vorgaben gewählt)`
     : room.lux_sensor
-      ? `Raum-Sensor: ${nameOf(cat, room.lux_sensor)}`
-      : "kein Sensor";
+      ? `Sensor: ${nameOf(cat, room.lux_sensor)} (aus „Raum bearbeiten“, da die Globalen Vorgaben keinen Sensor festlegen)`
+      : "Kein Sensor: weder global noch im Raum gewählt";
   const globalBrightParts = [
-    globalLuxLabel,
-    defaults.motion_max_lux != null ? `< ${defaults.motion_max_lux} lx` : "keine Lux-Grenze",
+    defaults.motion_max_lux != null ? `nur unter ${defaults.motion_max_lux} lx` : "keine Lux-Grenze",
   ];
   if (defaults.motion_only_when_dark) globalBrightParts.push("nur dunkel");
   const globalSwitchParts = [switchActionShort(defaults.switch_action)];
@@ -2007,7 +2030,7 @@ export function renderSingleRoomModeBody(profile, room, cat, openSubPanels = nul
             </div>
             ${
               gBright
-                ? `<div class="global-hint"><span>${escapeHtml(globalBrightParts.join(" · "))}</span></div>
+                ? `<div class="global-hint" style="flex-direction:column;align-items:flex-start;gap:2px;"><span><b>Global</b> („${escapeHtml(profile.name)}“): ${escapeHtml(globalBrightParts.join(" · "))}</span><span>${escapeHtml(globalLuxSource)}</span></div>
                    ${
                      defaults.motion_max_lux != null && !globalLuxSensor
                        ? `<div class="warn-hint">Kein Helligkeitssensor zugeordnet – Lux-Grenze (&lt; ${defaults.motion_max_lux} lx) greift erst mit Sensor.</div>`
@@ -2149,7 +2172,7 @@ export function renderModeRooms(panel) {
     <div class="section" id="global-defaults">
       <h2>Globale Vorgaben für „${escapeHtml(p.name)}“</h2>
       <div class="item-meta" style="margin-bottom:10px;">Gelten für alle Räume, bei denen die jeweilige Kategorie auf „Global“ steht.</div>
-      ${renderGlobalDefaultsForm(defaults, cat)}
+      ${renderGlobalDefaultsForm(defaults, cat, rooms)}
     </div>
     <div class="section">
       <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-bottom:12px;">
@@ -2315,6 +2338,22 @@ function renderRoomItems(room, rs, cat) {
     </div>`;
 }
 
+/** "Als globalen Sensor übernehmen": pick it in the global sensor dropdown. */
+function bindAdoptLux(root) {
+  if (!root) return;
+  root.querySelectorAll("[data-adopt-lux]").forEach((btn) =>
+    btn.addEventListener("click", () => {
+      const sel = root.querySelector('[data-rb="default|motion_lux_sensor"]');
+      if (!sel) return;
+      if (![...sel.options].some((o) => o.value === btn.dataset.adoptLux)) {
+        sel.add(new Option(btn.dataset.adoptLux, btn.dataset.adoptLux));
+      }
+      sel.value = btn.dataset.adoptLux;
+      sel.dispatchEvent(new Event("change"));
+    })
+  );
+}
+
 function parseBehaviorValue(field, el) {
   if (field === "motion_enabled" || field === "motion_only_when_dark") return el.checked;
   if (field === "switch_action" || field === "window_action" || field === "motion_off_action") {
@@ -2374,6 +2413,7 @@ function bindSingleRoomModeEvents(panel, p, { onDirty = null, root = null } = {}
     flowEl.innerHTML = buildMotionFlowHtml(flowOn, offAction, Number(value || 0), flowOff);
   };
 
+  bindAdoptLux(r.querySelector("#global-defaults"));
   r.querySelectorAll("[data-rb]").forEach((el) => {
     const apply = (shouldRerender) => {
       const [scope, field] = el.dataset.rb.split("|");
