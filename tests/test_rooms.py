@@ -647,6 +647,25 @@ class EngineTests(unittest.TestCase):
 
         run(go())
 
+    def test_switch_toggle_turns_motion_light_off_first(self) -> None:
+        """Hell / Aus umschalten: light on (any cause) -> off, light off -> bright."""
+        cfg, room = _config_with_room()
+        cfg.profiles["normal"].room_defaults.switch_action = "toggle"
+        h = Harness(cfg)
+
+        async def go():
+            await h.change("binary_sensor.kueche_bewegung", "on")
+            self.assertEqual(h.hass.states.get("light.kueche").state, "on")
+            await h.change("event.kueche_taster", "t1")
+            self.assertEqual(h.hass.states.get("light.kueche").state, "off")
+            h.clock.t += 5
+            h.hass.services.calls.clear()
+            await h.change("event.kueche_taster", "t2")
+            self.assertEqual(h.hass.states.get("light.kueche").state, "on")
+            self.assertEqual(h.hass.services.calls[0][2].get("brightness_pct"), 100)
+
+        run(go())
+
     def test_window_blocks_motion_or_turns_off(self) -> None:
         cfg, room = _config_with_room()
         cfg.profiles["normal"].room_defaults.window_action = "block_motion"

@@ -105,7 +105,7 @@ test("filterSlotOptions filters by query, kind and area", () => {
 test("behaviorSummary describes the rules in German", () => {
   assert.equal(
     behaviorSummary({ motion_enabled: true, motion_off_minutes: 5, switch_action: "bright", switch_pause_minutes: 10 }),
-    "Bewegung an (aus nach 5 min) · Schalter: Hell schalten · Pause 10 min"
+    "Bewegung an (aus nach 5 min) · Schalter: Immer erst hell · Pause 10 min"
   );
   assert.equal(
     behaviorSummary({ motion_enabled: false, switch_action: "ignore", window_action: "lights_off" }),

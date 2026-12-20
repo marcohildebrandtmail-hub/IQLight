@@ -1,4 +1,4 @@
-/* IQLight 0.22.1 · rooms tab and per-mode room rules · zero dependencies */
+/* IQLight 0.22.2 · rooms tab and per-mode room rules · zero dependencies */
 import {
   LIGHT_KIND_META,
   brightnessToPercent,
@@ -8,8 +8,8 @@ import {
   itemSwatchColor,
   percentToBrightness,
   roomKindMeta,
-} from "./iqlight-utils.js?v=0.22.1";
-import { formatCalibrationBadge } from "./iqlight-combined.js?v=0.22.1";
+} from "./iqlight-utils.js?v=0.22.2";
+import { formatCalibrationBadge } from "./iqlight-combined.js?v=0.22.2";
 
 const ROOM_CAL_KELVINS = [2700, 3500, 4000, 5000, 6500];
 
@@ -112,9 +112,9 @@ function renderRoomCalibrationSection(panel, room, cat) {
 
 export const SWITCH_ACTIONS = [
   ["ignore", "Nichts tun (Schalter gesperrt)"],
-  ["toggle", "An / Aus umschalten"],
-  ["instant", "An / Aus sofort (0 Fade, wie ein altes Haus)"],
-  ["bright", "Hell schalten (nochmal drücken = aus)"],
+  ["toggle", "Hell / Aus umschalten (Licht an = aus, Licht aus = hell)"],
+  ["instant", "Hell / Aus sofort (wie umschalten, aber 0 Fade)"],
+  ["bright", "Immer erst hell (nochmal drücken = aus)"],
   ["off", "Licht ausschalten"],
   ["scene", "Szene schalten (nochmal drücken = aus)"],
   ["restore", "Licht des Modus wiederherstellen"],
