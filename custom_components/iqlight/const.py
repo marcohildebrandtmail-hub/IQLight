@@ -2,7 +2,7 @@
 
 DOMAIN = "iqlight"
 NAME = "IQLight"
-VERSION = "0.5.2"
+VERSION = "0.5.3"
 STORAGE_VERSION = 1
 # Bump to add new starter modes to existing installations once.
 SEED_VERSION = 2
