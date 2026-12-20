@@ -24,7 +24,15 @@ from .combined_lights import (
     new_combined_light_id,
 )
 from .const import DOMAIN, FREE_DESIGN_PROFILE_ID, NORMAL_PROFILE_ID, VERSION
-from .daylight import DaylightPlan, DayPhase, format_hm
+from .daylight import (
+    DaylightPlan,
+    DayMoment,
+    format_hm,
+    max_solar_elevation,
+    moment_light_values,
+    solar_elevation,
+    sun_factor,
+)
 from .delivery import AsyncStateCallback, SmartDelivery
 from .engine import apply_items, sync_external_blockers
 from .models import (
@@ -80,6 +88,7 @@ class IQLightRuntime:
         self._room_unsub: CALLBACK_TYPE | None = None
         self._phase_unsub: CALLBACK_TYPE | None = None
         self._last_phase_id: str | None = None
+        self._max_elevation: tuple[Any, float] | None = None
 
     def _track_delivery_states(
         self, entity_ids: list[str], async_cb: AsyncStateCallback
@@ -201,41 +210,76 @@ class IQLightRuntime:
                 values[phase.entity_id] = str(st.state)
         return values
 
-    def daylight_status(self) -> dict[str, Any] | None:
-        """Today's schedule and the active phase for the panel."""
+    def _sun_now(self, now: Any) -> tuple[float | None, float | None]:
+        """(elevation now, factor 0..1 against today's highest sun) or (None, None)."""
+        try:
+            lat = float(self.hass.config.latitude)
+            lon = float(self.hass.config.longitude)
+        except (AttributeError, TypeError, ValueError):
+            return None, None
+        day = now.date()
+        if self._max_elevation is None or self._max_elevation[0] != day:
+            start = dt_util.as_utc(now.replace(hour=0, minute=0, second=0, microsecond=0))
+            self._max_elevation = (day, max_solar_elevation(lat, lon, start))
+        elevation = solar_elevation(lat, lon, dt_util.as_utc(now))
+        return elevation, sun_factor(elevation, self._max_elevation[1])
+
+    def _moment(self) -> tuple[DayMoment | None, dict[str, Any]]:
         plan = self.config.daylight
         now = dt_util.now()
         sunrise, sunset = self._sun_minutes(now.date())
         entities = self._phase_entity_values(plan)
-        active = plan.active(now.hour * 60 + now.minute, sunrise, sunset, entities)
-        if active is None:
-            return None
-        cur, _cur_start, nxt, nxt_start = active
-        return {
-            "phase_id": cur.id,
-            "phase_name": cur.name,
-            "next_phase_id": nxt.id,
-            "next_phase_name": nxt.name,
-            "next_start": format_hm(nxt_start),
+        elevation, factor = self._sun_now(now)
+        moment = plan.moment(
+            now.hour * 60 + now.minute + now.second / 60.0,
+            sunrise,
+            sunset,
+            entities,
+            sun_factor=factor,
+        )
+        info = {
             "sunrise": format_hm(sunrise) if sunrise is not None else None,
             "sunset": format_hm(sunset) if sunset is not None else None,
+            "sun_elevation": round(elevation, 1) if elevation is not None else None,
+            "sun_factor": round(factor, 3) if factor is not None else None,
             "schedule": [
                 {"phase_id": p.id, "start": format_hm(m)}
                 for m, p in plan.schedule(sunrise, sunset, entities)
             ],
         }
+        return moment, info
 
-    def current_phase(self) -> DayPhase | None:
-        status = self.daylight_status()
-        return self.config.daylight.phase(status["phase_id"]) if status else None
+    def daylight_status(self) -> dict[str, Any] | None:
+        """Today's schedule, the active phase and the exact values right now."""
+        moment, info = self._moment()
+        if moment is None:
+            return None
+        bri, kelvin = moment_light_values(moment)
+        return {
+            **info,
+            "phase_id": moment.phase.id,
+            "phase_name": moment.phase.name,
+            "next_phase_id": moment.next_phase.id,
+            "next_phase_name": moment.next_phase.name,
+            "next_start": format_hm(moment.next_start),
+            "fraction": round(moment.fraction, 3),
+            "brightness_pct": bri,
+            "kelvin": kelvin,
+        }
+
+    def current_phase(self) -> DayMoment | None:
+        return self._moment()[0]
 
     @callback
-    def _on_minute(self, _now: Any) -> None:
+    def _on_minute(self, now: Any) -> None:
+        """Every minute: a new phase follows at once, the curve every few minutes."""
         if self.stopped:
             return
-        phase = self.current_phase()
-        phase_id = phase.id if phase else None
-        if phase_id == self._last_phase_id:
+        moment = self.current_phase()
+        phase_id = moment.phase.id if moment else None
+        step = max(1, int(self.config.daylight.follow_minutes))
+        minute = getattr(now, "minute", 0) if now is not None else 0
+        if phase_id == self._last_phase_id and minute % step != 0:
             return
         self._last_phase_id = phase_id
         self.publish()
@@ -259,12 +303,16 @@ class IQLightRuntime:
         phase = self.config.daylight.phase(phase_id)
         if phase is None:
             raise ValueError(f"Tagesphase nicht gefunden: {phase_id}")
+        now_moment = self.current_phase()
+        moment = DayMoment(
+            phase, phase, 0.0, sun_factor=now_moment.sun_factor if now_moment else None
+        )
         settings = (
             ModeRoomSettings.from_dict(raw_settings)
             if isinstance(raw_settings, dict)
             else self.active_profile.room_settings(room_id)
         )
-        return await self.rooms.async_preview_daylight(room, settings, phase)
+        return await self.rooms.async_preview_daylight(room, settings, moment)
 
     async def stop(self) -> None:
         self.stopped = True

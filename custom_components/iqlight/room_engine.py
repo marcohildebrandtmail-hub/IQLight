@@ -15,7 +15,7 @@ from typing import Any
 
 from homeassistant.core import HomeAssistant
 
-from .daylight import DayPhase, phase_light_values
+from .daylight import DayMoment, moment_light_values
 from .delivery import SmartDelivery, is_available
 from .models import Configuration, ExecutionResult, LightProfile, ProfileItem
 from .room_models import ModeRoomSettings, Room, RoomBehavior, SensorOverride
@@ -85,6 +85,8 @@ class RoomRuntimeState:
     active_off_action: str | None = None
     active_off_scene: str | None = None
     last_switch_press: dict[str, float] = field(default_factory=dict)
+    # Tagesverlauf values last sent to this group (brightness %, kelvin, phase id).
+    daylight_sent: tuple[int, int, str] | None = None
     last_event: str = ""
     last_event_at: float | None = None
     off_cancel: Callable[[], None] | None = field(default=None, repr=False)
@@ -105,7 +107,7 @@ class RoomEngine:
         call_later: CallLater | None = None,
         delivery: SmartDelivery | None = None,
         on_change: Callable[[], None] | None = None,
-        get_phase: Callable[[], DayPhase | None] | None = None,
+        get_phase: Callable[[], DayMoment | None] | None = None,
     ) -> None:
         self.hass = hass
         self._get_phase = get_phase or (lambda: None)
@@ -1011,14 +1013,16 @@ class RoomEngine:
         return None
 
     # ------------------------------------------------------------- Tagesverlauf
-    def current_phase(self) -> DayPhase | None:
+    def current_phase(self) -> DayMoment | None:
         try:
             return self._get_phase()
         except Exception as err:  # noqa: BLE001
             _LOGGER.debug("IQLight Tagesphase nicht ermittelbar: %s", err)
             return None
 
-    def daylight_phase(self, room: Room, mode: LightProfile | None = None) -> DayPhase | None:
+    def daylight_phase(
+        self, room: Room, mode: LightProfile | None = None
+    ) -> DayMoment | None:
         """The active phase if this room follows the Tagesverlauf in `mode`, else None."""
         active_mode = mode or self._get_mode()
         if not active_mode.room_behavior(room.id).motion_daylight:
@@ -1063,15 +1067,21 @@ class RoomEngine:
     def daylight_items(
         self,
         lights: list[str],
-        phase: DayPhase,
+        moment: DayMoment,
         settings: ModeRoomSettings,
         *,
         exclude: set[str] | None = None,
         allow_selects: bool = True,
+        values_only: bool = False,
     ) -> list[ProfileItem]:
-        """Light commands for one phase: fixed per-light values win, else brightness/kelvin."""
-        room_phase = settings.daylight_phases.get(phase.id)
-        bri_pct, kelvin = phase_light_values(phase, room_phase, settings.daylight_scale)
+        """Light commands for this moment: fixed per-light values win, else brightness/kelvin.
+
+        `values_only` (curve follow-up) leaves lights with fixed values alone.
+        """
+        room_phase = settings.daylight_phases.get(moment.phase.id)
+        bri_pct, kelvin = moment_light_values(
+            moment, settings.daylight_phases, settings.daylight_scale
+        )
         bri = max(1, min(255, int(round(bri_pct * 255 / 100))))
         fixed: dict[str, ProfileItem] = {}
         for raw in room_phase.items if room_phase else []:
@@ -1081,7 +1091,10 @@ class RoomEngine:
                 continue
             if item.domain != "scene":
                 fixed[item.entity_id] = item
-        skip = exclude or set()
+        skip = set(exclude or set())
+        if values_only:
+            skip.update(fixed)
+            fixed = {}
         out: list[ProfileItem] = []
         for eid in lights:
             if eid in skip:
@@ -1113,14 +1126,20 @@ class RoomEngine:
         self,
         room: Room,
         groups: list[Room],
-        phase: DayPhase,
+        moment: DayMoment,
         settings: ModeRoomSettings,
         *,
         unrestricted: bool,
         source: str,
         transition: float = 1.0,
+        values_only: bool = False,
     ) -> ExecutionResult:
-        """Switch `groups` to the phase: optional phase scene, then every other light."""
+        """Switch `groups` to the moment: optional phase scene, then every other light.
+
+        `values_only` only nudges brightness/kelvin along the curve (no scene, no
+        fixed per-light values): used between two phases.
+        """
+        phase = moment.phase
         room_phase = settings.daylight_phases.get(phase.id)
         scene = room_phase.scene if room_phase else None
         lights = (
@@ -1137,6 +1156,7 @@ class RoomEngine:
         covered: set[str] = set()
         if scene and (unrestricted or self._scene_fits(lights, scene)):
             covered = self._scene_members(scene)
+        if covered and not values_only:
             res = await self.delivery.deliver_scene(
                 scope,
                 scene,
@@ -1147,7 +1167,12 @@ class RoomEngine:
             total.applied += res.applied
             total.errors.extend(res.errors)
         items = self.daylight_items(
-            lights, phase, settings, exclude=covered, allow_selects=unrestricted
+            lights,
+            moment,
+            settings,
+            exclude=covered,
+            allow_selects=unrestricted and not values_only,
+            values_only=values_only,
         )
         if items:
             res = await self.delivery.deliver_items(
@@ -1160,50 +1185,72 @@ class RoomEngine:
             total.applied += res.applied
             total.skipped += res.skipped
             total.errors.extend(res.errors)
-        bri, kelvin = phase_light_values(phase, room_phase, settings.daylight_scale)
-        extra = f" + Szene {scene}" if covered or (scene and not items) else ""
-        self._note(room, f"{source} → {phase.name} ({bri} %, {kelvin} K){extra}")
+        bri, kelvin = moment_light_values(
+            moment, settings.daylight_phases, settings.daylight_scale
+        )
+        for group in groups:
+            self._control(group).daylight_sent = (bri, kelvin, phase.id)
+        if not values_only:
+            extra = f" + Szene {scene}" if covered else ""
+            self._note(room, f"{source} → {phase.name} ({bri} %, {kelvin} K){extra}")
         return total
 
     async def async_phase_changed(self, transition: float | None = None) -> None:
-        """A new phase began: lights switched on by motion follow it (like Hue)."""
-        phase = self.current_phase()
+        """Follow the day curve: lights switched on by motion glide along (like Hue).
+
+        A new phase applies everything (scene, fixed values); between two phases
+        only brightness/kelvin are nudged, and only when the change is noticeable.
+        """
+        moment = self.current_phase()
         plan = self._get_config().daylight
-        if phase is None or not plan.follow:
+        if moment is None or not plan.follow:
             return
         fade = plan.transition_seconds if transition is None else transition
         mode = self._get_mode()
         for room in self._get_config().ordered_rooms():
             if not self.is_enabled(room.id) or not mode.room_behavior(room.id).motion_daylight:
                 continue
-            all_groups = room.control_groups()
-            groups = [
-                g
-                for g in all_groups
-                if (rs := self.states.get(self._scope(g))) is not None
-                and rs.auto_on
-                and not rs.switch_on
-                and self.lights_on(g)
-                and not self.is_paused(self._scope(g))
-            ]
-            if not groups:
-                continue
-            await self._apply_daylight(
-                room,
-                groups,
-                phase,
-                mode.room_settings(room.id),
-                unrestricted=not room.has_targets,
-                source="Neue Tagesphase",
-                transition=fade,
+            settings = mode.room_settings(room.id)
+            bri, kelvin = moment_light_values(
+                moment, settings.daylight_phases, settings.daylight_scale
             )
+            new_phase: list[Room] = []
+            nudge: list[Room] = []
+            for g in room.control_groups():
+                rs = self.states.get(self._scope(g))
+                if (
+                    rs is None
+                    or not rs.auto_on
+                    or rs.switch_on
+                    or not self.lights_on(g)
+                    or self.is_paused(self._scope(g))
+                ):
+                    continue
+                sent = rs.daylight_sent
+                if sent is None or sent[2] != moment.phase.id:
+                    new_phase.append(g)
+                elif abs(sent[0] - bri) >= 2 or abs(sent[1] - kelvin) >= 50:
+                    nudge.append(g)
+            for groups, values_only in ((new_phase, False), (nudge, True)):
+                if not groups:
+                    continue
+                await self._apply_daylight(
+                    room,
+                    groups,
+                    moment,
+                    settings,
+                    unrestricted=not room.has_targets,
+                    source="Neue Tagesphase",
+                    transition=fade,
+                    values_only=values_only,
+                )
 
     async def async_preview_daylight(
-        self, room: Room, settings: ModeRoomSettings, phase: DayPhase
+        self, room: Room, settings: ModeRoomSettings, moment: DayMoment
     ) -> ExecutionResult:
-        """Test one phase in one room (whole room, independent of the active mode)."""
+        """Test a phase/moment in one room (whole room, independent of the active mode)."""
         return await self._apply_daylight(
-            room, [room], phase, settings, unrestricted=True, source="Test"
+            room, [room], moment, settings, unrestricted=True, source="Test"
         )
 
     # ------------------------------------------------------------- pause/resume

@@ -1,6 +1,6 @@
-/* IQLight 0.16.0 · Tagesverlauf (day plan) tab · zero dependencies */
-import { escapeHtml } from "./iqlight-utils.js?v=0.16.0";
-import { DEFAULT_BEHAVIOR, effectiveRoomBehavior } from "./iqlight-rooms.js?v=0.16.0";
+/* IQLight 0.17.0 · Tagesverlauf (day plan) tab · zero dependencies */
+import { escapeHtml } from "./iqlight-utils.js?v=0.17.0";
+import { DEFAULT_BEHAVIOR, effectiveRoomBehavior } from "./iqlight-rooms.js?v=0.17.0";
 
 export const START_TYPES = [
   ["time", "Uhrzeit"],
@@ -117,13 +117,34 @@ export function renderDaylightTab(panel) {
                 </label>`
               : ""
           }
-          <label class="field">Helligkeit %
+          <label class="field">Werte
+            <select data-dlp="${idx}|source">
+              <option value="fixed" ${ph.source !== "sun" ? "selected" : ""}>Fest</option>
+              <option value="sun" ${ph.source === "sun" ? "selected" : ""}>Nach Sonnenstand</option>
+            </select>
+          </label>
+          <label class="field">${ph.source === "sun" ? "Helligkeit % (Sonne am höchsten)" : "Helligkeit %"}
             <input type="number" min="1" max="100" value="${ph.brightness_pct ?? 100}" data-dlp="${idx}|brightness_pct" />
           </label>
-          <label class="field">Farbtemperatur (Kelvin)
+          <label class="field">${ph.source === "sun" ? "Kelvin (Sonne am höchsten)" : "Farbtemperatur (Kelvin)"}
             <input type="number" min="1500" max="10000" step="100" value="${ph.kelvin ?? 3000}" data-dlp="${idx}|kelvin" />
           </label>
+          ${
+            ph.source === "sun"
+              ? `<label class="field">Helligkeit % (Sonne am Horizont)
+                  <input type="number" min="1" max="100" value="${ph.horizon_brightness_pct ?? 80}" data-dlp="${idx}|horizon_brightness_pct" />
+                </label>
+                <label class="field">Kelvin (Sonne am Horizont)
+                  <input type="number" min="1500" max="10000" step="100" value="${ph.horizon_kelvin ?? 3100}" data-dlp="${idx}|horizon_kelvin" />
+                </label>`
+              : ""
+          }
         </div>
+        ${
+          ph.source === "sun"
+            ? '<div class="item-meta" style="margin-top:4px;">Folgt der Sonnenhöhe: mittags der Höchstwert, zum Horizont hin der Horizontwert. Danach übernimmt die nächste Phase.</div>'
+            : `<label class="check-row" style="margin-top:6px;"><input type="checkbox" data-dlp-glide="${idx}" ${ph.glide !== false ? "checked" : ""} /> Weich bis zur nächsten Phase gleiten</label>`
+        }
       </div>`;
   };
 
@@ -137,11 +158,11 @@ export function renderDaylightTab(panel) {
       <div class="sub-card">
         <div class="sub-card-title">
           <ha-icon icon="mdi:weather-sunset" style="--mdc-icon-size:17px;"></ha-icon>
-          Jetzt: ${escapeHtml(activeName)}
+          Jetzt: ${escapeHtml(activeName)}${status?.brightness_pct != null ? ` · ${status.brightness_pct} % · ${status.kelvin} K` : ""}
           ${status?.next_phase_name ? `<span class="item-meta" style="margin-left:auto;">danach ${escapeHtml(status.next_phase_name)} ab ${escapeHtml(status.next_start)}</span>` : ""}
         </div>
         <div class="item-meta">
-          Sonnenaufgang ${escapeHtml(status?.sunrise || "?")} · Sonnenuntergang ${escapeHtml(status?.sunset || "?")}
+          Sonnenaufgang ${escapeHtml(status?.sunrise || "?")} · Sonnenuntergang ${escapeHtml(status?.sunset || "?")}${status?.sun_elevation != null ? ` · Sonnenhöhe ${status.sun_elevation}°` : ""}
           · ${dlRooms.length ? `Räume mit Tagesverlauf im aktiven Modus: ${dlRooms.map((r) => escapeHtml(r.name)).join(", ")}` : "Im aktiven Modus nutzt noch kein Raum den Tagesverlauf."}
         </div>
         ${
@@ -162,7 +183,10 @@ export function renderDaylightTab(panel) {
       </div>
 
       <div class="sub-card">
-        <label class="check-row"><input type="checkbox" id="dl-follow" ${plan.follow !== false ? "checked" : ""} /> Beim Phasenwechsel brennende Lichter nachführen (nur per Bewegung eingeschaltete)</label>
+        <label class="check-row"><input type="checkbox" id="dl-follow" ${plan.follow !== false ? "checked" : ""} /> Brennende Lichter dem Tagesverlauf nachführen (nur per Bewegung eingeschaltete)</label>
+        <label class="field" style="max-width:260px;margin-top:8px;">Nachführen alle … Minuten
+          <input type="number" id="dl-follow-min" min="1" max="60" step="1" value="${plan.follow_minutes ?? 5}" />
+        </label>
         <label class="field" style="max-width:260px;margin-top:8px;">Überblendzeit beim Nachführen (Sekunden)
           <input type="number" id="dl-transition" min="0" max="300" step="5" value="${plan.transition_seconds ?? 30}" />
         </label>
@@ -188,13 +212,25 @@ export function bindDaylightTab(panel) {
       const [idxText, field] = el.dataset.dlp.split("|");
       const ph = plan.phases[Number(idxText)];
       if (!ph) return;
-      if (["brightness_pct", "kelvin", "offset_minutes"].includes(field)) {
+      if (
+        ["brightness_pct", "kelvin", "offset_minutes", "horizon_brightness_pct", "horizon_kelvin"].includes(
+          field
+        )
+      ) {
         ph[field] = el.value === "" ? null : Math.round(Number(el.value));
       } else if (["not_before", "not_after", "entity_id"].includes(field)) {
         ph[field] = el.value || null;
       } else {
         ph[field] = el.value;
       }
+      changed();
+    })
+  );
+  r.querySelectorAll("[data-dlp-glide]").forEach((el) =>
+    el.addEventListener("change", () => {
+      const ph = plan.phases[Number(el.dataset.dlpGlide)];
+      if (!ph) return;
+      ph.glide = el.checked;
       changed();
     })
   );
@@ -220,6 +256,10 @@ export function bindDaylightTab(panel) {
       entity_id: null,
       brightness_pct: 80,
       kelvin: 3500,
+      glide: true,
+      source: "fixed",
+      horizon_brightness_pct: 80,
+      horizon_kelvin: 3100,
     });
     changed();
   });
@@ -227,6 +267,10 @@ export function bindDaylightTab(panel) {
     plan.follow = e.target.checked;
     changed(false);
     panel._render();
+  });
+  r.getElementById("dl-follow-min")?.addEventListener("change", (e) => {
+    plan.follow_minutes = Math.max(1, Math.min(60, Math.round(Number(e.target.value) || 5)));
+    changed();
   });
   r.getElementById("dl-transition")?.addEventListener("change", (e) => {
     plan.transition_seconds = Math.max(0, Math.min(300, Number(e.target.value) || 0));

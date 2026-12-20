@@ -1,4 +1,4 @@
-/* IQLight 0.16.0 · rooms tab and per-mode room rules · zero dependencies */
+/* IQLight 0.17.0 · rooms tab and per-mode room rules · zero dependencies */
 import {
   LIGHT_KIND_META,
   brightnessToPercent,
@@ -8,8 +8,8 @@ import {
   itemSwatchColor,
   percentToBrightness,
   roomKindMeta,
-} from "./iqlight-utils.js?v=0.16.0";
-import { formatCalibrationBadge } from "./iqlight-combined.js?v=0.16.0";
+} from "./iqlight-utils.js?v=0.17.0";
+import { formatCalibrationBadge } from "./iqlight-combined.js?v=0.17.0";
 
 const ROOM_CAL_KELVINS = [2700, 3500, 4000, 5000, 6500];
 
@@ -451,13 +451,26 @@ export function setDaylightContext(plan, status) {
   DAYLIGHT = { plan: plan || null, status: status || null };
 }
 
+/** Plan values of a phase now: sun phases follow the sun height (0 horizon … 1 highest). */
+export function planPhaseValues(phase, sunFactor = null) {
+  if (phase.source === "sun") {
+    const f = Math.max(0, Math.min(1, Number(sunFactor) || 0));
+    const lo = Number(phase.horizon_brightness_pct ?? 80);
+    const kLo = Number(phase.horizon_kelvin ?? 3100);
+    const mired = 1e6 / kLo + (1e6 / Number(phase.kelvin) - 1e6 / kLo) * f;
+    return { bri: lo + (Number(phase.brightness_pct) - lo) * f, kelvin: Math.round(1e6 / mired) };
+  }
+  return { bri: Number(phase.brightness_pct), kelvin: Number(phase.kelvin) };
+}
+
 /** (brightness %, kelvin) of a phase in a room: own values win, else plan × scale. */
-export function phaseRoomValues(phase, roomPhase, scale = 100) {
+export function phaseRoomValues(phase, roomPhase, scale = 100, sunFactor = null) {
+  const plan = planPhaseValues(phase, sunFactor);
   const bri =
     roomPhase?.brightness_pct != null
       ? Number(roomPhase.brightness_pct)
-      : Math.max(1, Math.min(100, Math.round((Number(phase.brightness_pct) * Number(scale || 100)) / 100)));
-  const kelvin = roomPhase?.kelvin != null ? Number(roomPhase.kelvin) : Number(phase.kelvin);
+      : Math.max(1, Math.min(100, Math.round((plan.bri * Number(scale || 100)) / 100)));
+  const kelvin = roomPhase?.kelvin != null ? Number(roomPhase.kelvin) : plan.kelvin;
   return { bri, kelvin };
 }
 
@@ -477,7 +490,7 @@ function renderRoomDaylight(room, rs, cat, openSubPanels) {
   const rows = plan.phases
     .map((ph) => {
       const rp = phases[ph.id] || {};
-      const v = phaseRoomValues(ph, rp, scale);
+      const v = phaseRoomValues(ph, rp, scale, DAYLIGHT.status?.sun_factor);
       const pkey = `${room.id}~${ph.id}`;
       const hasItems = (rp.items || []).length > 0;
       const itemsOpen = isSubPanelOpen(openSubPanels, `dlitems:${pkey}`, hasItems);
@@ -485,14 +498,14 @@ function renderRoomDaylight(room, rs, cat, openSubPanels) {
           <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
             <b style="min-width:92px;">${escapeHtml(ph.name)}</b>
             ${ph.id === activeId ? '<span class="badge badge-open">jetzt</span>' : ""}
-            <span class="item-meta">${v.bri} % · ${v.kelvin} K${rp.scene ? ` · ${escapeHtml(nameOf(cat, rp.scene))}` : ""}</span>
+            <span class="item-meta">${ph.source === "sun" ? "☀ jetzt " : ""}${v.bri} % · ${v.kelvin} K${rp.scene ? ` · ${escapeHtml(nameOf(cat, rp.scene))}` : ""}</span>
             <button type="button" class="btn btn-sm" style="margin-left:auto;" data-dl-test="${rid}|${escapeHtml(ph.id)}"><ha-icon icon="mdi:play"></ha-icon> Testen</button>
           </div>
           <div class="form-grid compact">
-            <label class="field">Helligkeit % (leer = ${Math.max(1, Math.round((ph.brightness_pct * scale) / 100))})
+            <label class="field">Helligkeit % (leer = ${ph.source === "sun" ? "nach Sonne" : Math.max(1, Math.round((ph.brightness_pct * scale) / 100))})
               <input type="number" min="1" max="100" value="${rp.brightness_pct ?? ""}" data-dl="${rid}|${escapeHtml(ph.id)}|brightness_pct" />
             </label>
-            <label class="field">Kelvin (leer = ${ph.kelvin})
+            <label class="field">Kelvin (leer = ${ph.source === "sun" ? "nach Sonne" : ph.kelvin})
               <input type="number" min="1500" max="10000" step="100" value="${rp.kelvin ?? ""}" data-dl="${rid}|${escapeHtml(ph.id)}|kelvin" />
             </label>
             <label class="field">Eigene Szene (optional)
