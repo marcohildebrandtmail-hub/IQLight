@@ -36,6 +36,7 @@ def register(hass: HomeAssistant) -> None:
         ws_save_settings,
         ws_undo,
         ws_save_room,
+        ws_reorder_rooms,
         ws_delete_room,
         ws_pause_room,
         ws_resume_room,
@@ -407,6 +408,24 @@ async def ws_save_room(
         connection.send_result(msg["id"], {"room": room.to_dict(), "state": rt.snapshot()})
     except (ValueError, TypeError, HomeAssistantError) as err:
         connection.send_error(msg["id"], "room_save_failed", str(err))
+
+
+@websocket_api.websocket_command({
+    "type": "iqlight/room/reorder",
+    vol.Required("room_ids"): [str],
+    vol.Required("expected"): [str],
+})
+@websocket_api.require_admin
+@websocket_api.async_response
+async def ws_reorder_rooms(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict
+) -> None:
+    try:
+        rt = get_runtime(hass)
+        await rt.reorder_rooms(msg["room_ids"], msg["expected"])
+        connection.send_result(msg["id"], {"state": rt.snapshot()})
+    except (ValueError, TypeError, OSError, HomeAssistantError) as err:
+        connection.send_error(msg["id"], "room_reorder_failed", str(err))
 
 
 @websocket_api.websocket_command(

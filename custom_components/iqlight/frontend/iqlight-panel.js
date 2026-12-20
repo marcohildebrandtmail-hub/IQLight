@@ -1,5 +1,5 @@
-/* IQLight 0.14.1 · native ES module sidebar panel · zero build step */
-import { DESIGN_CSS, LOGO, masterSwitch } from "./iqlight-design.js?v=0.14.1";
+/* IQLight 0.15.0 · native ES module sidebar panel · zero build step */
+import { DESIGN_CSS, LOGO, masterSwitch } from "./iqlight-design.js?v=0.15.0";
 import {
   PRESET_COLORS,
   PRESET_ICONS,
@@ -11,12 +11,12 @@ import {
   itemSwatchColor,
   percentToBrightness,
   profileStatsText,
-} from "./iqlight-utils.js?v=0.14.1";
-import { bindCombinedTab, renderCombinedTab } from "./iqlight-combined.js?v=0.14.1";
-import { bindModeRooms, bindRoomsTab, renderModeRooms, renderRoomsTab } from "./iqlight-rooms.js?v=0.14.1";
+} from "./iqlight-utils.js?v=0.15.0";
+import { bindCombinedTab, renderCombinedTab } from "./iqlight-combined.js?v=0.15.0";
+import { bindModeRooms, bindRoomsTab, renderModeRooms, renderRoomsTab } from "./iqlight-rooms.js?v=0.15.0";
 
-const FRONTEND_VERSION = "0.14.1";
-const PANEL_TAG = "iqlight-panel-0-14-1";
+const FRONTEND_VERSION = "0.15.0";
+const PANEL_TAG = "iqlight-panel-0-15-0";
 
 const PANEL_CSS = `
 ${DESIGN_CSS}
@@ -882,6 +882,12 @@ details.room-box[open] > summary { margin-bottom: 10px; }
 
 .mode-card .card-head, .room-card .card-head { flex-wrap: nowrap; }
 .room-overview { margin: 24px 0 16px; }
+.sort-list { display: grid; gap: 6px; margin-top: 16px; }
+.sort-room { display: flex; align-items: center; gap: 12px; width: 100%; padding: 12px; min-height: 52px; border: 1px solid var(--iq-line); border-radius: 12px; background: var(--iq-soft); color: var(--iq-ink); text-align: left; font-weight: 600; }
+.sort-room.selected { border-color: var(--iq-link); background: var(--iq-tint); }
+.sort-number { color: var(--iq-muted); min-width: 24px; text-align: center; }
+.sort-grip { margin-left: auto; color: var(--iq-muted); }
+.sort-insert { min-height: 40px; border: 1px dashed var(--iq-link); border-radius: 10px; background: var(--iq-tint); color: var(--iq-link); font-weight: 600; }
 .room-overview h2 { font-size: 22px; letter-spacing: -.025em; }
 .room-status { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
 .room-card .iq-icon.lit { --accent: #ec9700; }
@@ -972,6 +978,7 @@ class IQLightPanel extends HTMLElement {
     this._roomRulesDraft = null;
     this._roomRulesDirty = false;
     this._roomsGlobalOpen = false;
+    this._roomSort = null;
     this._roomsGlobalModeId = null;
     this._roomsGlobalDraft = null;
     this._roomsGlobalDirty = false;
@@ -1178,6 +1185,11 @@ class IQLightPanel extends HTMLElement {
   }
 
   _confirmDiscard(targetTab = null) {
+    if (this._roomSort && targetTab !== "rooms") {
+      if (this._roomSort.saving) return false;
+      if (!window.confirm("Raumsortierung verwerfen?")) return false;
+      this._roomSort = null;
+    }
     const leavingRooms =
       this._tab === "rooms" &&
       targetTab !== "rooms" &&

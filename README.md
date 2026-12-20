@@ -4,6 +4,10 @@ Lokale Home-Assistant-Integration für **Lichtprofile, Live-Snapshots und Automa
 
 > **Wichtig:** IQLight greift nach der Installation **nicht** in bestehende Home-Assistant-Automatisierungen ein. Alles läuft vollständig lokal und opt-in.
 
+## Räume sortieren (v0.15.0)
+
+Unter **Räume → Räume sortieren** einen Raum auswählen und anschließend auf die gewünschte Einfügeposition tippen. Mit **Reihenfolge speichern** gilt die Reihenfolge dauerhaft. Über **Abbrechen** bleiben die bisherigen Positionen erhalten.
+
 ## Leuchten pro Bewegungsmelder und Taste zuweisen (v0.14.0)
 
 Öffne **Räume → ⋯ → Bearbeiten → Leuchten zuweisen**. Sobald der Raum mindestens eine schaltbare Leuchte und einen Melder oder Taster enthält, erscheint für jeden Auslöser eine eigene Zeile. Wähle eine oder mehrere Leuchten und klicke auf **Raum speichern**. Die Auswahl gilt in allen Modi. Unter **Modus-Regeln** siehst du die Zuordnung und legst weiterhin die jeweilige Aktion fest.

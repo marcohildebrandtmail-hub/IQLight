@@ -1,4 +1,4 @@
-/* IQLight 0.14.1 · rooms tab and per-mode room rules · zero dependencies */
+/* IQLight 0.15.0 · rooms tab and per-mode room rules · zero dependencies */
 import {
   LIGHT_KIND_META,
   brightnessToPercent,
@@ -8,8 +8,8 @@ import {
   itemSwatchColor,
   percentToBrightness,
   roomKindMeta,
-} from "./iqlight-utils.js?v=0.14.1";
-import { formatCalibrationBadge } from "./iqlight-combined.js?v=0.14.1";
+} from "./iqlight-utils.js?v=0.15.0";
+import { formatCalibrationBadge } from "./iqlight-combined.js?v=0.15.0";
 
 const ROOM_CAL_KELVINS = [2700, 3500, 4000, 5000, 6500];
 
@@ -745,6 +745,27 @@ export function renderRoomsTab(panel) {
   const globalCard = !panel._editRoom ? renderRoomsGlobalCard(panel) : "";
   const unusedAreas = (cat.areas || []).filter((a) => !rooms.some((r) => r.area_id === a.area_id));
 
+  if (panel._roomSort) {
+    const sort = panel._roomSort;
+    const names = new Map(rooms.map((room) => [room.id, room]));
+    const selected = names.get(sort.selected);
+    return `<section class="section" id="rooms-sort">
+      <h2>Räume sortieren</h2>
+      <p class="card-desc">${selected ? `„${escapeHtml(selected.name)}“ ausgewählt. Tippe auf die gewünschte Position.` : "Tippe auf einen Raum und anschließend auf die gewünschte Position."}</p>
+      <div class="sort-list">${sort.ids.map((id, i) => {
+        const room = names.get(id);
+        if (!room) return "";
+        return `${selected && id !== sort.selected ? `<button class="sort-insert" data-sort-before="${escapeHtml(id)}" ${sort.saving ? "disabled" : ""}>Hier einfügen</button>` : ""}
+          <button class="sort-room ${id === sort.selected ? "selected" : ""}" data-sort-select="${escapeHtml(id)}" aria-pressed="${id === sort.selected}" ${sort.saving ? "disabled" : ""}>
+            <span class="sort-number">${i + 1}</span><ha-icon icon="${escapeHtml(room.icon || "mdi:sofa-outline")}"></ha-icon>
+            <span>${escapeHtml(room.name)}</span><ha-icon class="sort-grip" icon="mdi:drag-vertical"></ha-icon>
+          </button>`;
+      }).join("")}${selected ? `<button class="sort-insert" data-sort-end ${sort.saving ? "disabled" : ""}>Am Ende einfügen</button>` : ""}</div>
+      <div class="drawer-footer"><button class="btn btn-primary" id="sort-save" ${sort.saving ? "disabled" : ""}><ha-icon icon="mdi:content-save-outline"></ha-icon> Reihenfolge speichern</button>
+      <button class="btn" id="sort-cancel" ${sort.saving ? "disabled" : ""}>Abbrechen</button></div>
+    </section>`;
+  }
+
   return `
     ${editor}
     ${globalCard}
@@ -752,6 +773,7 @@ export function renderRoomsTab(panel) {
       <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;">
         <h2 style="margin:0;">Räume (${rooms.length})</h2>
         <div style="display:flex;gap:8px;flex-wrap:wrap;">
+          ${rooms.length > 1 ? '<button class="btn" id="btn-room-sort"><ha-icon icon="mdi:sort-variant"></ha-icon> Räume sortieren</button>' : ""}
           ${
             unusedAreas.length
               ? `<button class="btn" id="btn-room-import"><ha-icon icon="mdi:home-import-outline"></ha-icon> Aus HA-Bereichen anlegen (${unusedAreas.length})</button>`
@@ -1189,6 +1211,49 @@ export function bindRoomsTab(panel) {
     if (!confirmDiscardIfDirty(panel, "_roomsGlobalDirty")) return false;
     return true;
   };
+
+  r.getElementById("btn-room-sort")?.addEventListener("click", () => {
+    if (!guardOpenForms()) return;
+    if (panel._editRoom) { panel._showToast("Bitte zuerst den Raumeditor schließen.", true); return; }
+    const ids = (panel._state.rooms || []).map((room) => room.id);
+    panel._roomSort = { ids: [...ids], expected: ids, selected: null, saving: false };
+    panel._scrollTo = "#rooms-sort";
+    panel._render();
+  });
+  r.querySelectorAll("[data-sort-select]").forEach((el) => el.addEventListener("click", () => {
+    const sort = panel._roomSort;
+    sort.selected = sort.selected === el.dataset.sortSelect ? null : el.dataset.sortSelect;
+    panel._render();
+  }));
+  const insertRoom = (before) => {
+    const sort = panel._roomSort;
+    if (!sort?.selected) return;
+    const next = sort.ids.filter((id) => id !== sort.selected);
+    const index = before ? next.indexOf(before) : next.length;
+    if (index < 0) return;
+    next.splice(index, 0, sort.selected);
+    sort.ids = next;
+    sort.selected = null;
+    panel._render();
+  };
+  r.querySelectorAll("[data-sort-before]").forEach((el) => el.addEventListener("click", () => insertRoom(el.dataset.sortBefore)));
+  r.querySelector("[data-sort-end]")?.addEventListener("click", () => insertRoom(null));
+  r.getElementById("sort-cancel")?.addEventListener("click", () => { panel._roomSort = null; panel._render(); });
+  r.getElementById("sort-save")?.addEventListener("click", async () => {
+    const sort = panel._roomSort;
+    if (!sort || sort.saving) return;
+    sort.saving = true;
+    panel._render();
+    try {
+      const res = await panel._hass.callWS({ type: "iqlight/room/reorder", room_ids: sort.ids, expected: sort.expected });
+      panel._state = res.state;
+      panel._roomSort = null;
+      panel._showToast("Raumreihenfolge gespeichert");
+    } catch (err) {
+      sort.saving = false;
+      panel._showToast(`Sortieren fehlgeschlagen: ${err?.message || err}`, true);
+    }
+  });
 
   r.getElementById("btn-goto-combined")?.addEventListener("click", () => {
     if (!guardOpenForms()) return;

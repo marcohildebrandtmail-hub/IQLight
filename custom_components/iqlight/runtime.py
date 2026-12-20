@@ -719,7 +719,10 @@ class IQLightRuntime:
             name = str(raw_room.get("name", "")).strip() or "Raum"
             rid = rid or new_room_id(name, self.config.rooms)
             if "sort_order" not in raw_room:
-                raw_room = {**raw_room, "sort_order": 10 * (len(self.config.rooms) + 1)}
+                last_order = max(
+                    (room.sort_order for room in self.config.rooms.values()), default=0
+                )
+                raw_room = {**raw_room, "sort_order": last_order + 10}
         previous = self.config.rooms.get(rid)
         if previous:
             # Clients predating light assignments do not send these fields.
@@ -739,6 +742,24 @@ class IQLightRuntime:
         self._refresh_room_listener()
         self.publish()
         return room
+
+    async def reorder_rooms(self, room_ids: list[str], expected: list[str]) -> None:
+        """Save a complete room ordering without overwriting concurrent changes."""
+        current = [room.id for room in self.config.ordered_rooms()]
+        if expected != current:
+            raise ValueError("Die Raumliste hat sich geändert. Bitte erneut sortieren.")
+        if len(room_ids) != len(current) or set(room_ids) != set(current):
+            raise ValueError("Die Raumliste ist unvollständig oder enthält doppelte Räume.")
+        old = {room.id: room.sort_order for room in self.config.ordered_rooms()}
+        try:
+            for index, room_id in enumerate(room_ids):
+                self.config.rooms[room_id].sort_order = (index + 1) * 10
+            await self.store.async_save(config=self.config)
+        except Exception:
+            for room_id, order in old.items():
+                self.config.rooms[room_id].sort_order = order
+            raise
+        self.publish()
 
     async def delete_room(self, room_id: str) -> None:
         self.get_room(room_id)
