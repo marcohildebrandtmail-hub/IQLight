@@ -1,4 +1,4 @@
-/* IQLight 0.12.0 · rooms tab and per-mode room rules · zero dependencies */
+/* IQLight 0.12.1 · rooms tab and per-mode room rules · zero dependencies */
 import {
   LIGHT_KIND_META,
   brightnessToPercent,
@@ -8,8 +8,8 @@ import {
   itemSwatchColor,
   percentToBrightness,
   roomKindMeta,
-} from "./iqlight-utils.js?v=0.12.0";
-import { formatCalibrationBadge } from "./iqlight-combined.js?v=0.12.0";
+} from "./iqlight-utils.js?v=0.12.1";
+import { formatCalibrationBadge } from "./iqlight-combined.js?v=0.12.1";
 
 const ROOM_CAL_KELVINS = [2700, 3500, 4000, 5000, 6500];
 
@@ -628,7 +628,8 @@ export function hasActiveSwitchOverride(ov) {
       ov.action ||
       ov.scene ||
       ov.brightness_pct != null ||
-      ov.pause_minutes != null
+      ov.pause_minutes != null ||
+      ov.kelvin != null
   );
 }
 
@@ -2093,6 +2094,11 @@ export function renderSingleRoomModeBody(profile, room, cat, openSubPanels = nul
                     : ""
                 }
                 ${
+                  ["bright", "toggle", "instant"].includes(effAction)
+                    ? renderSwitchKelvinOverride(room.id, eid, ov.kelvin, b.switch_kelvin)
+                    : ""
+                }
+                ${
                   b.motion_enabled && effAction !== "ignore"
                     ? `<input type="number" min="0" max="720" step="1" value="${ov.pause_minutes ?? ""}" placeholder="Pause (m)" title="Eigene Pause nach Druck (Minuten)" style="width:94px;" data-mrsw="${escapeHtml(room.id)}|${escapeHtml(eid)}|pause_minutes" />`
                     : ""
@@ -2688,6 +2694,36 @@ export function renderKelvinField(scope, kelvin) {
     </div>`;
 }
 
+/** Per-switch colour temperature: "wie Raum" or an own warm↔cold value. */
+export function renderSwitchKelvinOverride(roomId, eid, kelvin, roomKelvin) {
+  const key = `${escapeHtml(roomId)}|${escapeHtml(eid)}`;
+  const own = kelvin != null;
+  const pos = ((KELVIN_NORMAL - KELVIN_MIN) / (KELVIN_MAX - KELVIN_MIN)) * 100;
+  return `<div style="flex-basis:100%;">
+      <select data-mrsw="${key}|kelvin_mode" style="max-width:none;width:100%;">
+        <option value="" ${own ? "" : "selected"}>Farbe: wie Raum (${escapeHtml(kelvinLabel(roomKelvin))})</option>
+        <option value="own" ${own ? "selected" : ""}>Farbe: eigene Farbtemperatur</option>
+      </select>
+      ${
+        own
+          ? `<div style="font-size:12px;font-weight:700;margin-top:6px;">${escapeHtml(kelvinLabel(kelvin))}</div>
+             <input type="range" class="kelvin-range" min="${KELVIN_MIN}" max="${KELVIN_MAX}" step="100" value="${kelvin}" data-mrsw="${key}|kelvin"
+               style="width:100%;margin:6px 0 0;-webkit-appearance:none;appearance:none;height:14px;border-radius:999px;border:1px solid rgba(128,128,128,0.35);background:linear-gradient(90deg,#ffa94d 0%,#ffe9c7 ${pos.toFixed(1)}%,#f8fbff ${pos.toFixed(1)}%,#bcd7ff 100%);" />
+             <div style="position:relative;height:30px;font-size:11px;color:var(--secondary-text-color,#9ca3af);">
+               <span style="position:absolute;left:0;">Warmweiß</span>
+               <span style="position:absolute;left:${pos.toFixed(1)}%;transform:translateX(-50%);text-align:center;white-space:nowrap;"><span style="display:block;width:2px;height:8px;margin:0 auto 1px;background:currentColor;"></span><b>Normalweiß</b></span>
+               <span style="position:absolute;right:0;">Kaltweiß</span>
+             </div>
+             <div style="display:flex;gap:6px;flex-wrap:wrap;">
+               <button type="button" class="btn btn-sm" data-mrsw-kset="${key}|2700">Warm 2700 K</button>
+               <button type="button" class="btn btn-sm" data-mrsw-kset="${key}|${KELVIN_NORMAL}">Normal ${KELVIN_NORMAL} K</button>
+               <button type="button" class="btn btn-sm" data-mrsw-kset="${key}|6000">Kalt 6000 K</button>
+             </div>`
+          : ""
+      }
+    </div>`;
+}
+
 function parseBehaviorValue(field, el) {
   if (field === "switch_kelvin") {
     if (el.type === "checkbox") return el.checked ? KELVIN_NORMAL : null;
@@ -2926,6 +2962,18 @@ function bindSingleRoomModeEvents(panel, p, { onDirty = null, root = null } = {}
     }
     el.addEventListener("change", () => apply(true));
   });
+  r.querySelectorAll("[data-mrsw-kset]").forEach((btn) =>
+    btn.addEventListener("click", () => {
+      const parts = btn.dataset.mrswKset.split("|");
+      const k = parts.pop();
+      const range = [...r.querySelectorAll('input[type="range"][data-mrsw]')].find(
+        (el) => el.dataset.mrsw === `${parts.join("|")}|kelvin`
+      );
+      if (!range) return;
+      range.value = k;
+      range.dispatchEvent(new Event("change"));
+    })
+  );
   r.querySelectorAll("[data-mrsw]").forEach((el) => {
     const apply = (allowRerender) => {
       const [rid, eid, field] = el.dataset.mrsw.split("|");
@@ -2956,6 +3004,16 @@ function bindSingleRoomModeEvents(panel, p, { onDirty = null, root = null } = {}
         ov[field] = el.value === "" ? null : Number(el.value);
         rs.switch_overrides[eid] = ov;
         markDirty();
+      } else if (field === "kelvin_mode") {
+        ov.kelvin = el.value === "own" ? (p.room_defaults?.switch_kelvin ?? KELVIN_NORMAL) : null;
+        rs.switch_overrides[eid] = ov;
+        markDirty();
+        if (allowRerender) panel._render();
+      } else if (field === "kelvin") {
+        ov.kelvin = Number(el.value);
+        rs.switch_overrides[eid] = ov;
+        markDirty();
+        if (allowRerender) panel._render();
       }
     };
     if (el.tagName === "INPUT" && el.type !== "checkbox") {

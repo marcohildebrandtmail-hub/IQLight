@@ -397,6 +397,7 @@ class SwitchOverride:
     scene: str | None = None
     brightness_pct: int | None = None
     pause_minutes: float | None = None
+    kelvin: int | None = None  # own colour temperature for this switch (None = like room)
 
     def is_active(self) -> bool:
         return bool(
@@ -405,6 +406,7 @@ class SwitchOverride:
             or self.scene
             or self.brightness_pct is not None
             or self.pause_minutes is not None
+            or self.kelvin is not None
         )
 
     def to_dict(self) -> dict[str, Any]:
@@ -414,6 +416,7 @@ class SwitchOverride:
             "scene": self.scene,
             "brightness_pct": self.brightness_pct,
             "pause_minutes": self.pause_minutes,
+            "kelvin": self.kelvin,
         }
 
     @classmethod
@@ -426,6 +429,7 @@ class SwitchOverride:
             scene=_optional_entity(raw.get("scene"), ("scene",)),
             brightness_pct=_optional_int(raw.get("brightness_pct"), 1, 100),
             pause_minutes=_optional_float(raw.get("pause_minutes"), 0.0, 720.0),
+            kelvin=_optional_int(raw.get("kelvin"), 1500, 10000),
         )
 
 

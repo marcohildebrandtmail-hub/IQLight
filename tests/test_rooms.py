@@ -531,6 +531,26 @@ class EngineTests(unittest.TestCase):
         again = models.LightProfile.from_dict(cfg.profiles["normal"].to_dict())
         self.assertEqual(again.room_defaults.switch_kelvin, 4000)
 
+    def test_switch_override_kelvin(self) -> None:
+        cfg, room = _config_with_room()
+        prof = cfg.profiles["normal"]
+        prof.room_defaults.switch_kelvin = 4000
+        prof.rooms[room.id] = room_models.ModeRoomSettings.from_dict(
+            {
+                "use_global_switch": False,
+                "behavior": {"switch_action": "bright", "switch_kelvin": 4000},
+                "switch_overrides": {"event.kueche_taster": {"kelvin": 2700}},
+            },
+            prof.room_defaults,
+        )
+        h = Harness(cfg)
+
+        async def go():
+            await h.change("event.kueche_taster", "t1")
+            self.assertEqual(h.hass.services.calls[0][2]["color_temp_kelvin"], 2700)
+
+        run(go())
+
     def test_switch_instant_has_no_fade(self) -> None:
         cfg, room = _config_with_room()
         cfg.profiles["normal"].room_defaults.switch_action = "instant"
