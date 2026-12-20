@@ -566,7 +566,7 @@ class RoomEngine:
     ) -> ExecutionResult:
         """Apply every room's 'on activate' light setting for `mode`."""
         total = ExecutionResult(profile_id=mode.id)
-        rooms = self._get_config().ordered_rooms()
+        rooms = [r for r in self._get_config().ordered_rooms() if self.is_enabled(r.id)]
         if not rooms:
             return total
         outcomes = await asyncio.gather(
@@ -594,14 +594,15 @@ class RoomEngine:
         self, mode: LightProfile, transition: float = 1.0, *, apply_lights: bool = True
     ) -> ExecutionResult:
         """Reset room timers and apply each room's 'on activate' action of the new mode."""
-        for room in self._get_config().ordered_rooms():
+        rooms = [r for r in self._get_config().ordered_rooms() if self.is_enabled(r.id)]
+        for room in rooms:
             self.reset_room(room.id)
         total = (
             await self.async_apply_mode_lights(mode, transition)
             if apply_lights
             else ExecutionResult(profile_id=mode.id)
         )
-        for room in self._get_config().ordered_rooms():
+        for room in rooms:
             settings = mode.room_settings(room.id)
             if apply_lights and settings.on_activate in ("scene", "items"):
                 for group in room.control_groups():

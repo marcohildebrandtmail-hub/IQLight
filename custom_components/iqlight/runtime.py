@@ -10,6 +10,7 @@ from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import CALLBACK_TYPE, Event, HomeAssistant, callback
+from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.event import (
     async_track_state_change_event,
@@ -48,7 +49,7 @@ from .models import (
 )
 from .room_engine import RoomEngine
 from .room_models import ModeRoomSettings, Room, new_room_id
-from .snapshot import affected_entities, capture_live_items
+from .snapshot import _resolve_area_id, affected_entities, capture_live_items
 from .store import IQLightStore
 
 _LOGGER = logging.getLogger(__name__)
@@ -141,11 +142,45 @@ class IQLightRuntime:
             return False
         return not profile.locked_areas or area_id in profile.locked_areas
 
+    @property
+    def partial_mode(self) -> bool:
+        """Master off but at least one room switch on: modes act only in those rooms."""
+        return not self.enabled and self.rooms.any_enabled()
+
+    @property
+    def can_activate(self) -> bool:
+        return self.enabled or self.partial_mode
+
+    def _enabled_room_filter(self, items: list[ProfileItem]) -> list[ProfileItem]:
+        """In partial mode keep only items that belong to a room with its switch on."""
+        if self.enabled:
+            return items
+        rooms = [r for r in self.config.ordered_rooms() if self.rooms.is_enabled(r.id)]
+        if not rooms:
+            return []
+        entities: set[str] = set()
+        areas: set[str] = set()
+        for room in rooms:
+            entities.update(room.lights)
+            entities.update(room.power_switches)
+            if room.area_id:
+                areas.add(room.area_id)
+        ent_reg = er.async_get(self.hass)
+        dev_reg = dr.async_get(self.hass)
+        out = []
+        for item in items:
+            if item.entity_id in entities or (
+                areas and _resolve_area_id(item.entity_id, ent_reg, dev_reg) in areas
+            ):
+                out.append(item)
+        return out
+
     def _apply_enabled_state(self) -> None:
         if not self.enabled:
-            self._cancel_repeat()
-            self._clear_auto_reset_listener()
+            if not self.partial_mode:
+                self._cancel_repeat()
             self.rooms.reset_disabled()
+            self._refresh_auto_reset_listener()
         else:
             self._refresh_auto_reset_listener()
         self._refresh_room_listener()
@@ -381,7 +416,7 @@ class IQLightRuntime:
 
     def _refresh_auto_reset_listener(self) -> None:
         self._clear_auto_reset_listener()
-        if not self.enabled:
+        if not self.can_activate:
             return
         profile = self.active_profile
         if profile.id == NORMAL_PROFILE_ID:
@@ -408,6 +443,7 @@ class IQLightRuntime:
         return {
             "version": VERSION,
             "enabled": self.enabled,
+            "can_activate": self.can_activate,
             "active_profile_id": active.id,
             "active_profile_name": active.name,
             "active_profile_icon": active.icon,
@@ -453,9 +489,10 @@ class IQLightRuntime:
         transition: float | None = None,
     ) -> ExecutionResult:
         """Activate a profile by ID, optionally backing up affected entities first."""
-        if not self.enabled:
+        if not self.can_activate:
             raise ValueError(
-                "IQLight ist ausgeschaltet (Hauptschalter AUS). Bitte zuerst einschalten."
+                "IQLight ist ausgeschaltet. Bitte den Hauptschalter oder einen Raumschalter "
+                "einschalten."
             )
         if profile_id not in self.config.profiles:
             raise ValueError(f"Unbekanntes Profil: {profile_id}")
@@ -474,6 +511,8 @@ class IQLightRuntime:
                     out.append(eid)
 
         for room in self.config.ordered_rooms():
+            if not self.rooms.is_enabled(room.id):
+                continue
             rs = profile.room_settings(room.id)
             if rs.on_activate == "items" and rs.items:
                 items = [ProfileItem.from_dict(i) for i in rs.items]
@@ -505,11 +544,13 @@ class IQLightRuntime:
         self._cancel_repeat()
         profile = self.config.profiles[profile_id]
         previous_id = self.active_profile_id
+        # Partial mode (master off, some room switches on): only those rooms change.
+        profile_items = self._enabled_room_filter(profile.items)
 
         combined_affected = list(
             dict.fromkeys(
                 [
-                    *affected_entities(self.hass, profile.items),
+                    *affected_entities(self.hass, profile_items),
                     *self._room_affected_entities(profile),
                 ]
             )
@@ -544,9 +585,12 @@ class IQLightRuntime:
             )
             update_undo = True
 
-        # Sync external blockers ONLY if explicitly enabled by user
-        blocker_errors = await sync_external_blockers(
-            self.hass, profile, self.config.settings
+        # Sync external blockers ONLY if explicitly enabled by user (never in partial mode:
+        # the helpers are house-wide and would block the old automations everywhere).
+        blocker_errors = (
+            await sync_external_blockers(self.hass, profile, self.config.settings)
+            if self.enabled
+            else []
         )
 
         use_transition = (
@@ -555,7 +599,7 @@ class IQLightRuntime:
         self.delivery.cancel_all()
         result = await self.delivery.deliver_items(
             "profile",
-            profile.items,
+            profile_items,
             transition=use_transition,
         )
         result.errors.extend(blocker_errors)
@@ -576,7 +620,7 @@ class IQLightRuntime:
         self.publish()
 
         # Schedule optional repeat passes (e.g. for power-up devices like Pergola/WLED)
-        if profile.repeat_count > 1 and (profile.items or combined_affected):
+        if profile.repeat_count > 1 and (profile_items or combined_affected):
             self._repeat_task = self.hass.async_create_task(
                 self._run_repeats(profile, use_transition)
             )
@@ -589,11 +633,12 @@ class IQLightRuntime:
                 await asyncio.sleep(profile.repeat_delay_seconds)
                 if self.stopped or self.active_profile_id != profile.id:
                     return
-                if profile.items:
+                items = self._enabled_room_filter(profile.items)
+                if items:
                     await apply_items(
                         self.hass,
                         profile.id,
-                        profile.items,
+                        items,
                         transition=transition,
                         switch_settle_seconds=0.0,
                     )
@@ -610,9 +655,10 @@ class IQLightRuntime:
 
     async def restore_previous(self, *, switch_to_normal: bool = False) -> ExecutionResult:
         """Restore the automatically captured UndoSnapshot."""
-        if not self.enabled:
+        if not self.can_activate:
             raise ValueError(
-                "IQLight ist ausgeschaltet (Hauptschalter AUS). Bitte zuerst einschalten."
+                "IQLight ist ausgeschaltet. Bitte den Hauptschalter oder einen Raumschalter "
+                "einschalten."
             )
         async with self._apply_lock:
             return await self._restore_locked(switch_to_normal)
@@ -633,8 +679,10 @@ class IQLightRuntime:
             )
         )
         target_profile = self.config.profiles[target_id]
-        blocker_errors = await sync_external_blockers(
-            self.hass, target_profile, self.config.settings
+        blocker_errors = (
+            await sync_external_blockers(self.hass, target_profile, self.config.settings)
+            if self.enabled
+            else []
         )
         self.delivery.cancel_all()
         result = await self.delivery.deliver_items(

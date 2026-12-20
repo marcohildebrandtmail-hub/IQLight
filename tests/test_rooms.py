@@ -1404,6 +1404,30 @@ class EngineTests(unittest.TestCase):
 
         run(go())
 
+    def test_mode_activation_in_partial_mode_only_touches_enabled_rooms(self) -> None:
+        cfg, room = _config_with_room()
+        other = room_models.Room.from_dict({"name": "Flur", "lights": ["light.flur"]})
+        cfg.rooms[other.id] = other
+        for rid, eid in ((room.id, "light.kueche"), (other.id, "light.flur")):
+            cfg.profiles["halloween"].rooms[rid] = room_models.ModeRoomSettings(
+                on_activate="items",
+                items=[{"entity_id": eid, "state": "on", "rgb_color": [255, 80, 0]}],
+            )
+        cfg.settings.enabled = False
+        cfg.settings.enabled_rooms = [room.id]
+        h = Harness(cfg)
+        h.hass.states.set("light.flur", "off")
+
+        async def go():
+            h.mode_id = "halloween"
+            await h.engine.async_mode_activated(cfg.profiles["halloween"], 0)
+            touched = {c[2].get("entity_id") for c in h.hass.services.calls}
+            self.assertIn("light.kueche", touched)
+            self.assertNotIn("light.flur", touched)
+            self.assertEqual(h.hass.states.get("light.flur").state, "off")
+
+        run(go())
+
 
 if __name__ == "__main__":
     unittest.main()
