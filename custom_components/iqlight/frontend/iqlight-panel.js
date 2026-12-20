@@ -1,5 +1,5 @@
-/* IQLight 0.17.0 · native ES module sidebar panel · zero build step */
-import { DESIGN_CSS, LOGO, masterSwitch } from "./iqlight-design.js?v=0.17.0";
+/* IQLight 0.18.0 · native ES module sidebar panel · zero build step */
+import { DESIGN_CSS, LOGO, masterSwitch } from "./iqlight-design.js?v=0.18.0";
 import {
   PRESET_COLORS,
   PRESET_ICONS,
@@ -11,19 +11,19 @@ import {
   itemSwatchColor,
   percentToBrightness,
   profileStatsText,
-} from "./iqlight-utils.js?v=0.17.0";
-import { bindCombinedTab, renderCombinedTab } from "./iqlight-combined.js?v=0.17.0";
+} from "./iqlight-utils.js?v=0.18.0";
+import { bindCombinedTab, renderCombinedTab } from "./iqlight-combined.js?v=0.18.0";
 import {
   bindModeRooms,
   bindRoomsTab,
   renderModeRooms,
   renderRoomsTab,
   setDaylightContext,
-} from "./iqlight-rooms.js?v=0.17.0";
-import { bindDaylightTab, renderDaylightTab } from "./iqlight-daylight.js?v=0.17.0";
+} from "./iqlight-rooms.js?v=0.18.0";
+import { bindDaylightTab, renderDaylightTab } from "./iqlight-daylight.js?v=0.18.0";
 
-const FRONTEND_VERSION = "0.17.0";
-const PANEL_TAG = "iqlight-panel-0-17-0";
+const FRONTEND_VERSION = "0.18.0";
+const PANEL_TAG = "iqlight-panel-0-18-0";
 
 const PANEL_CSS = `
 ${DESIGN_CSS}
@@ -898,6 +898,15 @@ details.room-box[open] > summary { margin-bottom: 10px; }
 .room-overview h2 { font-size: 22px; letter-spacing: -.025em; }
 .room-status { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
 .room-card .iq-icon.lit { --accent: #ec9700; }
+.cl-name-row { display: flex; align-items: center; gap: 4px; }
+.cl-rename-btn { border: 0; background: transparent; color: var(--iq-muted); padding: 4px; border-radius: 8px; cursor: pointer; --mdc-icon-size: 18px; line-height: 0; }
+.cl-rename-btn:hover { color: var(--iq-link); background: var(--iq-tint); }
+.cl-rename { display: flex; gap: 6px; align-items: center; }
+.cl-rename input { min-width: 0; flex: 1; font-size: 16px; font-weight: 600; padding: 6px 8px; }
+.room-drag { cursor: grab; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+.room-drag:active { cursor: grabbing; }
+.room-card.room-dragging { opacity: .35; outline: 2px dashed var(--iq-link); outline-offset: -2px; }
+.room-ghost { position: fixed; left: 0; top: 0; margin: 0; z-index: 50; pointer-events: none; opacity: .92; box-shadow: 0 18px 40px rgba(0,0,0,.28); transform-origin: 0 0; }
 .room-card .card-actions { justify-content: space-between; }
 .empty-state {
   margin-top: 20px;
@@ -1137,6 +1146,7 @@ class IQLightPanel extends HTMLElement {
 
   // Live pushes (e.g. motion in a room) must not steal focus while typing.
   _renderUnlessTyping() {
+    if (this._roomDrag) return; // a drop renders with the new state anyway
     const active = this.shadowRoot.activeElement;
     if (active && active.id !== "mode-search" && ["INPUT", "SELECT", "TEXTAREA"].includes(active.tagName)) {
       this._renderNav();
