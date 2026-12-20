@@ -31,6 +31,7 @@ def register(hass: HomeAssistant) -> None:
         ws_capture,
         ws_save_profile,
         ws_duplicate_profile,
+        ws_copy_mode_rules,
         ws_delete_profile,
         ws_save_settings,
         ws_undo,
@@ -268,6 +269,38 @@ async def ws_duplicate_profile(
         connection.send_result(msg["id"], {"profile": prof.to_dict(), "state": rt.snapshot()})
     except (ValueError, TypeError, HomeAssistantError) as err:
         connection.send_error(msg["id"], "duplicate_failed", str(err))
+
+
+@websocket_api.websocket_command(
+    {
+        "type": "iqlight/profile/copy_rules",
+        vol.Required("source_id"): str,
+        vol.Required("target_ids"): [str],
+        vol.Optional("room_ids"): vol.Any(None, [str]),
+        vol.Optional("include_defaults", default=False): bool,
+    }
+)
+@websocket_api.require_admin
+@websocket_api.async_response
+async def ws_copy_mode_rules(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict,
+) -> None:
+    try:
+        rt = get_runtime(hass)
+        updated = await rt.copy_mode_rules(
+            msg["source_id"],
+            msg["target_ids"],
+            msg.get("room_ids"),
+            msg.get("include_defaults", False),
+        )
+        connection.send_result(
+            msg["id"],
+            {"profiles": [p.to_dict() for p in updated], "state": rt.snapshot()},
+        )
+    except (ValueError, TypeError, HomeAssistantError) as err:
+        connection.send_error(msg["id"], "copy_failed", str(err))
 
 
 @websocket_api.websocket_command(

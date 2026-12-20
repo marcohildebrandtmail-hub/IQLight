@@ -237,8 +237,16 @@ class LightProfile:
             motion_lux_sensor=d.motion_lux_sensor if g_bright else b.motion_lux_sensor,
             motion_max_lux=d.motion_max_lux if g_bright else b.motion_max_lux,
             motion_only_when_dark=d.motion_only_when_dark if g_bright else b.motion_only_when_dark,
-            motion_time_from=d.motion_time_from if g_motion else b.motion_time_from,
-            motion_time_to=d.motion_time_to if g_motion else b.motion_time_to,
+            motion_time_from=(
+                settings.motion_time_from
+                if settings.motion_time_from
+                else (d.motion_time_from if g_motion else None)
+            ),
+            motion_time_to=(
+                settings.motion_time_to
+                if settings.motion_time_from
+                else (d.motion_time_to if g_motion else None)
+            ),
             switch_action=d.switch_action if g_switch else b.switch_action,
             switch_brightness_pct=d.switch_brightness_pct if g_switch else b.switch_brightness_pct,
             switch_pause_minutes=d.switch_pause_minutes if g_switch else b.switch_pause_minutes,
@@ -348,6 +356,42 @@ _EVENT_BEHAVIOR = {
     "switch_pause_minutes": 0.0,
     "window_action": "normal",
 }
+
+
+def copy_mode_rules(
+    source: LightProfile,
+    target: LightProfile,
+    room_ids: list[str] | None = None,
+    include_defaults: bool = False,
+) -> LightProfile:
+    """Return ``target`` with room rules copied from ``source``.
+
+    ``room_ids`` limits the copy to these rooms; ``None`` makes the target's
+    room rules identical to the source's. ``include_defaults`` also copies the mode's global
+    room defaults (Globale Vorgaben). Name, icon, scenes/items and all other
+    mode settings of the target stay untouched.
+    """
+    src = source.to_dict()
+    data = target.to_dict()
+    src_rooms = src.get("rooms") or {}
+    if room_ids is None:
+        data["rooms"] = dict(src_rooms)
+        if include_defaults:
+            data["room_defaults"] = src.get("room_defaults")
+        data["updated_at"] = time.time()
+        return LightProfile.from_dict(data)
+    rooms = dict(data.get("rooms") or {})
+    for rid in room_ids:
+        if rid in src_rooms:
+            rooms[rid] = src_rooms[rid]
+        else:
+            # Source has no own rules for this room: target falls back to defaults too.
+            rooms.pop(rid, None)
+    data["rooms"] = rooms
+    if include_defaults:
+        data["room_defaults"] = src.get("room_defaults")
+    data["updated_at"] = time.time()
+    return LightProfile.from_dict(data)
 
 
 def _default_behavior(profile_id: str) -> RoomBehavior:

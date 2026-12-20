@@ -23,6 +23,7 @@ from .models import (
     LightProfile,
     ProfileItem,
     UndoSnapshot,
+    copy_mode_rules,
     entity_domain,
     slugify_id,
 )
@@ -624,6 +625,33 @@ class IQLightRuntime:
         await self.store.async_save(config=self.config)
         self.publish()
         return created
+
+    async def copy_mode_rules(
+        self,
+        source_id: str,
+        target_ids: list[str],
+        room_ids: list[str] | None = None,
+        include_defaults: bool = False,
+    ) -> list[LightProfile]:
+        """Copy room rules (and optionally global defaults) to other modes."""
+        source = self.config.profiles.get(source_id)
+        if source is None:
+            raise ValueError(f"Profil nicht gefunden: {source_id}")
+        targets = [t for t in dict.fromkeys(target_ids) if t != source_id]
+        if not targets:
+            raise ValueError("Kein Ziel-Modus gewählt")
+        missing = [t for t in targets if t not in self.config.profiles]
+        if missing:
+            raise ValueError(f"Profil nicht gefunden: {', '.join(missing)}")
+        updated = [
+            copy_mode_rules(source, self.config.profiles[t], room_ids, include_defaults)
+            for t in targets
+        ]
+        for prof in updated:
+            self.config.profiles[prof.id] = prof
+        await self.store.async_save(config=self.config)
+        self.publish()
+        return updated
 
     async def delete_profile(self, profile_id: str) -> None:
         """Delete a custom profile (built-in profiles are protected)."""

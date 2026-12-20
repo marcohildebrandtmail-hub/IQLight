@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   behaviorSummary,
+  buildCopyRulesMsg,
+  countActiveOverrides,
   effectiveRoomBehavior,
   emptyRoomSettings,
   fillRoomFromArea,
@@ -341,7 +343,7 @@ test("renderSingleRoomModeBody shows accurate badge and reset for single-switch 
     rooms: {
       gaste_wc: {
         ...emptyRoomSettings(),
-        use_global_switch: true,
+        use_global_switch: false,
         switch_overrides: {
           "event.wc_sw": { enabled: true, action: "scene", scene: "scene.wc_hell" },
         },
@@ -350,7 +352,6 @@ test("renderSingleRoomModeBody shows accurate badge and reset for single-switch 
   };
   const wcHtml = renderSingleRoomModeBody(wcProfile, wcRoom, cat);
   assert.match(wcHtml, /Szene schalten/);
-  assert.match(wcHtml, /eigene Regel/);
   assert.match(wcHtml, /data-mrsw-reset="gaste_wc\|event\.wc_sw"/);
 
   const partyRoom = {
@@ -366,7 +367,12 @@ test("renderSingleRoomModeBody shows accurate badge and reset for single-switch 
     id: "besuch_abends",
     name: "Besuch abends",
     room_defaults: { motion_enabled: false, switch_action: "ignore" },
-    rooms: {},
+    rooms: {
+      kuche: {
+        ...emptyRoomSettings({ motion_enabled: false, switch_action: "ignore" }),
+        use_global_switch: false,
+      },
+    },
   };
   const partyHtml = renderSingleRoomModeBody(partyProfile, partyRoom, cat);
   assert.match(partyHtml, /Einzelne Schalter trotzdem freigeben \(2\)/);
@@ -388,4 +394,60 @@ test("renderGlobalDefaultsForm hides switch pause minutes when motion is disable
   );
   assert.match(onHtml, /Bewegungsmelder danach pausieren/);
   assert.match(onHtml, /Ohne globalen Sensor wird je Raum dessen eigener Raum-Sensor genutzt/);
+});
+
+test("Global hides device rules; Eigene shows them", () => {
+  const cat = { buttons: [{ entity_id: "event.t1", name: "Taste 1" }, { entity_id: "event.t4", name: "Taste 4" }] };
+  const room = {
+    id: "sophie",
+    name: "Sophie",
+    lights: ["light.s"],
+    power_switches: [],
+    switches: ["event.t1", "event.t4"],
+    motion_sensors: [],
+    windows: [],
+  };
+  const rs = {
+    ...emptyRoomSettings(),
+    switch_overrides: { "event.t4": { enabled: true, action: "off" } },
+  };
+  const profile = { id: "normal", name: "Natürliches Licht", room_defaults: {}, rooms: { sophie: rs } };
+  const globalHtml = renderSingleRoomModeBody(profile, room, cat);
+  assert.doesNotMatch(globalHtml, /individuell/);
+  assert.doesNotMatch(globalHtml, /Einzel-Regeln aktiv/);
+  assert.match(globalHtml, /„Eigene“ wählen/);
+  rs.use_global_switch = false;
+  rs.use_defaults = false;
+  const ownHtml = renderSingleRoomModeBody(profile, room, cat);
+  assert.match(ownHtml, /1 Tasten individuell|1 individuell/);
+  assert.equal(countActiveOverrides("switch_overrides", rs), 1);
+});
+
+test("room time window works with Global and overrides the global window", () => {
+  const defaults = { motion_time_from: "06:00", motion_time_to: "22:00" };
+  const rs = emptyRoomSettings(defaults);
+  assert.equal(effectiveRoomBehavior(defaults, rs).motion_time_from, "06:00");
+  rs.motion_time_from = "20:00";
+  rs.motion_time_to = "07:00";
+  const b = effectiveRoomBehavior(defaults, rs);
+  assert.equal(b.motion_time_from, "20:00");
+  assert.equal(b.motion_time_to, "07:00");
+  const room = { id: "r", name: "R", lights: [], power_switches: [], switches: [], motion_sensors: ["binary_sensor.m"], windows: [] };
+  const html = renderSingleRoomModeBody({ id: "normal", name: "N", room_defaults: defaults, rooms: { r: rs } }, room, {});
+  assert.match(html, /data-mr-time="r\|motion_time_from"/);
+  assert.match(html, /nur von 20:00 bis 07:00/);
+});
+
+test("buildCopyRulesMsg builds room or all-rooms copy", () => {
+  const one = buildCopyRulesMsg({ targets: ["a", "normal"], scope: "room" }, "normal", "sophie");
+  assert.deepEqual(one, {
+    type: "iqlight/profile/copy_rules",
+    source_id: "normal",
+    target_ids: ["a"],
+    room_ids: ["sophie"],
+    include_defaults: false,
+  });
+  const all = buildCopyRulesMsg({ targets: ["a", "b"], scope: "all" }, "normal", "sophie");
+  assert.equal(all.room_ids, null);
+  assert.equal(all.include_defaults, true);
 });

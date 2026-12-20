@@ -1,4 +1,4 @@
-/* IQLight 0.8.1 · rooms tab and per-mode room rules · zero dependencies */
+/* IQLight 0.9.0 · rooms tab and per-mode room rules · zero dependencies */
 import {
   LIGHT_KIND_META,
   brightnessToPercent,
@@ -8,7 +8,7 @@ import {
   itemSwatchColor,
   percentToBrightness,
   roomKindMeta,
-} from "./iqlight-utils.js?v=0.8.1";
+} from "./iqlight-utils.js?v=0.9.0";
 
 export const SWITCH_ACTIONS = [
   ["ignore", "Nichts tun (Schalter gesperrt)"],
@@ -162,8 +162,9 @@ export function effectiveRoomBehavior(defaults, rs) {
     motion_lux_sensor: gBright ? d.motion_lux_sensor : b.motion_lux_sensor,
     motion_max_lux: gBright ? d.motion_max_lux : b.motion_max_lux,
     motion_only_when_dark: gBright ? d.motion_only_when_dark : b.motion_only_when_dark,
-    motion_time_from: gMotion ? d.motion_time_from : b.motion_time_from,
-    motion_time_to: gMotion ? d.motion_time_to : b.motion_time_to,
+    // Room time window wins; otherwise the global one applies (only under "Global").
+    motion_time_from: rs?.motion_time_from ? rs.motion_time_from : gMotion ? d.motion_time_from : null,
+    motion_time_to: rs?.motion_time_from ? rs.motion_time_to : gMotion ? d.motion_time_to : null,
     switch_action: gSwitch ? d.switch_action : b.switch_action,
     switch_brightness_pct: gSwitch ? d.switch_brightness_pct : b.switch_brightness_pct,
     switch_pause_minutes: gSwitch ? d.switch_pause_minutes : b.switch_pause_minutes,
@@ -327,6 +328,8 @@ export function emptyRoomSettings(defaults) {
     motion_off_action: null,
     motion_off_scene: null,
     switch_scene: null,
+    motion_time_from: null,
+    motion_time_to: null,
     sensor_overrides: {},
     switch_overrides: {},
     window_overrides: {},
@@ -481,6 +484,24 @@ function buildSlotSelectOptionsHtml(cat, slotKey, areaId, selected, filter) {
 // the top of the list for a room that has no card yet).
 function roomCardSelector(roomId) {
   return roomId && /^[\w-]+$/.test(roomId) ? `[data-room-card="${roomId}"]` : "#rooms-list";
+}
+
+const OVERRIDE_KEYS = {
+  use_global_motion: "sensor_overrides",
+  use_global_switch: "switch_overrides",
+  use_global_window: "window_overrides",
+};
+
+/** Number of device rules of one kind that actually change something. */
+export function countActiveOverrides(key, rs) {
+  const map = rs?.[key] || {};
+  const check =
+    key === "sensor_overrides"
+      ? (ov) => hasActiveSensorOverride(ov, rs)
+      : key === "switch_overrides"
+        ? hasActiveSwitchOverride
+        : hasActiveWindowOverride;
+  return Object.values(map).filter(check).length;
 }
 
 export function hasActiveSensorOverride(ov, rs) {
@@ -824,6 +845,48 @@ function renderRoomEditor(panel) {
     </div>`;
 }
 
+/** Build the iqlight/profile/copy_rules message for the copy box state. */
+export function buildCopyRulesMsg(copy, sourceId, roomId) {
+  const targets = (copy?.targets || []).filter((t) => t && t !== sourceId);
+  const all = copy?.scope === "all";
+  return {
+    type: "iqlight/profile/copy_rules",
+    source_id: sourceId,
+    target_ids: targets,
+    room_ids: all ? null : [roomId],
+    include_defaults: all,
+  };
+}
+
+function renderCopyRulesBox(copy, draft, room, profiles, dirty) {
+  const others = profiles.filter((p) => p.id !== draft.id);
+  const targets = new Set(copy.targets || []);
+  const allSelected = others.length > 0 && others.every((p) => targets.has(p.id));
+  const scope = copy.scope === "all" ? "all" : "room";
+  return `
+    <div class="sub-panel" id="rr-copy-box" style="margin-top:12px;padding:12px;border:1px dashed var(--divider-color,#ccc);border-radius:12px;">
+      <div style="font-weight:600;margin-bottom:6px;"><ha-icon icon="mdi:content-copy" style="--mdc-icon-size:18px;"></ha-icon> Einstellungen von „${escapeHtml(draft.name)}“ kopieren nach …</div>
+      <div class="mode-pills">
+        ${others
+          .map(
+            (p) =>
+              `<button type="button" class="chip ${targets.has(p.id) ? "selected" : ""}" data-rr-copy-target="${escapeHtml(p.id)}"><ha-icon icon="${escapeHtml(p.icon)}" style="--mdc-icon-size:15px;"></ha-icon> ${escapeHtml(p.name)}</button>`
+          )
+          .join("")}
+        <button type="button" class="chip chip-sm" data-rr-copy-all-targets="1">${allSelected ? "Keine" : "Alle Modi"}</button>
+      </div>
+      <div style="margin-top:10px;display:flex;flex-direction:column;gap:6px;">
+        <label style="display:flex;gap:8px;align-items:center;"><input type="radio" name="rr-copy-scope" value="room" ${scope === "room" ? "checked" : ""} /> Nur „${escapeHtml(room.name)}“</label>
+        <label style="display:flex;gap:8px;align-items:center;"><input type="radio" name="rr-copy-scope" value="all" ${scope === "all" ? "checked" : ""} /> Alle Räume + Globale Vorgaben</label>
+      </div>
+      <div class="item-meta" style="margin-top:8px;">Die Regeln im Ziel-Modus werden überschrieben. Szenen und Lichter des Modus selbst bleiben unverändert.${dirty ? " Ungespeicherte Änderungen werden vorher für diesen Modus gespeichert." : ""}</div>
+      <div style="display:flex;gap:8px;margin-top:10px;flex-wrap:wrap;">
+        <button type="button" class="btn btn-primary" id="btn-rr-copy-run" ${targets.size ? "" : "disabled"}><ha-icon icon="mdi:content-copy"></ha-icon> Kopieren${targets.size ? ` (${targets.size})` : ""}</button>
+        <button type="button" class="btn" id="btn-rr-copy-cancel">Abbrechen</button>
+      </div>
+    </div>`;
+}
+
 function renderRoomRulesDrawer(panel) {
   const room = (panel._state.rooms || []).find((r) => r.id === panel._roomRulesId);
   const draft = panel._roomRulesDraft;
@@ -846,6 +909,7 @@ function renderRoomRulesDrawer(panel) {
           <button class="btn btn-primary" id="btn-rr-save"><ha-icon icon="mdi:content-save"></ha-icon> Für Modus speichern</button>
           <span class="badge badge-lock" data-dirty-badge="rr" style="${dirty ? "" : "display:none;"}">Ungespeichert</span>
           <button class="btn" id="btn-rr-globals"><ha-icon icon="mdi:earth"></ha-icon> Globale Vorgaben</button>
+          <button class="btn ${panel._rrCopy ? "btn-primary" : ""}" id="btn-rr-copy"><ha-icon icon="mdi:content-copy"></ha-icon> In andere Modi kopieren</button>
           <button class="btn" id="btn-rr-close">Schließen</button>
         </div>
       </div>
@@ -857,6 +921,7 @@ function renderRoomRulesDrawer(panel) {
           )
           .join("")}
       </div>
+      ${panel._rrCopy ? renderCopyRulesBox(panel._rrCopy, draft, room, profiles, dirty) : ""}
       <div style="margin-top:12px;">
         ${renderSingleRoomModeBody(draft, room, cat, panel._openSubPanels)}
       </div>
@@ -1125,6 +1190,7 @@ export function bindRoomsTab(panel) {
       panel._roomRulesId = null;
       panel._roomRulesDraft = null;
       panel._roomRulesDirty = false;
+      panel._rrCopy = null;
       panel._render();
     };
     r.getElementById("btn-rr-close")?.addEventListener("click", closeRoomRules);
@@ -1171,6 +1237,64 @@ export function bindRoomsTab(panel) {
         panel._render();
       }
     };
+    r.getElementById("btn-rr-copy")?.addEventListener("click", () => {
+      panel._rrCopy = panel._rrCopy ? null : { targets: [], scope: "room" };
+      if (panel._rrCopy) panel._scrollTo = "#rr-copy-box";
+      panel._render();
+    });
+    r.getElementById("btn-rr-copy-cancel")?.addEventListener("click", () => {
+      panel._rrCopy = null;
+      panel._render();
+    });
+    r.querySelectorAll("[data-rr-copy-target]").forEach((el) =>
+      el.addEventListener("click", () => {
+        const id = el.dataset.rrCopyTarget;
+        const t = new Set(panel._rrCopy?.targets || []);
+        if (t.has(id)) t.delete(id);
+        else t.add(id);
+        panel._rrCopy = { ...panel._rrCopy, targets: [...t] };
+        panel._render();
+      })
+    );
+    r.querySelector("[data-rr-copy-all-targets]")?.addEventListener("click", () => {
+      const others = (panel._state.profiles || [])
+        .map((p) => p.id)
+        .filter((id) => id !== panel._roomRulesDraft.id);
+      const all = others.every((id) => (panel._rrCopy?.targets || []).includes(id));
+      panel._rrCopy = { ...panel._rrCopy, targets: all ? [] : others };
+      panel._render();
+    });
+    r.querySelectorAll('input[name="rr-copy-scope"]').forEach((el) =>
+      el.addEventListener("change", () => {
+        panel._rrCopy = { ...panel._rrCopy, scope: el.value };
+      })
+    );
+    r.getElementById("btn-rr-copy-run")?.addEventListener("click", async () => {
+      const draft = panel._roomRulesDraft;
+      const msg = buildCopyRulesMsg(panel._rrCopy, draft.id, panel._roomRulesId);
+      if (!msg.target_ids.length) return;
+      const names = (panel._state.profiles || [])
+        .filter((p) => msg.target_ids.includes(p.id))
+        .map((p) => p.name);
+      const what = msg.room_ids ? "die Regeln dieses Raums" : "die Regeln aller Räume und die Globalen Vorgaben";
+      if (!window.confirm(`${what} aus „${draft.name}“ nach ${names.map((n) => `„${n}“`).join(", ")} kopieren? Bestehende Regeln dort werden überschrieben.`)) return;
+      if (panel._roomRulesDirty) {
+        const saved = await call({ type: "iqlight/profile/save", profile: draft });
+        if (!saved?.profile) return;
+        panel._roomRulesDirty = false;
+        panel._roomRulesDraft = JSON.parse(JSON.stringify(saved.profile));
+      }
+      const res = await call(msg, `Kopiert nach ${names.join(", ")}`);
+      if (res?.profiles) {
+        panel._rrCopy = null;
+        for (const p of res.profiles) {
+          if (panel._editProfile?.id === p.id && !panel._editProfileDirty) {
+            panel._editProfile = JSON.parse(JSON.stringify(p));
+          }
+        }
+        panel._render();
+      }
+    });
     r.getElementById("btn-rr-save")?.addEventListener("click", saveRoomRules);
     r.querySelectorAll("[data-rr-save]").forEach((el) =>
       el.addEventListener("click", saveRoomRules)
@@ -1302,6 +1426,41 @@ export function bindRoomsTab(panel) {
 }
 
 /* ------------------------------------------------- mode editor: room rules */
+
+/** Under "Global" every device follows the global rule: list them, point to "Eigene". */
+function globalDeviceHint(label, devices, cat) {
+  if (!devices.length) return "";
+  const names = devices.map((eid) => `<b>${escapeHtml(nameOf(cat, eid))}</b>`).join(", ");
+  const more =
+    devices.length > 1
+      ? `<div class="item-meta" style="margin-top:2px;">Alle folgen der globalen Vorgabe. Einzeln abweichend einstellen: „Eigene“ wählen.</div>`
+      : "";
+  return `<div class="item-meta" style="margin-top:8px;">${escapeHtml(label)}: ${names}</div>${more}`;
+}
+
+function renderMotionTimeWindow(room, rs, defaults, gMotion) {
+  const rid = escapeHtml(room.id);
+  const hasGlobal = gMotion && defaults.motion_time_from && defaults.motion_time_to;
+  const own = rs.motion_time_from && rs.motion_time_to;
+  const hint = own
+    ? `Bewegungsmelder reagieren hier nur von ${escapeHtml(rs.motion_time_from)} bis ${escapeHtml(rs.motion_time_to)} Uhr.`
+    : hasGlobal
+      ? `Leer = globales Zeitfenster (${escapeHtml(defaults.motion_time_from)}–${escapeHtml(defaults.motion_time_to)}).`
+      : "Leer = rund um die Uhr. Über Mitternacht geht auch (z. B. 22:00–06:00).";
+  return `<div class="form-grid compact" style="margin-top:6px;">
+      <label class="field">Nur aktiv von
+        <input type="time" value="${escapeHtml(rs.motion_time_from || "")}" data-mr-time="${rid}|motion_time_from" />
+      </label>
+      <label class="field">bis
+        <input type="time" value="${escapeHtml(rs.motion_time_to || "")}" data-mr-time="${rid}|motion_time_to" />
+      </label>
+    </div>
+    <div class="item-meta" style="margin-top:2px;">${hint}${
+      rs.motion_time_from || rs.motion_time_to
+        ? ` <button type="button" class="btn btn-sm" data-mr-time-clear="${rid}">Zeitfenster entfernen</button>`
+        : ""
+    }</div>`;
+}
 
 function renderSegToggle(roomId, field, isGlobal) {
   return `<div class="seg-toggle" role="group">
@@ -1559,7 +1718,9 @@ export function renderSingleRoomModeBody(profile, room, cat, openSubPanels = nul
   };
 
   let motionOverridesHtml = "";
-  if (motionSensors.length === 1) {
+  if (gMotion) {
+    motionOverridesHtml = globalDeviceHint("Bewegungsmelder", motionSensors, cat);
+  } else if (motionSensors.length === 1) {
     const eid = motionSensors[0];
     if (activeMotionOvs.length === 0) {
       motionOverridesHtml = `<div class="item-meta" style="margin-top:8px;">Bewegungsmelder: <b>${escapeHtml(nameOf(cat, eid))}</b></div>`;
@@ -1600,7 +1761,7 @@ export function renderSingleRoomModeBody(profile, room, cat, openSubPanels = nul
       switchBadgeLabel = switchActionShort(effSwAction);
       switchBadgeCls = effSwAction === "ignore" ? "badge-lock" : "badge-info";
     }
-    showCustomSwitchBadge = gSwitch;
+    showCustomSwitchBadge = false;
   }
 
   const renderSwitchOverrideRow = (eid, { showReset = false } = {}) => {
@@ -1652,7 +1813,9 @@ export function renderSingleRoomModeBody(profile, room, cat, openSubPanels = nul
   };
 
   let switchOverridesHtml = "";
-  if (switches.length === 1) {
+  if (gSwitch) {
+    switchOverridesHtml = globalDeviceHint("Schalter", switches, cat);
+  } else if (switches.length === 1) {
     const eid = switches[0];
     if (activeSwitchOvs.length === 0) {
       switchOverridesHtml = `<div class="item-meta" style="margin-top:8px;">Schalter: <b>${escapeHtml(nameOf(cat, eid))}</b></div>`;
@@ -1684,7 +1847,9 @@ export function renderSingleRoomModeBody(profile, room, cat, openSubPanels = nul
     hasActiveWindowOverride(rs.window_overrides?.[eid])
   );
   let windowOverridesHtml = "";
-  if (windows.length === 1 && activeWinOvs.length === 0) {
+  if (gWindow) {
+    windowOverridesHtml = globalDeviceHint("Kontakt", windows, cat);
+  } else if (windows.length === 1 && activeWinOvs.length === 0) {
     windowOverridesHtml = `<div class="item-meta" style="margin-top:8px;">Kontakt: <b>${escapeHtml(nameOf(cat, windows[0]))}</b></div>`;
   } else if (windows.length >= 1) {
     const key = `window:${room.id}`;
@@ -1818,15 +1983,11 @@ export function renderSingleRoomModeBody(profile, room, cat, openSubPanels = nul
                                 </label>`
                               : ""
                           }
-                          <label class="field">Zeitfenster von (optional)
-                            <input type="time" value="${escapeHtml(b.motion_time_from || "")}" data-rb="${escapeHtml(room.id)}|motion_time_from" />
-                          </label>
-                          <label class="field">Zeitfenster bis (optional)
-                            <input type="time" value="${escapeHtml(b.motion_time_to || "")}" data-rb="${escapeHtml(room.id)}|motion_time_to" />
-                          </label>`
+`
                         : ""
                     }
                   </div>
+                  ${renderMotionTimeWindow(room, rs, defaults, gMotion)}
                   ${motionOverridesHtml}`
                 : gMotion
                   ? ""
@@ -1899,12 +2060,12 @@ export function renderSingleRoomModeBody(profile, room, cat, openSubPanels = nul
               Lichtschalter / Taster
               <span class="badge ${switchBadgeCls}">${escapeHtml(switchBadgeLabel)}</span>
               ${showCustomSwitchBadge ? `<span class="badge badge-info">eigene Regel</span>` : ""}
-              ${switches.length > 1 && activeSwitchOvs.length > 0 ? `<span class="badge badge-info">${activeSwitchOvs.length} Tasten individuell</span>` : ""}
+              ${!gSwitch && switches.length > 1 && activeSwitchOvs.length > 0 ? `<span class="badge badge-info">${activeSwitchOvs.length} Tasten individuell</span>` : ""}
               <span style="margin-left:auto;">${renderSegToggle(room.id, "use_global_switch", gSwitch)}</span>
             </div>
             ${
               gSwitch
-                ? `<div class="global-hint"><span><b>Global</b>: ${escapeHtml(globalSwitchParts.join(" · "))}${activeSwitchOvs.length > 0 ? " · Einzel-Regeln aktiv" : ""}</span></div>`
+                ? `<div class="global-hint"><span><b>Global</b>: ${escapeHtml(globalSwitchParts.join(" · "))}</span></div>`
                 : `<div class="form-grid compact" style="margin-bottom:8px;">
                     <label class="field">Lichtschalter gedrückt
                       <select data-rb="${escapeHtml(room.id)}|switch_action">${options(SWITCH_ACTIONS, b.switch_action)}</select>
@@ -2242,10 +2403,40 @@ function bindSingleRoomModeEvents(panel, p, { onDirty = null, root = null } = {}
       panel._render();
     })
   );
+  r.querySelectorAll("[data-mr-time]").forEach((el) =>
+    el.addEventListener("change", () => {
+      const [rid, field] = el.dataset.mrTime.split("|");
+      settingsFor(rid)[field] = el.value || null;
+      markDirty();
+      panel._render();
+    })
+  );
+  r.querySelectorAll("[data-mr-time-clear]").forEach((el) =>
+    el.addEventListener("click", () => {
+      const rs = settingsFor(el.dataset.mrTimeClear);
+      rs.motion_time_from = null;
+      rs.motion_time_to = null;
+      markDirty();
+      panel._render();
+    })
+  );
   r.querySelectorAll("[data-mrcat]").forEach((el) =>
     el.addEventListener("click", () => {
       const [rid, field, val] = el.dataset.mrcat.split("|");
       const rs = settingsFor(rid);
+      if (val === "1" && rs[field] === false) {
+        const key = OVERRIDE_KEYS[field];
+        const count = key ? countActiveOverrides(key, rs) : 0;
+        if (
+          count > 0 &&
+          !window.confirm(
+            `${count} Einzel-Regel${count === 1 ? "" : "n"} gelten nur bei „Eigene“. Mit „Global“ folgen alle Geräte der globalen Vorgabe und die Einzel-Regeln werden entfernt. Fortfahren?`
+          )
+        ) {
+          return;
+        }
+        if (key) rs[key] = {};
+      }
       ensureOwnFlags(rs);
       rs.behavior = { ...p.room_defaults, ...(rs.behavior || {}) };
       const useGlobal = val === "1";
