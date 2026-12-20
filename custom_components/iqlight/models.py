@@ -626,6 +626,11 @@ class Configuration:
                 normal.icon = "mdi:white-balance-sunny"
         if self.seed_version < 3:
             self._adopt_shared_lux_sensor()
+        if self.seed_version < 4:
+            # Marco: with motion the light simply goes on, following the Tagesverlauf.
+            normal = self.profiles.get(NORMAL_PROFILE_ID)
+            if normal is not None:
+                normal.room_defaults.motion_daylight = True
         self.seed_version = SEED_VERSION
 
     def _adopt_shared_lux_sensor(self) -> None:
