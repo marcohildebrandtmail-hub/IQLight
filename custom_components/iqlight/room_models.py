@@ -355,6 +355,7 @@ class RoomBehavior:
     switch_pause_minutes: float = 10.0  # motion paused after a switch press
     switch_kelvin: int | None = None  # colour temperature on switch-on (None = unchanged)
     window_action: str = "normal"
+    window_delay_seconds: float = 0.0  # react only after the contact stayed open this long
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -375,6 +376,7 @@ class RoomBehavior:
             "switch_pause_minutes": self.switch_pause_minutes,
             "switch_kelvin": self.switch_kelvin,
             "window_action": self.window_action,
+            "window_delay_seconds": self.window_delay_seconds,
         }
 
     @classmethod
@@ -459,6 +461,12 @@ class RoomBehavior:
             ),
             switch_kelvin=kelvin,
             window_action=_choice(raw.get("window_action"), WINDOW_ACTIONS, base.window_action),
+            window_delay_seconds=_float(
+                raw.get("window_delay_seconds", base.window_delay_seconds),
+                base.window_delay_seconds,
+                0.0,
+                3600.0,
+            ),
         )
 
 
@@ -601,9 +609,10 @@ class WindowOverride:
 
     action: str | None = None
     scene: str | None = None  # "light_on": this scene instead of the motion light
+    delay_seconds: float | None = None  # None = like the room
 
     def to_dict(self) -> dict[str, Any]:
-        return {"action": self.action, "scene": self.scene}
+        return {"action": self.action, "scene": self.scene, "delay_seconds": self.delay_seconds}
 
     @classmethod
     def from_dict(cls, raw: Any) -> WindowOverride:
@@ -612,6 +621,7 @@ class WindowOverride:
         return cls(
             action=_optional_choice(raw.get("action"), WINDOW_ACTIONS),
             scene=_optional_entity(raw.get("scene"), ("scene",)),
+            delay_seconds=_optional_float(raw.get("delay_seconds"), 0.0, 3600.0),
         )
 
 
@@ -779,9 +789,12 @@ class ModeRoomSettings:
             use_global_switch = False
             for key in SWITCH_CATEGORY_FIELDS:
                 setattr(behavior, key, getattr(base, key))
-        if use_global_window and any(o.action for o in win_overrides.values()):
+        if use_global_window and any(
+            o.action or o.scene or o.delay_seconds is not None for o in win_overrides.values()
+        ):
             use_global_window = False
             behavior.window_action = base.window_action
+            behavior.window_delay_seconds = base.window_delay_seconds
 
         # Legacy room-level "Keine Bewegung" action: it used to win over the
         # global value even while the room was on "Global", so changing the global

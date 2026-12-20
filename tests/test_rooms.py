@@ -847,6 +847,53 @@ class EngineTests(unittest.TestCase):
 
         run(go())
 
+    def test_window_delay(self) -> None:
+        cfg, room = _config_with_room()
+        d = cfg.profiles["normal"].room_defaults
+        d.motion_daylight = False
+        d.window_action = "lights_off"
+        d.window_delay_seconds = 30
+        h = Harness(cfg)
+
+        async def go():
+            h.hass.states.set("light.kueche", "on")
+            await h.change("binary_sensor.kueche_fenster", "on")
+            self.assertEqual(h.hass.states.get("light.kueche").state, "on")
+            # Closed again within the delay: nothing happens.
+            await h.change("binary_sensor.kueche_fenster", "off")
+            await h.clock.advance(31)
+            self.assertEqual(h.hass.states.get("light.kueche").state, "on")
+            # Stays open: acts after the delay.
+            await h.change("binary_sensor.kueche_fenster", "on")
+            await h.clock.advance(31)
+            self.assertEqual(h.hass.states.get("light.kueche").state, "off")
+
+        run(go())
+
+    def test_window_delay_blocks_motion_only_after_delay(self) -> None:
+        cfg, room = _config_with_room()
+        d = cfg.profiles["normal"].room_defaults
+        d.motion_daylight = False
+        d.window_action = "block_motion"
+        settings = room_models.ModeRoomSettings.from_dict(
+            {
+                "use_global_window": False,
+                "behavior": {"window_action": "block_motion"},
+                "window_overrides": {"binary_sensor.kueche_fenster": {"delay_seconds": 60}},
+            },
+            d,
+        )
+        cfg.profiles["normal"].rooms[room.id] = settings
+        h = Harness(cfg)
+
+        async def go():
+            await h.change("binary_sensor.kueche_fenster", "on")
+            self.assertEqual(h.engine.blocking_windows_open(room), [])
+            await h.clock.advance(61)
+            self.assertEqual(h.engine.blocking_windows_open(room), ["binary_sensor.kueche_fenster"])
+
+        run(go())
+
     def test_window_blocks_motion_or_turns_off(self) -> None:
         cfg, room = _config_with_room()
         cfg.profiles["normal"].room_defaults.window_action = "block_motion"

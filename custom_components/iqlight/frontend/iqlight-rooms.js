@@ -247,6 +247,7 @@ export const DEFAULT_BEHAVIOR = {
   switch_pause_minutes: 10,
   switch_kelvin: null,
   window_action: "normal",
+  window_delay_seconds: 0,
 };
 
 const CATEGORY_FIELDS = {
@@ -263,7 +264,7 @@ const CATEGORY_FIELDS = {
   ],
   use_global_brightness: ["motion_lux_sensor", "motion_max_lux", "motion_only_when_dark"],
   use_global_switch: ["switch_action", "switch_brightness_pct", "switch_pause_minutes", "switch_kelvin"],
-  use_global_window: ["window_action"],
+  use_global_window: ["window_action", "window_delay_seconds"],
 };
 
 function categoryFlag(rs, flag) {
@@ -297,6 +298,7 @@ export function effectiveRoomBehavior(defaults, rs) {
     switch_pause_minutes: gSwitch ? d.switch_pause_minutes : b.switch_pause_minutes,
     switch_kelvin: gSwitch ? d.switch_kelvin : b.switch_kelvin,
     window_action: gWindow ? d.window_action : b.window_action,
+    window_delay_seconds: Number((gWindow ? d.window_delay_seconds : b.window_delay_seconds) || 0),
   };
 }
 
@@ -855,7 +857,9 @@ export function hasActiveSwitchOverride(ov) {
 }
 
 export function hasActiveWindowOverride(ov) {
-  return Boolean(ov && typeof ov === "object" && (ov.action || ov.scene));
+  return Boolean(
+    ov && typeof ov === "object" && (ov.action || ov.scene || (ov.delay_seconds ?? null) !== null)
+  );
 }
 
 function isSubPanelOpen(openSubPanels, key, defaultOpen = false) {
@@ -2697,6 +2701,9 @@ export function renderGlobalDefaultsForm(d, cat, rooms = []) {
         <label class="field">Fenster / Tür offen
           <select data-rb="default|window_action">${options(WINDOW_ACTIONS, d.window_action)}</select>
         </label>
+        <label class="field">Verzögerung (Sekunden, 0 = sofort)
+          <input type="number" min="0" max="3600" step="1" value="${Number(d.window_delay_seconds || 0)}" data-rb="default|window_delay_seconds" />
+        </label>
       </div>
     </div>`;
 }
@@ -3043,6 +3050,9 @@ export function renderSingleRoomModeBody(profile, room, cat, openSubPanels = nul
                         <option value="" ${!ov.action ? "selected" : ""}>Wie Raum (${escapeHtml(windowActionLabel(b.window_action))})</option>
                         ${options(WINDOW_ACTIONS, ov.action)}
                       </select>
+                      <input type="number" min="0" max="3600" step="1" style="max-width:150px;"
+                        placeholder="Verzögerung: ${Number(b.window_delay_seconds || 0)} s" title="Verzögerung in Sekunden (leer = wie Raum)"
+                        value="${ov.delay_seconds ?? ""}" data-mrw="${escapeHtml(room.id)}|${escapeHtml(eid)}|delay_seconds" />
                       ${
                         (ov.action || b.window_action) === "light_on"
                           ? sceneSelect(`data-mrw="${escapeHtml(room.id)}|${escapeHtml(eid)}|scene"`, cat, room, ov.scene, "Licht wie bei Bewegung")
@@ -3313,10 +3323,13 @@ export function renderSingleRoomModeBody(profile, room, cat, openSubPanels = nul
             </div>
             ${
               gWindow
-                ? `<div class="global-hint"><span><b>Global</b>: ${escapeHtml(windowActionLabel(defaults.window_action))}</span></div>`
+                ? `<div class="global-hint"><span><b>Global</b>: ${escapeHtml(windowActionLabel(defaults.window_action))}${Number(defaults.window_delay_seconds) > 0 ? ` (nach ${Number(defaults.window_delay_seconds)} s)` : ""}</span></div>`
                 : `<div class="form-grid compact" style="margin-bottom:8px;">
                     <label class="field">Fenster / Tür offen
                       <select data-rb="${escapeHtml(room.id)}|window_action">${options(WINDOW_ACTIONS, b.window_action)}</select>
+                    </label>
+                    <label class="field">Verzögerung (Sekunden, 0 = sofort)
+                      <input type="number" min="0" max="3600" step="1" value="${Number(b.window_delay_seconds || 0)}" data-rb="${escapeHtml(room.id)}|window_delay_seconds" />
                     </label>
                   </div>`
             }
@@ -3709,6 +3722,7 @@ function bindSingleRoomModeEvents(panel, p, { onDirty = null, root = null } = {}
     "motion_daylight",
     "motion_off_action",
     "motion_dim_before_off",
+    "window_action",
     "switch_action",
     "motion_only_when_dark",
     "motion_lux_sensor",
@@ -4011,9 +4025,9 @@ function bindSingleRoomModeEvents(panel, p, { onDirty = null, root = null } = {}
       const [rid, eid, field] = el.dataset.mrw.split("|");
       const rs = settingsFor(rid);
       rs.window_overrides = rs.window_overrides || {};
-      const ov = { action: null, scene: null, ...(rs.window_overrides[eid] || {}) };
-      ov[field] = el.value || null;
-      if (!ov.action && !ov.scene) delete rs.window_overrides[eid];
+      const ov = { action: null, scene: null, delay_seconds: null, ...(rs.window_overrides[eid] || {}) };
+      ov[field] = field === "delay_seconds" ? (el.value === "" ? null : Number(el.value)) : el.value || null;
+      if (!ov.action && !ov.scene && ov.delay_seconds == null) delete rs.window_overrides[eid];
       else rs.window_overrides[eid] = ov;
       markDirty();
       if (field === "action") panel._render();

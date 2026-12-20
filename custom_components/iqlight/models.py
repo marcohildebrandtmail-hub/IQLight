@@ -260,6 +260,9 @@ class LightProfile:
             switch_pause_minutes=d.switch_pause_minutes if g_switch else b.switch_pause_minutes,
             switch_kelvin=d.switch_kelvin if g_switch else b.switch_kelvin,
             window_action=d.window_action if g_window else b.window_action,
+            window_delay_seconds=(
+                d.window_delay_seconds if g_window else b.window_delay_seconds
+            ),
         )
 
     def to_dict(self) -> dict[str, Any]:

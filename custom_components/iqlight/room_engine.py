@@ -131,6 +131,8 @@ class RoomEngine:
         )
         self.delivery.add_note_listener(self.record_delivery_note)
         self.states: dict[str, RoomRuntimeState] = {}
+        # Contacts opened but still within their delay: (room id, entity) -> cancel.
+        self._window_pending: dict[tuple[str, str], Callable[[], None]] = {}
 
     # ------------------------------------------------------------------ helpers
     def _default_call_later(
@@ -242,12 +244,22 @@ class RoomEngine:
             return override.action
         return active_mode.room_behavior(room.id).window_action
 
+    def window_delay_for(
+        self, room: Room, window_eid: str, mode: LightProfile | None = None
+    ) -> float:
+        active_mode = mode or self._get_mode()
+        override = active_mode.room_settings(room.id).window_overrides.get(window_eid)
+        if override is not None and override.delay_seconds is not None:
+            return override.delay_seconds
+        return active_mode.room_behavior(room.id).window_delay_seconds
+
     def blocking_windows_open(self, room: Room, mode: LightProfile | None = None) -> list[str]:
         active_mode = mode or self._get_mode()
         return [
             eid
             for eid in self.windows_open(room)
-            if self.window_action_for(room, eid, active_mode)
+            if (room.id, eid) not in self._window_pending
+            and self.window_action_for(room, eid, active_mode)
             in ("block_motion", "lights_off_and_block")
         ]
 
@@ -1219,6 +1231,25 @@ class RoomEngine:
         room = self._eff(room)
         if not self.is_enabled(room.id):
             return
+        key = (room.id, window)
+        if (cancel := self._window_pending.pop(key, None)) is not None:
+            cancel()
+        delay = self.window_delay_for(room, window)
+        if delay > 0:
+
+            async def _delayed() -> None:
+                self._window_pending.pop(key, None)
+                if self._is_on(window):
+                    await self._window_open_action(room, window)
+
+            self._window_pending[key] = self._call_later(delay, _delayed)
+            self._note(room, f"Fenster/Tür offen → reagiert nach {int(round(delay))} s")
+            return
+        await self._window_open_action(room, window)
+
+    async def _window_open_action(self, room: Room, window: str) -> None:
+        if not self.is_enabled(room.id):
+            return
         action = self.window_action_for(room, window)
         if action in ("lights_off", "lights_off_and_block"):
             for group in room.control_groups():
@@ -1259,6 +1290,9 @@ class RoomEngine:
         Motion sensors stay "on" while people are present, so without this the
         light would only come on after the sensor clears and triggers again.
         """
+        if window and (cancel := self._window_pending.pop((room.id, window), None)):
+            cancel()  # closed again within the delay: nothing happened, nothing to undo
+            return
         if not self.is_enabled(room.id):
             return
         mode = self._get_mode()
@@ -1604,6 +1638,9 @@ class RoomEngine:
         self._on_change()
 
     def stop(self) -> None:
+        for cancel in self._window_pending.values():
+            cancel()
+        self._window_pending.clear()
         self.delivery.stop()
         for rs in self.states.values():
             self._cancel_off(rs)
