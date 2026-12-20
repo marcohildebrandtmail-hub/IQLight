@@ -387,7 +387,7 @@ test("renderGlobalDefaultsForm hides switch pause minutes when motion is disable
   );
   assert.doesNotMatch(offHtml, /Bewegungsmelder danach pausieren/);
   assert.doesNotMatch(offHtml, /sun\.sun/);
-  assert.match(offHtml, /Sonnenuntergang bis Sonnenaufgang/);
+  assert.doesNotMatch(offHtml, /Sonnenuntergang bis Sonnenaufgang/);
 
   const onHtml = renderGlobalDefaultsForm(
     { motion_enabled: true, switch_action: "bright", switch_pause_minutes: 10, motion_max_lux: 500 },
@@ -465,4 +465,9 @@ test("global defaults offer the rooms' own lux sensor when none is set globally"
   assert.match(html, /2 Räume/);
   const set = renderGlobalDefaultsForm({ motion_enabled: true, motion_lux_sensor: "sensor.haus_lux" }, {}, rooms);
   assert.doesNotMatch(set, /data-adopt-lux/);
+});
+
+test("global brightness section is hidden while motion sensors are off", () => {
+  assert.doesNotMatch(renderGlobalDefaultsForm({ motion_enabled: false }, {}, []), /Helligkeit \(Global\)/);
+  assert.match(renderGlobalDefaultsForm({ motion_enabled: true }, {}, []), /Helligkeit \(Global\)/);
 });

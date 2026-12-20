@@ -1,4 +1,4 @@
-/* IQLight 0.11.0 · rooms tab and per-mode room rules · zero dependencies */
+/* IQLight 0.11.1 · rooms tab and per-mode room rules · zero dependencies */
 import {
   LIGHT_KIND_META,
   brightnessToPercent,
@@ -8,8 +8,8 @@ import {
   itemSwatchColor,
   percentToBrightness,
   roomKindMeta,
-} from "./iqlight-utils.js?v=0.11.0";
-import { formatCalibrationBadge } from "./iqlight-combined.js?v=0.11.0";
+} from "./iqlight-utils.js?v=0.11.1";
+import { formatCalibrationBadge } from "./iqlight-combined.js?v=0.11.1";
 
 const ROOM_CAL_KELVINS = [2700, 3500, 4000, 5000, 6500];
 
@@ -1794,6 +1794,10 @@ export function renderGlobalDefaultsForm(d, cat, rooms = []) {
       }
     </div>
 
+    ${
+      // Brightness only limits motion; without motion it has no effect.
+      d.motion_enabled
+        ? `
     <div class="sub-card">
       <div class="sub-card-title">
         <ha-icon icon="mdi:brightness-6" style="--mdc-icon-size:17px;"></ha-icon>
@@ -1836,7 +1840,9 @@ export function renderGlobalDefaultsForm(d, cat, rooms = []) {
             : ""
       }
       <label class="check-row" style="margin-top:6px;"><input type="checkbox" data-rb="default|motion_only_when_dark" ${d.motion_only_when_dark ? "checked" : ""} /> Nur bei Dunkelheit (Sonnenuntergang bis Sonnenaufgang)</label>
-    </div>
+    </div>`
+        : ""
+    }
 
     <div class="sub-card">
       <div class="sub-card-title">
