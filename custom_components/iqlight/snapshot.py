@@ -266,6 +266,30 @@ def _entity_platform(entity_id: str, ent_reg: er.EntityRegistry | None) -> str:
     return str(getattr(entry, "platform", "") or "").lower()
 
 
+def _integration_namer(hass: HomeAssistant):
+    """Return a cached lookup platform -> human integration name (e.g. "Z-Wave")."""
+    try:
+        from homeassistant.loader import async_get_loaded_integration
+    except ImportError:  # pragma: no cover - test stub without loader
+        async_get_loaded_integration = None
+    cache: dict[str, str] = {}
+
+    def name(platform: str) -> str:
+        if not platform:
+            return ""
+        if platform not in cache:
+            title = ""
+            if async_get_loaded_integration is not None:
+                try:
+                    title = str(async_get_loaded_integration(hass, platform).name or "")
+                except Exception:  # noqa: BLE001 - integration not loaded / unknown
+                    title = ""
+            cache[platform] = title or platform.replace("_", " ").title()
+        return cache[platform]
+
+    return name
+
+
 def _detect_light_kind(
     entity_id: str, state: State, ent_reg: er.EntityRegistry | None
 ) -> tuple[str, str]:
@@ -318,12 +342,15 @@ def build_catalog(
     buttons: list[dict[str, Any]] = []
     lux: list[dict[str, Any]] = []
 
+    integration_name = _integration_namer(hass)
+
     for st in sorted(hass.states.async_all(), key=lambda s: s.entity_id):
         eid = st.entity_id
         dom = entity_domain(eid)
         fn = str(st.attributes.get("friendly_name", eid))
         area_id = _resolve_area_id(eid, ent_reg, dev_reg)
         platform = _entity_platform(eid, ent_reg)
+        integration = integration_name(platform)
 
         if dom == "light":
             kind, plat = _detect_light_kind(eid, st, ent_reg)
@@ -339,6 +366,7 @@ def build_catalog(
                 "is_group": is_group,
                 "kind": kind,
                 "platform": plat,
+                "integration": integration,
                 "supported_color_modes": list(st.attributes.get("supported_color_modes") or []),
                 "effect_list": list(st.attributes.get("effect_list") or [])[:60],
             }
@@ -372,6 +400,7 @@ def build_catalog(
                     "area_id": area_id,
                     "kind": "wled_preset" if is_wled_preset else "scene_select",
                     "platform": platform,
+                    "integration": integration,
                 }
             )
         elif dom == "switch":
@@ -383,6 +412,7 @@ def build_catalog(
                     "area_id": area_id,
                     "kind": "switch",
                     "platform": platform,
+                    "integration": integration,
                     "secondary": True,
                 }
             )
@@ -391,7 +421,14 @@ def build_catalog(
 
         # Room building blocks (an entity may appear in several lists).
         device_class = str(st.attributes.get("device_class") or "")
-        entry = {"entity_id": eid, "name": fn, "area_id": area_id, "device_class": device_class}
+        entry = {
+            "entity_id": eid,
+            "name": fn,
+            "area_id": area_id,
+            "device_class": device_class,
+            "platform": platform,
+            "integration": integration,
+        }
         label_text = f"{eid} {fn}"
         if dom == "binary_sensor" and (
             device_class in MOTION_CLASSES

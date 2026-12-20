@@ -1,9 +1,9 @@
-/* IQLight 0.18.2 · combined CCT lights tab · zero dependencies */
+/* IQLight 0.19.0 · combined CCT lights tab · zero dependencies */
 import {
   brightnessToPercent,
   escapeHtml,
   itemSwatchColor,
-} from "./iqlight-utils.js?v=0.18.2";
+} from "./iqlight-utils.js?v=0.19.0";
 
 const CAL_TEST_KELVINS = [2700, 3500, 4000, 5000, 6500];
 
@@ -85,7 +85,7 @@ function channelOptionsHtml(cat, selectedEid, areaId) {
     .map((l) => {
       const star = areaId && l.area_id === areaId ? "★ " : "";
       const dim = isChannelCandidate(l) ? "" : " [Farbe/An-Aus]";
-      return `<option value="${escapeHtml(l.entity_id)}" ${selectedEid === l.entity_id ? "selected" : ""}>${star}${escapeHtml(l.name)}${dim} (${escapeHtml(l.entity_id)})</option>`;
+      return `<option value="${escapeHtml(l.entity_id)}" ${selectedEid === l.entity_id ? "selected" : ""}>${star}${escapeHtml(l.name)}${l.integration ? ` · ${escapeHtml(l.integration)}` : ""}${dim} (${escapeHtml(l.entity_id)})</option>`;
     })
     .join("");
   const missing =
