@@ -90,6 +90,8 @@ class RoomRuntimeState:
     last_switch_press: dict[str, float] = field(default_factory=dict)
     # Tagesverlauf values last sent to this group (brightness %, kelvin, phase id).
     daylight_sent: tuple[int, int, str] | None = None
+    # Hue-like warning before "no motion → off": brightness of each light before dimming.
+    dim_restore: dict[str, int] | None = None
     last_event: str = ""
     last_event_at: float | None = None
     off_cancel: Callable[[], None] | None = field(default=None, repr=False)
@@ -703,8 +705,15 @@ class RoomEngine:
         groups = room.control_groups()
         ready = []
         for group in groups:
-            if sensor in group.motion_sensors and self._prepare_motion(group, sensor):
+            if sensor not in group.motion_sensors:
+                continue
+            if self._prepare_motion(group, sensor):
                 ready.append(group)
+            else:
+                rs = self._control(group)
+                if rs.dim_restore and rs.auto_on and rs.off_cancel is None:
+                    # Motion accepted during the dim warning (timer was cancelled).
+                    await self._undim(group)
         if not ready:
             return
         mode = self._get_mode()
@@ -870,11 +879,31 @@ class RoomEngine:
                 or self.is_paused(self._scope(room))
                 or self.motion_active(room)
             ):
+                if rs.auto_on and self.is_enabled(room.id):
+                    await self._undim(room)
+                else:
+                    rs.dim_restore = None
                 return
             mode = self._get_mode()
             default_action, default_scene = self._effective_motion_off(room, mode)
             off_action = rs.active_off_action or default_action
             off_scene = rs.active_off_scene if rs.active_off_action == "scene" else default_scene
+            behavior = mode.room_behavior(room.id)
+            if (
+                off_action == "off"
+                and behavior.motion_dim_before_off
+                and rs.dim_restore is None
+                and await self._dim_warning(room, behavior.motion_dim_percent)
+            ):
+                seconds = behavior.motion_dim_seconds
+                rs.off_cancel = self._call_later(seconds, _off)
+                rs.off_at = self._now() + seconds
+                self._note(
+                    room,
+                    f"Keine Bewegung mehr → abgedunkelt, aus in {int(round(seconds))} s",
+                )
+                return
+            rs.dim_restore = None
             rs.auto_on = False
             rs.active_off_minutes = None
             rs.active_off_action = None
@@ -906,6 +935,47 @@ class RoomEngine:
 
         rs.off_cancel = self._call_later(minutes * 60.0, _off)
         rs.off_at = self._now() + minutes * 60.0
+
+    async def _dim_warning(self, room: Room, percent: int) -> bool:
+        """Dim the room's lights by `percent` (like Hue) and remember their brightness."""
+        restore: dict[str, int] = {}
+        targets: list[tuple[str, int]] = []
+        for eid in room.lights:
+            if not eid.startswith("light."):
+                continue
+            st = self.hass.states.get(eid)
+            if _state(st) != "on":
+                continue
+            try:
+                bri = int((getattr(st, "attributes", None) or {}).get("brightness") or 0)
+            except (TypeError, ValueError):
+                continue
+            if bri <= 0:
+                continue
+            restore[eid] = bri
+            targets.append((eid, max(1, int(round(bri * (100 - percent) / 100.0)))))
+        if not targets:
+            return False
+        rs = self._control(room)
+        rs.dim_restore = restore
+        for eid, bri in targets:
+            await self._call(
+                "light", "turn_on", {"entity_id": eid, "brightness": bri, "transition": 1.0}
+            )
+        return True
+
+    async def _undim(self, room: Room) -> None:
+        """Motion during the dim warning: back to the brightness from before."""
+        rs = self._control(room)
+        restore, rs.dim_restore = rs.dim_restore, None
+        if not restore:
+            return
+        for eid, bri in restore.items():
+            if _state(self.hass.states.get(eid)) == "on":
+                await self._call(
+                    "light", "turn_on", {"entity_id": eid, "brightness": bri, "transition": 0.5}
+                )
+        self._note(room, "Bewegung → wieder hell")
 
     async def async_switch_pressed(self, room: Room, switch: str) -> None:
         room = self._eff(room)
@@ -966,6 +1036,7 @@ class RoomEngine:
         for group in groups:
             state = self._control(group)
             self._cancel_off(state)
+            state.dim_restore = None
             state.auto_on = False
             state.switch_on = not turn_off and action != "restore"
             state.mode_on = action == "restore" and settings.on_activate in ("scene", "items")
@@ -1265,6 +1336,7 @@ class RoomEngine:
                     rs is None
                     or not rs.auto_on
                     or rs.switch_on
+                    or rs.dim_restore
                     or not self.lights_on(g)
                     or self.is_paused(self._scope(g))
                 ):

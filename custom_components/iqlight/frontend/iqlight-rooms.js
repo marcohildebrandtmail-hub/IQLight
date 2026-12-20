@@ -1,4 +1,4 @@
-/* IQLight 0.23.0 · rooms tab and per-mode room rules · zero dependencies */
+/* IQLight 0.24.0 · rooms tab and per-mode room rules · zero dependencies */
 import {
   LIGHT_KIND_META,
   brightnessToPercent,
@@ -8,8 +8,8 @@ import {
   itemSwatchColor,
   percentToBrightness,
   roomKindMeta,
-} from "./iqlight-utils.js?v=0.23.0";
-import { formatCalibrationBadge } from "./iqlight-combined.js?v=0.23.0";
+} from "./iqlight-utils.js?v=0.24.0";
+import { formatCalibrationBadge } from "./iqlight-combined.js?v=0.24.0";
 
 const ROOM_CAL_KELVINS = [2700, 3500, 4000, 5000, 6500];
 
@@ -233,6 +233,9 @@ export const DEFAULT_BEHAVIOR = {
   motion_time_from: null,
   motion_time_to: null,
   motion_daylight: false,
+  motion_dim_before_off: false,
+  motion_dim_percent: 50,
+  motion_dim_seconds: 30,
   switch_action: "bright",
   switch_brightness_pct: 100,
   switch_pause_minutes: 10,
@@ -248,6 +251,9 @@ const CATEGORY_FIELDS = {
     "motion_time_from",
     "motion_time_to",
     "motion_daylight",
+    "motion_dim_before_off",
+    "motion_dim_percent",
+    "motion_dim_seconds",
   ],
   use_global_brightness: ["motion_lux_sensor", "motion_max_lux", "motion_only_when_dark"],
   use_global_switch: ["switch_action", "switch_brightness_pct", "switch_pause_minutes", "switch_kelvin"],
@@ -277,6 +283,9 @@ export function effectiveRoomBehavior(defaults, rs) {
     motion_time_from: rs?.motion_time_from ? rs.motion_time_from : gMotion ? d.motion_time_from : null,
     motion_time_to: rs?.motion_time_from ? rs.motion_time_to : gMotion ? d.motion_time_to : null,
     motion_daylight: Boolean(gMotion ? d.motion_daylight : b.motion_daylight),
+    motion_dim_before_off: Boolean(gMotion ? d.motion_dim_before_off : b.motion_dim_before_off),
+    motion_dim_percent: gMotion ? d.motion_dim_percent : b.motion_dim_percent,
+    motion_dim_seconds: gMotion ? d.motion_dim_seconds : b.motion_dim_seconds,
     switch_action: gSwitch ? d.switch_action : b.switch_action,
     switch_brightness_pct: gSwitch ? d.switch_brightness_pct : b.switch_brightness_pct,
     switch_pause_minutes: gSwitch ? d.switch_pause_minutes : b.switch_pause_minutes,
@@ -642,7 +651,7 @@ export function behaviorSummary(behavior) {
     else if (b.motion_off_minutes <= 0) offLabel = "bleibt an";
     else if (offAction === "scene") offLabel = `Szene nach ${b.motion_off_minutes} min`;
     else if (offAction === "restore") offLabel = `Modus-Licht nach ${b.motion_off_minutes} min`;
-    else offLabel = `aus nach ${b.motion_off_minutes} min`;
+    else offLabel = `aus nach ${b.motion_off_minutes} min${b.motion_dim_before_off ? " (vorher abdunkeln)" : ""}`;
     const extras = [offLabel];
     if (b.motion_only_when_dark) extras.push("nur dunkel");
     if (b.motion_time_from && b.motion_time_to) {
@@ -2398,6 +2407,7 @@ export function renderGlobalDefaultsForm(d, cat, rooms = []) {
                     </label>`
                   : ""
               }
+              ${renderDimBeforeOff("default", { ...d, motion_off_action: offAction })}
               <label class="field">Zeitfenster von (optional)
                 <input type="time" value="${escapeHtml(d.motion_time_from || "")}" data-rb="default|motion_time_from" />
               </label>
@@ -2910,6 +2920,7 @@ export function renderSingleRoomModeBody(profile, room, cat, openSubPanels = nul
                                 </label>`
                               : ""
                           }
+                          ${renderDimBeforeOff(room.id, { ...b, motion_off_action: effOffAction })}
 `
                         : ""
                     }
@@ -3360,12 +3371,37 @@ export function renderSwitchKelvinOverride(roomId, eid, kelvin, roomKelvin) {
     </div>`;
 }
 
+/** Hue-like warning: dim first, then off (only for "Licht aus" with a delay). */
+export function renderDimBeforeOff(scope, b) {
+  if ((b.motion_off_action || "off") !== "off" || !(b.motion_off_minutes > 0)) return "";
+  const sc = escapeHtml(scope);
+  return `<div class="dim-before-off" style="grid-column:1/-1;">
+    <label class="check-row"><input type="checkbox" data-rb="${sc}|motion_dim_before_off" ${b.motion_dim_before_off ? "checked" : ""} />
+      Wie Hue: vor dem Ausschalten erst abdunkeln (Bewegung macht wieder hell)</label>
+    ${b.motion_dim_before_off
+      ? `<div class="form-grid compact" style="margin-top:6px;">
+          <label class="field">Abdunkeln um (%)
+            <input type="number" min="10" max="90" step="5" value="${Number(b.motion_dim_percent ?? 50)}" data-rb="${sc}|motion_dim_percent" />
+          </label>
+          <label class="field">Dann aus nach (Sekunden)
+            <input type="number" min="5" max="600" step="5" value="${Number(b.motion_dim_seconds ?? 30)}" data-rb="${sc}|motion_dim_seconds" />
+          </label>
+        </div>`
+      : ""}
+  </div>`;
+}
+
 function parseBehaviorValue(field, el) {
   if (field === "switch_kelvin") {
     if (el.type === "checkbox") return el.checked ? KELVIN_NORMAL : null;
     return el.value === "" ? null : Number(el.value);
   }
-  if (field === "motion_enabled" || field === "motion_only_when_dark" || field === "motion_daylight") {
+  if (
+    field === "motion_enabled" ||
+    field === "motion_only_when_dark" ||
+    field === "motion_daylight" ||
+    field === "motion_dim_before_off"
+  ) {
     return el.checked;
   }
   if (field === "switch_action" || field === "window_action" || field === "motion_off_action") {
@@ -3417,6 +3453,7 @@ function bindSingleRoomModeEvents(panel, p, { onDirty = null, root = null } = {}
     "motion_enabled",
     "motion_daylight",
     "motion_off_action",
+    "motion_dim_before_off",
     "switch_action",
     "motion_only_when_dark",
     "motion_lux_sensor",

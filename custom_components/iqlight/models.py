@@ -250,6 +250,11 @@ class LightProfile:
                 else (d.motion_time_to if g_motion else None)
             ),
             motion_daylight=d.motion_daylight if g_motion else b.motion_daylight,
+            motion_dim_before_off=(
+                d.motion_dim_before_off if g_motion else b.motion_dim_before_off
+            ),
+            motion_dim_percent=d.motion_dim_percent if g_motion else b.motion_dim_percent,
+            motion_dim_seconds=d.motion_dim_seconds if g_motion else b.motion_dim_seconds,
             switch_action=d.switch_action if g_switch else b.switch_action,
             switch_brightness_pct=d.switch_brightness_pct if g_switch else b.switch_brightness_pct,
             switch_pause_minutes=d.switch_pause_minutes if g_switch else b.switch_pause_minutes,

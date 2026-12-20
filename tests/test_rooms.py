@@ -41,8 +41,13 @@ class FakeServices:
         # Mirror light/switch on/off so the engine sees the result.
         if domain in ("light", "switch") and service in ("turn_on", "turn_off"):
             ids = data["entity_id"]
+            attrs: dict[str, Any] = {}
+            if service == "turn_on" and "brightness" in data:
+                attrs["brightness"] = data["brightness"]
+            elif service == "turn_on" and "brightness_pct" in data:
+                attrs["brightness"] = round(data["brightness_pct"] * 255 / 100)
             for eid in ids if isinstance(ids, list) else [ids]:
-                self._states.set(eid, "on" if service == "turn_on" else "off")
+                self._states.set(eid, "on" if service == "turn_on" else "off", **attrs)
 
 
 class FakeHass:
@@ -713,6 +718,47 @@ class EngineTests(unittest.TestCase):
         self.assertEqual(again.motion_targets, rs.motion_targets)
         rs.replace_lights({"light.kueche"}, "light.kombi")
         self.assertEqual(rs.switch_targets, {"event.kueche_taster": ["light.kombi"]})
+
+    def test_hue_like_dim_before_off_and_motion_restores(self) -> None:
+        cfg, room = _config_with_room()
+        d = cfg.profiles["normal"].room_defaults
+        d.motion_daylight = False
+        d.motion_off_minutes = 5
+        d.motion_dim_before_off = True
+        d.motion_dim_percent = 50
+        d.motion_dim_seconds = 30
+        h = Harness(cfg)
+
+        async def go():
+            await h.change("binary_sensor.kueche_bewegung", "on")
+            h.hass.states.set("light.kueche", "on", brightness=200)
+            await h.change("binary_sensor.kueche_bewegung", "off")
+            await h.clock.advance(5 * 60 + 1)
+            st = h.hass.states.get("light.kueche")
+            self.assertEqual((st.state, st.attributes["brightness"]), ("on", 100))
+            # Motion during the warning: back to the old brightness.
+            await h.change("binary_sensor.kueche_bewegung", "on")
+            self.assertEqual(h.hass.states.get("light.kueche").attributes["brightness"], 200)
+            # Nobody comes: dim, then off after 30 s.
+            await h.change("binary_sensor.kueche_bewegung", "off")
+            await h.clock.advance(5 * 60 + 1)
+            self.assertEqual(h.hass.states.get("light.kueche").attributes["brightness"], 100)
+            await h.clock.advance(31)
+            self.assertEqual(h.hass.states.get("light.kueche").state, "off")
+
+        run(go())
+
+    def test_dim_before_off_roundtrip_and_global(self) -> None:
+        b = room_models.RoomBehavior.from_dict(
+            {"motion_dim_before_off": True, "motion_dim_percent": 99, "motion_dim_seconds": 2}
+        )
+        self.assertEqual((b.motion_dim_before_off, b.motion_dim_percent), (True, 90))
+        self.assertEqual(b.motion_dim_seconds, 5.0)
+        again = room_models.RoomBehavior.from_dict(b.to_dict())
+        self.assertEqual(again.motion_dim_percent, 90)
+        cfg, room = _config_with_room()
+        cfg.profiles["normal"].room_defaults.motion_dim_before_off = True
+        self.assertTrue(cfg.profiles["normal"].room_behavior(room.id).motion_dim_before_off)
 
     def test_window_blocks_motion_or_turns_off(self) -> None:
         cfg, room = _config_with_room()

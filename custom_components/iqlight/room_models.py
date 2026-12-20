@@ -332,6 +332,10 @@ class RoomBehavior:
     motion_time_from: str | None = None
     motion_time_to: str | None = None
     motion_daylight: bool = False  # lights follow the global Tagesverlauf on motion
+    # Like Hue: before "no motion → off", dim by this % and wait; motion brings it back.
+    motion_dim_before_off: bool = False
+    motion_dim_percent: int = 50
+    motion_dim_seconds: float = 30.0
     switch_action: str = "bright"
     switch_brightness_pct: int = 100
     switch_pause_minutes: float = 10.0  # motion paused after a switch press
@@ -349,6 +353,9 @@ class RoomBehavior:
             "motion_time_from": self.motion_time_from,
             "motion_time_to": self.motion_time_to,
             "motion_daylight": self.motion_daylight,
+            "motion_dim_before_off": self.motion_dim_before_off,
+            "motion_dim_percent": self.motion_dim_percent,
+            "motion_dim_seconds": self.motion_dim_seconds,
             "switch_action": self.switch_action,
             "switch_brightness_pct": self.switch_brightness_pct,
             "switch_pause_minutes": self.switch_pause_minutes,
@@ -411,6 +418,23 @@ class RoomBehavior:
             motion_time_from=time_from,
             motion_time_to=time_to,
             motion_daylight=bool(raw.get("motion_daylight", base.motion_daylight)),
+            motion_dim_before_off=bool(
+                raw.get("motion_dim_before_off", base.motion_dim_before_off)
+            ),
+            motion_dim_percent=int(
+                _float(
+                    raw.get("motion_dim_percent", base.motion_dim_percent),
+                    base.motion_dim_percent,
+                    10.0,
+                    90.0,
+                )
+            ),
+            motion_dim_seconds=_float(
+                raw.get("motion_dim_seconds", base.motion_dim_seconds),
+                base.motion_dim_seconds,
+                5.0,
+                600.0,
+            ),
             switch_action=_choice(raw.get("switch_action"), SWITCH_ACTIONS, base.switch_action),
             switch_brightness_pct=max(1, min(100, bri)),
             switch_pause_minutes=_float(
@@ -431,6 +455,9 @@ MOTION_CATEGORY_FIELDS = (
     "motion_time_from",
     "motion_time_to",
     "motion_daylight",
+    "motion_dim_before_off",
+    "motion_dim_percent",
+    "motion_dim_seconds",
 )
 SWITCH_CATEGORY_FIELDS = (
     "switch_action",
