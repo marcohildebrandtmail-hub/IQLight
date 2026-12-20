@@ -1559,6 +1559,82 @@ class LightAssignmentTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(h.hass.services.calls[-1][2]["entity_id"], [self.right])
         self.assertEqual(h.services().count(("scene", "turn_on")), 1)
 
+    async def test_hue_scene_fits_matching_hue_group_and_blocks_other_group(self) -> None:
+        h = self.h
+        profile = self.cfg.profiles["normal"]
+        profile.rooms[self.room.id] = room_models.ModeRoomSettings(
+            motion_scene="scene.hue_ceiling",
+            motion_off_scene="scene.hue_ceiling_dim",
+            switch_scene="scene.hue_ceiling",
+        )
+        profile.room_defaults.motion_off_action = "scene"
+        profile.room_defaults.switch_action = "scene"
+        h.hass.states.set(
+            self.ceiling,
+            "off",
+            is_hue_group=True,
+            friendly_name="Haus Vorne",
+            entity_id=["light.bulb_1", "light.bulb_2"],
+        )
+        h.hass.states.set(
+            self.right,
+            "off",
+            is_hue_group=True,
+            friendly_name="Vorne Eingangstür",
+            entity_id=["light.bulb_3"],
+        )
+        h.hass.states.set(
+            "scene.hue_ceiling",
+            "2026-12-20",
+            group_name="Haus Vorne",
+            group_type="zone",
+            friendly_name="Haus Vorne Hell",
+        )
+        h.hass.states.set(
+            "scene.hue_ceiling_dim",
+            "2026-12-20",
+            group_name="Haus Vorne",
+            group_type="zone",
+            friendly_name="Haus Vorne Gedimmt",
+        )
+        # Sensor A controls self.ceiling ("Haus Vorne") -> Hue motion & motion-off scenes fire!
+        await h.change(self.a, "on")
+        self.assertEqual(
+            h.hass.services.calls,
+            [("scene", "turn_on", {"entity_id": "scene.hue_ceiling"})],
+        )
+        await h.change(self.a, "off")
+        await h.clock.advance(300)
+        self.assertIn(
+            ("scene", "turn_on", {"entity_id": "scene.hue_ceiling_dim"}),
+            h.hass.services.calls,
+        )
+
+        # Switch two controls self.right ("Vorne Eingangstür") -> Hue scene for Haus Vorne
+        # MUST NOT leak onto another selection; falls back to direct light control.
+        h.hass.services.calls.clear()
+        await h.change(self.two, "press")
+        self.assertEqual(h.hass.services.calls[-1][2]["entity_id"], [self.right])
+        self.assertEqual(h.services().count(("scene", "turn_on")), 0)
+
+    async def test_standard_scene_with_group_member_bulbs_fits_parent_group(self) -> None:
+        h = self.h
+        profile = self.cfg.profiles["normal"]
+        profile.rooms[self.room.id] = room_models.ModeRoomSettings(motion_scene="scene.bulbs")
+        h.hass.states.set(
+            self.ceiling,
+            "off",
+            is_hue_group=True,
+            friendly_name="Decke",
+            entity_id=["light.bulb_a", "light.bulb_b"],
+        )
+        h.hass.states.set("scene.bulbs", "2026-12-20", entity_id=["light.bulb_a", "light.bulb_b"])
+        await h.change(self.a, "on")
+        self.assertEqual(
+            h.hass.services.calls,
+            [("scene", "turn_on", {"entity_id": "scene.bulbs"})],
+        )
+
     async def test_full_pause_and_reset_include_every_group(self) -> None:
         h = self.h
         h.engine.pause(self.room, 5)

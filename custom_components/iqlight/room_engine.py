@@ -437,15 +437,57 @@ class RoomEngine:
             action = "off"
         return action, off_scene
 
+    def _expanded_light_set(self, lights: list[str]) -> set[str]:
+        """Include both selected light entities and members of any selected light groups."""
+        allowed = set(lights)
+        for eid in lights:
+            st = self.hass.states.get(eid)
+            members = (getattr(st, "attributes", None) or {}).get("entity_id")
+            if isinstance(members, (list, tuple)):
+                allowed.update(m for m in members if isinstance(m, str))
+        return allowed
+
     def _scene_fits(self, lights: list[str], scene: str) -> bool:
         """HA scenes are atomic. Never fire an unknown or wider scene for a subset."""
         state = self.hass.states.get(scene)
-        members = (getattr(state, "attributes", None) or {}).get("entity_id")
-        return bool(
-            isinstance(members, (list, tuple))
-            and members
-            and all(e in lights for e in members)
-        )
+        attrs = getattr(state, "attributes", None) or {}
+        allowed = self._expanded_light_set(lights)
+        members = attrs.get("entity_id")
+        if isinstance(members, (list, tuple)) and members:
+            return all(e in allowed for e in members)
+        # Philips Hue scenes omit `entity_id` and expose `group_name` matching their
+        # Hue room/zone light entity (`is_hue_group: True`).
+        group_name = attrs.get("group_name")
+        if isinstance(group_name, str) and group_name.strip():
+            target_name = group_name.strip().lower()
+            for eid in lights:
+                st = self.hass.states.get(eid)
+                la = getattr(st, "attributes", None) or {}
+                fname = la.get("friendly_name")
+                if (
+                    la.get("is_hue_group")
+                    and isinstance(fname, str)
+                    and fname.strip().lower() == target_name
+                ):
+                    return True
+            async_all = getattr(self.hass.states, "async_all", None)
+            if callable(async_all):
+                for st in async_all():
+                    if not str(getattr(st, "entity_id", "")).startswith("light."):
+                        continue
+                    la = getattr(st, "attributes", None) or {}
+                    fname = la.get("friendly_name")
+                    grp_members = la.get("entity_id")
+                    if (
+                        la.get("is_hue_group")
+                        and isinstance(fname, str)
+                        and fname.strip().lower() == target_name
+                        and isinstance(grp_members, (list, tuple))
+                        and grp_members
+                        and all(m in allowed for m in grp_members)
+                    ):
+                        return True
+        return False
 
     async def _input_scene(
         self, room: Room, groups: list[Room], scene: str, source: str, *, unrestricted: bool
