@@ -515,6 +515,22 @@ class EngineTests(unittest.TestCase):
 
         run(go())
 
+    def test_switch_kelvin_on_switch_on(self) -> None:
+        cfg, room = _config_with_room()
+        cfg.profiles["normal"].room_defaults.switch_kelvin = 4000
+        h = Harness(cfg)
+
+        async def go():
+            await h.change("event.kueche_taster", "t1")
+            call = h.hass.services.calls[0]
+            self.assertEqual(call[1], "turn_on")
+            self.assertEqual(call[2]["color_temp_kelvin"], 4000)
+            self.assertEqual(call[2]["brightness_pct"], 100)
+
+        run(go())
+        again = models.LightProfile.from_dict(cfg.profiles["normal"].to_dict())
+        self.assertEqual(again.room_defaults.switch_kelvin, 4000)
+
     def test_switch_instant_has_no_fade(self) -> None:
         cfg, room = _config_with_room()
         cfg.profiles["normal"].room_defaults.switch_action = "instant"

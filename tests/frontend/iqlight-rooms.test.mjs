@@ -13,6 +13,7 @@ import {
   hasActiveWindowOverride,
   renderGlobalDefaultsForm,
   roomLuxSensors,
+  kelvinLabel,
   renderSingleRoomModeBody,
   slotOptions,
 } from "../../custom_components/iqlight/frontend/iqlight-rooms.js";
@@ -470,4 +471,15 @@ test("global defaults offer the rooms' own lux sensor when none is set globally"
 test("global brightness section is hidden while motion sensors are off", () => {
   assert.doesNotMatch(renderGlobalDefaultsForm({ motion_enabled: false }, {}, []), /Helligkeit \(Global\)/);
   assert.match(renderGlobalDefaultsForm({ motion_enabled: true }, {}, []), /Helligkeit \(Global\)/);
+});
+
+test("switch colour temperature slider with Normalweiß mark", () => {
+  const off = renderGlobalDefaultsForm({ motion_enabled: false, switch_action: "toggle", switch_kelvin: null }, {}, []);
+  assert.match(off, /Farbtemperatur beim Einschalten festlegen/);
+  assert.doesNotMatch(off, /type="range"/);
+  const on = renderGlobalDefaultsForm({ motion_enabled: false, switch_action: "instant", switch_kelvin: 4000 }, {}, []);
+  assert.match(on, /type="range"[^>]*value="4000"/);
+  assert.match(on, /Normalweiß/);
+  assert.equal(kelvinLabel(2700), "Warmweiß 2700 K");
+  assert.equal(kelvinLabel(6000), "Kaltweiß 6000 K");
 });

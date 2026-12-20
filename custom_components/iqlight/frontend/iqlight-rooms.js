@@ -229,6 +229,7 @@ export const DEFAULT_BEHAVIOR = {
   switch_action: "bright",
   switch_brightness_pct: 100,
   switch_pause_minutes: 10,
+  switch_kelvin: null,
   window_action: "normal",
 };
 
@@ -241,7 +242,7 @@ const CATEGORY_FIELDS = {
     "motion_time_to",
   ],
   use_global_brightness: ["motion_lux_sensor", "motion_max_lux", "motion_only_when_dark"],
-  use_global_switch: ["switch_action", "switch_brightness_pct", "switch_pause_minutes"],
+  use_global_switch: ["switch_action", "switch_brightness_pct", "switch_pause_minutes", "switch_kelvin"],
   use_global_window: ["window_action"],
 };
 
@@ -270,6 +271,7 @@ export function effectiveRoomBehavior(defaults, rs) {
     switch_action: gSwitch ? d.switch_action : b.switch_action,
     switch_brightness_pct: gSwitch ? d.switch_brightness_pct : b.switch_brightness_pct,
     switch_pause_minutes: gSwitch ? d.switch_pause_minutes : b.switch_pause_minutes,
+    switch_kelvin: gSwitch ? d.switch_kelvin : b.switch_kelvin,
     window_action: gWindow ? d.window_action : b.window_action,
   };
 }
@@ -1274,6 +1276,7 @@ export function bindRoomsTab(panel) {
   );
 
   bindAdoptLux(r.getElementById("rg-form"));
+  bindKelvinPresets(r.getElementById("rg-form"));
   const rgForm = r.getElementById("rg-form");
   if (panel._roomsGlobalOpen && panel._roomsGlobalDraft && rgForm) {
     const rerenderOnChange = new Set([
@@ -1283,6 +1286,7 @@ export function bindRoomsTab(panel) {
       "motion_only_when_dark",
       "motion_lux_sensor",
       "motion_max_lux",
+      "switch_kelvin",
     ]);
     rgForm.querySelectorAll("[data-rb]").forEach((el) => {
       const applyGlobalField = (shouldRerender) => {
@@ -1858,7 +1862,8 @@ export function renderGlobalDefaultsForm(d, cat, rooms = []) {
           ["bright", "toggle", "instant"].includes(d.switch_action)
             ? `<label class="field">Helligkeit beim Einschalten (%)
                 <input type="number" min="1" max="100" step="1" value="${d.switch_brightness_pct}" data-rb="default|switch_brightness_pct" />
-              </label>`
+              </label>
+              ${renderKelvinField("default", d.switch_kelvin)}`
             : ""
         }
         ${
@@ -1945,6 +1950,7 @@ export function renderSingleRoomModeBody(profile, room, cat, openSubPanels = nul
   const globalSwitchParts = [switchActionShort(defaults.switch_action)];
   if (["bright", "toggle", "instant"].includes(defaults.switch_action)) {
     globalSwitchParts.push(`${defaults.switch_brightness_pct} %`);
+    if (defaults.switch_kelvin) globalSwitchParts.push(kelvinLabel(defaults.switch_kelvin));
   }
   if (defaults.motion_enabled && defaults.switch_action !== "ignore" && defaults.switch_pause_minutes > 0) {
     globalSwitchParts.push(`Pause ${defaults.switch_pause_minutes} min`);
@@ -2364,7 +2370,8 @@ export function renderSingleRoomModeBody(profile, room, cat, openSubPanels = nul
                       ["bright", "toggle", "instant"].includes(b.switch_action)
                         ? `<label class="field">Helligkeit beim Einschalten (%)
                             <input type="number" min="1" max="100" step="1" value="${b.switch_brightness_pct}" data-rb="${escapeHtml(room.id)}|switch_brightness_pct" />
-                          </label>`
+                          </label>
+                          ${renderKelvinField(room.id, b.switch_kelvin)}`
                         : ""
                     }
                     ${
@@ -2610,6 +2617,22 @@ function renderRoomItems(room, rs, cat) {
     </div>`;
 }
 
+/** Warm/Normal/Kalt shortcuts: move the slider and fire its change event. */
+function bindKelvinPresets(root) {
+  if (!root) return;
+  root.querySelectorAll("[data-kelvin-set]").forEach((btn) =>
+    btn.addEventListener("click", () => {
+      const [scope, k] = btn.dataset.kelvinSet.split("|");
+      const range = [...root.querySelectorAll('input[type="range"][data-rb]')].find(
+        (el) => el.dataset.rb === `${scope}|switch_kelvin`
+      );
+      if (!range) return;
+      range.value = k;
+      range.dispatchEvent(new Event("change"));
+    })
+  );
+}
+
 /** "Als globalen Sensor übernehmen": pick it in the global sensor dropdown. */
 function bindAdoptLux(root) {
   if (!root) return;
@@ -2626,7 +2649,50 @@ function bindAdoptLux(root) {
   );
 }
 
+export const KELVIN_MIN = 2200;
+export const KELVIN_MAX = 6500;
+export const KELVIN_NORMAL = 4000;
+
+export function kelvinLabel(k) {
+  if (!k) return "Farbe unverändert";
+  const name = k < 3300 ? "Warmweiß" : k <= 4700 ? "Normalweiß" : "Kaltweiß";
+  return `${name} ${k} K`;
+}
+
+/** Colour temperature on switch-on: warm ↔ cold slider with a Normalweiß mark. */
+export function renderKelvinField(scope, kelvin) {
+  const s = escapeHtml(scope);
+  const on = kelvin != null;
+  const val = on ? kelvin : KELVIN_NORMAL;
+  const pos = ((KELVIN_NORMAL - KELVIN_MIN) / (KELVIN_MAX - KELVIN_MIN)) * 100;
+  return `<div class="field kelvin-field" style="grid-column:1 / -1;">
+      <label class="check-row" style="margin:0;"><input type="checkbox" data-rb="${s}|switch_kelvin" ${on ? "checked" : ""} /> Farbtemperatur beim Einschalten festlegen</label>
+      ${
+        on
+          ? `<div style="font-size:12px;font-weight:700;margin-top:4px;">${escapeHtml(kelvinLabel(val))}</div>
+             <input type="range" class="kelvin-range" min="${KELVIN_MIN}" max="${KELVIN_MAX}" step="100" value="${val}" list="kelvin-marks" data-rb="${s}|switch_kelvin"
+               style="width:100%;margin:6px 0 0;-webkit-appearance:none;appearance:none;height:14px;border-radius:999px;border:1px solid rgba(128,128,128,0.35);background:linear-gradient(90deg,#ffa94d 0%,#ffe9c7 ${pos.toFixed(1)}%,#f8fbff ${pos.toFixed(1)}%,#bcd7ff 100%);" />
+             <datalist id="kelvin-marks"><option value="${KELVIN_NORMAL}"></option></datalist>
+             <div style="position:relative;height:30px;font-size:11px;color:var(--secondary-text-color,#9ca3af);">
+               <span style="position:absolute;left:0;">Warmweiß</span>
+               <span style="position:absolute;left:${pos.toFixed(1)}%;transform:translateX(-50%);text-align:center;white-space:nowrap;"><span style="display:block;width:2px;height:8px;margin:0 auto 1px;background:currentColor;"></span><b>Normalweiß</b></span>
+               <span style="position:absolute;right:0;">Kaltweiß</span>
+             </div>
+             <div style="display:flex;gap:6px;flex-wrap:wrap;">
+               <button type="button" class="btn btn-sm" data-kelvin-set="${s}|2700">Warm 2700 K</button>
+               <button type="button" class="btn btn-sm" data-kelvin-set="${s}|${KELVIN_NORMAL}">Normal ${KELVIN_NORMAL} K</button>
+               <button type="button" class="btn btn-sm" data-kelvin-set="${s}|6000">Kalt 6000 K</button>
+             </div>`
+          : `<div class="item-meta">Aus: die Lampen behalten ihre letzte Farbe.</div>`
+      }
+    </div>`;
+}
+
 function parseBehaviorValue(field, el) {
+  if (field === "switch_kelvin") {
+    if (el.type === "checkbox") return el.checked ? KELVIN_NORMAL : null;
+    return el.value === "" ? null : Number(el.value);
+  }
   if (field === "motion_enabled" || field === "motion_only_when_dark") return el.checked;
   if (field === "switch_action" || field === "window_action" || field === "motion_off_action") {
     return el.value;
@@ -2661,6 +2727,7 @@ function bindSingleRoomModeEvents(panel, p, { onDirty = null, root = null } = {}
     "switch_action",
     "motion_only_when_dark",
     "motion_lux_sensor",
+    "switch_kelvin",
   ]);
 
   const syncUseDefaults = (rs) => {
@@ -2686,6 +2753,7 @@ function bindSingleRoomModeEvents(panel, p, { onDirty = null, root = null } = {}
   };
 
   bindAdoptLux(r.querySelector("#global-defaults"));
+  bindKelvinPresets(r);
   r.querySelectorAll("[data-rb]").forEach((el) => {
     const apply = (shouldRerender) => {
       const [scope, field] = el.dataset.rb.split("|");

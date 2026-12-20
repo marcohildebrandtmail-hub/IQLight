@@ -109,6 +109,22 @@ const PANEL_CSS = `
 .room-card {
   scroll-margin-top: 72px;
 }
+.kelvin-range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: #fff;
+  border: 2px solid var(--primary-color, #3b82f6);
+  box-shadow: 0 1px 4px rgba(0,0,0,0.35);
+}
+.kelvin-range::-moz-range-thumb {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: #fff;
+  border: 2px solid var(--primary-color, #3b82f6);
+}
 .room-rules-slot { grid-column: 1 / -1; }
 .room-rules-slot > .section { margin-bottom: 0; }
 .tabs {

@@ -248,6 +248,7 @@ class RoomEngine:
         on: bool,
         brightness_pct: int | None = None,
         transition: float | None = None,
+        kelvin: int | None = None,
     ) -> tuple[int, list[str]]:
         # Always cancel pending ON/scene/verify work for this room (last write wins).
         self.delivery.cancel_scope(room.id, notify=False)
@@ -296,7 +297,9 @@ class RoomEngine:
 
         for eid in lights:
             st = self.hass.states.get(eid)
-            item = ProfileItem(entity_id=eid, state="on", brightness=bri_255)
+            item = ProfileItem(
+                entity_id=eid, state="on", brightness=bri_255, color_temp_kelvin=kelvin
+            )
             if st is not None and not is_available(st):
                 offline_items.append(item)
             else:
@@ -330,6 +333,8 @@ class RoomEngine:
 
         if online_lights:
             data: dict[str, Any] = {"entity_id": online_lights, **fade}
+            if kelvin is not None:
+                data["color_temp_kelvin"] = kelvin
             if brightness_pct is not None:
                 data["brightness_pct"] = brightness_pct
             err = await self._call("light", service, data)
@@ -339,7 +344,14 @@ class RoomEngine:
                 applied += len(online_lights)
         for eid, scaled_pct in scaled_lights:
             err = await self._call(
-                "light", service, {"entity_id": eid, "brightness_pct": scaled_pct, **fade}
+                "light",
+                service,
+                {
+                    "entity_id": eid,
+                    "brightness_pct": scaled_pct,
+                    **fade,
+                    **({"color_temp_kelvin": kelvin} if kelvin is not None else {}),
+                },
             )
             if err:
                 errors.append(err)
@@ -759,7 +771,13 @@ class RoomEngine:
             else:
                 rs.switch_on = True
                 self._note(room, f"Lichtschalter → an{suffix}")
-                await self._lights(room, on=True, brightness_pct=bri_pct, transition=fade)
+                await self._lights(
+                    room,
+                    on=True,
+                    brightness_pct=bri_pct,
+                    transition=fade,
+                    kelvin=behavior.switch_kelvin,
+                )
         else:  # bright / scene: first press on, second press off
             if rs.switch_on and self.lights_on(room):
                 await self._lights(room, on=False)
@@ -772,7 +790,9 @@ class RoomEngine:
             else:
                 rs.switch_on = True
                 self._note(room, f"Lichtschalter → hell ({bri_pct} %)")
-                await self._lights(room, on=True, brightness_pct=bri_pct)
+                await self._lights(
+                    room, on=True, brightness_pct=bri_pct, kelvin=behavior.switch_kelvin
+                )
         rs.auto_on = False
         rs.mode_on = action == "restore" and settings.on_activate in ("scene", "items")
         rs.active_off_minutes = None
