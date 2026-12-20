@@ -12,6 +12,7 @@ from homeassistant.helpers import entity_registry as er
 
 from .combined_lights import CombinedLight, detect_combined_candidates
 from .const import MAX_UNDO_ITEMS
+from .device_triggers import async_discover_device_triggers
 from .models import ProfileItem, entity_domain
 
 _UNAVAILABLE_STATES = {"unavailable", "unknown", "none", ""}
@@ -312,10 +313,32 @@ def _detect_light_kind(
     return "other", platform
 
 
+def _iter_devices(dev_reg: dr.DeviceRegistry | None) -> list[dict[str, Any]]:
+    if dev_reg is None:
+        return []
+    raw_devs = getattr(dev_reg, "devices", None) or getattr(dev_reg, "_items", None)
+    if not hasattr(raw_devs, "values"):
+        return []
+    out: list[dict[str, Any]] = []
+    for dev in raw_devs.values():
+        if getattr(dev, "disabled_by", None):
+            continue
+        did = getattr(dev, "id", None)
+        if not isinstance(did, str) or not did:
+            continue
+        name = str(
+            getattr(dev, "name_by_user", None) or getattr(dev, "name", None) or did
+        ).strip()
+        out.append({"device_id": did, "name": name, "area_id": getattr(dev, "area_id", None)})
+    out.sort(key=lambda d: (d["name"].lower(), d["device_id"]))
+    return out
+
+
 def build_catalog(
     hass: HomeAssistant,
     *,
     combined_lights: list[CombinedLight] | None = None,
+    device_triggers: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Return HA areas, lights, scenes, preset selects, and blocker input_booleans for the UI."""
     area_reg = ar.async_get(hass)
@@ -463,8 +486,17 @@ def build_catalog(
         ):
             buttons.append({**entry, "secondary": True})
 
+    if device_triggers:
+        seen_btn = {b["entity_id"] for b in buttons}
+        for dt_entry in device_triggers:
+            dt_eid = dt_entry.get("entity_id")
+            if isinstance(dt_eid, str) and dt_eid not in seen_btn:
+                seen_btn.add(dt_eid)
+                buttons.append(dt_entry)
+
     return {
         "areas": areas,
+        "devices": _iter_devices(dev_reg),
         "lights": lights,
         "scenes": scenes,
         "presets": presets,
@@ -476,3 +508,22 @@ def build_catalog(
         "lux": lux,
         "combined_candidates": detect_combined_candidates(hass, combined_lights),
     }
+
+
+async def async_build_catalog(
+    hass: HomeAssistant,
+    *,
+    combined_lights: list[CombinedLight] | None = None,
+    configured_switches: set[str] | list[str] | None = None,
+) -> dict[str, Any]:
+    """Build catalog including asynchronously discovered HA device triggers."""
+    dev_triggers = await async_discover_device_triggers(
+        hass,
+        configured_ids=set(configured_switches or ()),
+        integration_name=_integration_namer(hass),
+    )
+    return build_catalog(
+        hass,
+        combined_lights=combined_lights,
+        device_triggers=dev_triggers,
+    )

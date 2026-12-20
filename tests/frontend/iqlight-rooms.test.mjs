@@ -8,9 +8,11 @@ import {
   emptyRoomSettings,
   fillRoomFromArea,
   filterSlotOptions,
+  formatDeviceTriggerFallback,
   hasActiveSensorOverride,
   hasActiveSwitchOverride,
   hasActiveWindowOverride,
+  parseDeviceTriggerInput,
   renderGlobalDefaultsForm,
   roomLuxSensors,
   kelvinLabel,
@@ -498,5 +500,47 @@ test("single switch can get its own colour temperature", () => {
   const html = renderSingleRoomModeBody({ id: "n", name: "N", room_defaults: {}, rooms: { r: rs } }, room, cat);
   assert.match(html, /data-mrsw="r\|event\.t1\|kelvin"[^>]*|value="2700"[^>]*data-mrsw="r\|event\.t1\|kelvin"/);
   assert.match(html, /Warmweiß 2700 K/);
+});
+
+test("parseDeviceTriggerInput, formatDeviceTriggerFallback and switch filter chips", () => {
+  const parsed = parseDeviceTriggerInput(`
+device_id: b0eb94aa21d9a68a8099fb9fd302f966
+domain: mqtt
+id: single_up
+metadata: {}
+subtype: single_up
+trigger: device
+type: action
+  `);
+  assert.equal(parsed.id, "device_trigger.mqtt:b0eb94aa21d9a68a8099fb9fd302f966:action:single_up");
+  assert.equal(parsed.subtype, "single_up");
+
+  const bad = parseDeviceTriggerInput("domain: mqtt\ntype: action\n");
+  assert.match(bad.error, /device_id/);
+
+  const catWithEvents = {
+    ...catalog,
+    devices: [{ device_id: "b0eb94aa21d9a68a8099fb9fd302f966", name: "Aquara Lichtschalter Gäste WC" }],
+    buttons: [
+      ...catalog.buttons,
+      {
+        entity_id: "device_trigger.mqtt:b0eb94aa21d9a68a8099fb9fd302f966:action:single_up",
+        name: "Aquara Lichtschalter Gäste WC · single_up",
+        kind: "device_trigger",
+      },
+    ],
+  };
+  assert.equal(
+    formatDeviceTriggerFallback(
+      "device_trigger.mqtt:b0eb94aa21d9a68a8099fb9fd302f966:action:single_down",
+      catWithEvents
+    ),
+    "Aquara Lichtschalter Gäste WC · single_down"
+  );
+  const onlyEvents = filterSlotOptions(catWithEvents, "switches", null, { kind: "device_trigger" });
+  assert.equal(onlyEvents.length, 1);
+  assert.equal(onlyEvents[0].kind, "device_trigger");
+  const onlyEntities = filterSlotOptions(catWithEvents, "switches", null, { kind: "entity" });
+  assert.ok(onlyEntities.every((e) => e.kind !== "device_trigger"));
 });
 

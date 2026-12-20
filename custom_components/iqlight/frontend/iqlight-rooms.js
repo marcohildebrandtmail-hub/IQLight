@@ -1,4 +1,4 @@
-/* IQLight 0.21.0 · rooms tab and per-mode room rules · zero dependencies */
+/* IQLight 0.22.0 · rooms tab and per-mode room rules · zero dependencies */
 import {
   LIGHT_KIND_META,
   brightnessToPercent,
@@ -8,8 +8,8 @@ import {
   itemSwatchColor,
   percentToBrightness,
   roomKindMeta,
-} from "./iqlight-utils.js?v=0.21.0";
-import { formatCalibrationBadge } from "./iqlight-combined.js?v=0.21.0";
+} from "./iqlight-utils.js?v=0.22.0";
+import { formatCalibrationBadge } from "./iqlight-combined.js?v=0.22.0";
 
 const ROOM_CAL_KELVINS = [2700, 3500, 4000, 5000, 6500];
 
@@ -179,6 +179,12 @@ const LIGHT_FILTER_CHIPS = [
   ["switch", "Schalter"],
 ];
 
+const SWITCH_FILTER_CHIPS = [
+  ["all", "Alle"],
+  ["device_trigger", "Geräte-Events"],
+  ["entity", "Entitäten"],
+];
+
 export const ROOM_SLOTS = [
   {
     key: "lights",
@@ -198,7 +204,7 @@ export const ROOM_SLOTS = [
     key: "switches",
     label: "Lichtschalter / Taster",
     shortLabel: "Lichtschalter",
-    hint: "Hue-Dimmer, Taster, Shelly-Inputs, Homematic, Zigbee …",
+    hint: "Hue-Dimmer, Taster, Zigbee2MQTT / MQTT Geräte-Events, Shelly, Homematic …",
     icon: "mdi:light-switch",
   },
   {
@@ -361,6 +367,81 @@ export function slotOptions(catalog, slot, areaId) {
   });
 }
 
+function encTrigPart(val) {
+  return encodeURIComponent(String(val ?? "").trim()).replace(
+    /[!~*'()]/g,
+    (ch) => `%${ch.charCodeAt(0).toString(16).toUpperCase()}`
+  );
+}
+
+export function encodeDeviceTrigger(domain, deviceId, trigType, subtype = "") {
+  const dom = String(domain || "").trim();
+  const dev = String(deviceId || "").trim();
+  const ttype = String(trigType || "").trim();
+  if (!dom || !dev || !ttype) return "";
+  return `device_trigger.${encTrigPart(dom)}:${encTrigPart(dev)}:${encTrigPart(ttype)}:${encTrigPart(subtype)}`;
+}
+
+export function parseDeviceTriggerInput(rawText) {
+  const text = String(rawText || "").trim();
+  if (!text) return { error: "Bitte ein Geräte-Event oder YAML einfügen." };
+  if (text.startsWith("device_trigger.")) {
+    const parts = text.slice("device_trigger.".length).split(":");
+    if (parts.length !== 4) return { error: "Ungültige Geräte-Event-ID." };
+    try {
+      const [domain, device_id, type, subtype] = parts.map((p) => decodeURIComponent(p).trim());
+      if (!domain || !device_id || !type) return { error: "Ungültige Geräte-Event-ID." };
+      return { id: text, domain, device_id, type, subtype };
+    } catch {
+      return { error: "Ungültige Geräte-Event-ID." };
+    }
+  }
+  const fields = {};
+  for (const line of text.split(/\r?\n/)) {
+    const m = line.match(/^\s*(?:-\s*)?([A-Za-z0-9_]+)\s*:\s*(.*)$/);
+    if (!m) continue;
+    const key = m[1].trim();
+    let val = m[2].trim();
+    if (
+      (val.startsWith('"') && val.endsWith('"')) ||
+      (val.startsWith("'") && val.endsWith("'"))
+    ) {
+      val = val.slice(1, -1);
+    }
+    if (["device_id", "domain", "type", "subtype"].includes(key) && val && val !== "{}") {
+      fields[key] = val;
+    }
+  }
+  const missing = ["device_id", "domain", "type"].filter((k) => !fields[k]);
+  if (missing.length) {
+    return { error: `Fehlende Felder im YAML: ${missing.join(", ")}` };
+  }
+  const subtype = fields.subtype || "";
+  return {
+    id: encodeDeviceTrigger(fields.domain, fields.device_id, fields.type, subtype),
+    domain: fields.domain,
+    device_id: fields.device_id,
+    type: fields.type,
+    subtype,
+  };
+}
+
+export function formatDeviceTriggerFallback(eid, catalog) {
+  const s = String(eid || "");
+  if (!s.startsWith("device_trigger.")) return s;
+  const parts = s.slice("device_trigger.".length).split(":");
+  if (parts.length !== 4) return s;
+  try {
+    const [, devId, trigType, subtype] = parts.map((p) => decodeURIComponent(p).trim());
+    const dev = (catalog?.devices || []).find((d) => d.device_id === devId);
+    const devName = dev?.name || devId;
+    const suffix = subtype || trigType;
+    return suffix ? `${devName} · ${suffix}` : devName;
+  } catch {
+    return s;
+  }
+}
+
 /** Filter slot options by live search query, device kind and area toggle. */
 export function filterSlotOptions(
   catalog,
@@ -372,6 +453,11 @@ export function filterSlotOptions(
   return slotOptions(catalog, slot, areaId).filter((e) => {
     if (onlyArea && areaId && e.area_id !== areaId) return false;
     if (slot === "lights" && kind && kind !== "all" && inferKindKey(e) !== kind) return false;
+    if (slot === "switches" && kind && kind !== "all") {
+      const isEv = e.kind === "device_trigger" || String(e.entity_id || "").startsWith("device_trigger.");
+      if (kind === "device_trigger" && !isEv) return false;
+      if (kind === "entity" && isEv) return false;
+    }
     if (q) {
       const hay = `${e.name || ""} ${e.entity_id || ""} ${e.integration || ""} ${e.platform || ""}`.toLowerCase();
       if (!hay.includes(q)) return false;
@@ -395,7 +481,7 @@ export function fillRoomFromArea(room, catalog, areaId) {
   for (const slot of ["lights", "switches", "motion_sensors", "windows"]) {
     const current = new Set(next[slot] || []);
     for (const e of slotOptions(catalog, slot, areaId)) {
-      if (e.area_id !== areaId || e.secondary) continue;
+      if (e.area_id !== areaId || e.secondary || e.kind === "device_trigger") continue;
       current.add(e.entity_id);
     }
     next[slot] = Array.from(current);
@@ -586,7 +672,12 @@ function findEntry(catalog, eid) {
 }
 
 function nameOf(catalog, eid) {
-  return findEntry(catalog, eid)?.name || eid;
+  const hit = findEntry(catalog, eid)?.name;
+  if (hit) return hit;
+  if (String(eid || "").startsWith("device_trigger.")) {
+    return formatDeviceTriggerFallback(eid, catalog);
+  }
+  return eid;
 }
 
 function kindTagHtml(entryOrEid, catalog) {
@@ -1165,7 +1256,9 @@ function renderRoomEditor(panel) {
                               ? kindTagHtml(eid, cat)
                               : slot.key === "power_switches"
                                 ? kindTagHtml({ entity_id: eid, kind: "power_switch" }, cat)
-                                : ""
+                                : String(eid).startsWith("device_trigger.")
+                                  ? kindTagHtml(eid, cat)
+                                  : ""
                           }
                             <span>${escapeHtml(nameOf(cat, eid))}${
                               findEntry(cat, eid)?.integration
@@ -1193,7 +1286,12 @@ function renderRoomEditor(panel) {
                       ([k, lbl]) =>
                         `<button type="button" class="chip chip-sm ${filter.kind === k ? "selected" : ""}" aria-pressed="${filter.kind === k}" data-room-filter-kind="${slot.key}|${k}">${lbl}</button>`
                     ).join("")
-                  : ""
+                  : slot.key === "switches"
+                    ? SWITCH_FILTER_CHIPS.map(
+                        ([k, lbl]) =>
+                          `<button type="button" class="chip chip-sm ${filter.kind === k ? "selected" : ""}" aria-pressed="${filter.kind === k}" data-room-filter-kind="${slot.key}|${k}">${lbl}</button>`
+                      ).join("")
+                    : ""
               }
             </div>
             <div class="device-picker">
@@ -1207,6 +1305,20 @@ function renderRoomEditor(panel) {
               <button disabled class="btn btn-primary" data-room-add="${slot.key}" aria-label="${slot.label} hinzufügen"><ha-icon icon="mdi:plus"></ha-icon></button>
             </div>
             <div class="item-meta" data-room-count="${slot.key}" style="margin-top:4px;">${filteredCount} passende Einträge${filteredCount > 300 ? " (erste 300 angezeigt – Suche nutzen)" : ""}</div>
+            ${
+              slot.key === "switches"
+                ? `<details class="room-box" style="margin-top:8px;">
+                    <summary style="cursor:pointer;font-size:12px;font-weight:700;">+ Lichtschalter-Event manuell / als YAML eintragen</summary>
+                    <div class="room-box-body" style="display:flex;flex-direction:column;gap:8px;margin-top:8px;">
+                      <div class="item-meta">Für Geräte ohne eigene Button-Entität (z. B. Zigbee2MQTT / MQTT). Einfach den Trigger-Block aus einer HA-Automatisierung hier einfügen:</div>
+                      <textarea id="room-sw-event-yaml" rows="4" placeholder="device_id: b0eb94aa21d9a68a8099fb9fd302f966&#10;domain: mqtt&#10;type: action&#10;subtype: single_up"></textarea>
+                      <div>
+                        <button type="button" class="btn btn-sm btn-primary" id="btn-room-sw-event-add"><ha-icon icon="mdi:plus"></ha-icon> Event hinzufügen</button>
+                      </div>
+                    </div>
+                  </details>`
+                : ""
+            }
           </div>`;
         }).join("")}
       </div>
@@ -1952,6 +2064,20 @@ export function bindRoomsTab(panel) {
       panel._render();
     })
   );
+  r.getElementById("btn-room-sw-event-add")?.addEventListener("click", () => {
+    const ta = r.getElementById("room-sw-event-yaml");
+    const parsed = parseDeviceTriggerInput(ta?.value || "");
+    if (parsed.error) {
+      panel._showToast(parsed.error, true);
+      return;
+    }
+    const list = room.switches || [];
+    if (!list.includes(parsed.id)) {
+      room.switches = [...list, parsed.id];
+    }
+    panel._render();
+    panel._showToast(`Event hinzugefügt: ${nameOf(panel._catalog, parsed.id)}`);
+  });
   r.querySelectorAll("[data-room-rm]").forEach((el) =>
     el.addEventListener("click", () => {
       const [slot, eid] = el.dataset.roomRm.split("|");

@@ -9,7 +9,7 @@ from homeassistant.exceptions import HomeAssistantError
 
 from .const import DOMAIN
 from .runtime import IQLightRuntime
-from .snapshot import build_catalog, capture_live_items
+from .snapshot import async_build_catalog, capture_live_items
 
 
 def get_runtime(hass: HomeAssistant) -> IQLightRuntime:
@@ -131,19 +131,20 @@ async def ws_set_room_enabled(
 
 @websocket_api.websocket_command({"type": "iqlight/catalog"})
 @websocket_api.require_admin
-@callback
-def ws_catalog(
+@websocket_api.async_response
+async def ws_catalog(
     hass: HomeAssistant,
     connection: websocket_api.ActiveConnection,
     msg: dict,
 ) -> None:
     instance = hass.data.get(DOMAIN, {}).get("runtime")
-    combined = (
-        list(instance.config.combined_lights.values())
-        if instance is not None and not instance.stopped
-        else None
+    active = instance is not None and not instance.stopped
+    combined = list(instance.config.combined_lights.values()) if active else None
+    configured = instance.rooms.tracked_device_triggers() if active else None
+    cat = await async_build_catalog(
+        hass, combined_lights=combined, configured_switches=configured
     )
-    connection.send_result(msg["id"], build_catalog(hass, combined_lights=combined))
+    connection.send_result(msg["id"], cat)
 
 
 @websocket_api.websocket_command(

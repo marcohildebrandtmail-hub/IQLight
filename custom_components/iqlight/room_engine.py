@@ -17,6 +17,7 @@ from homeassistant.core import HomeAssistant
 
 from .daylight import DayMoment, moment_light_values
 from .delivery import SmartDelivery, is_available
+from .device_triggers import DEVICE_TRIGGER_DOMAIN
 from .models import Configuration, ExecutionResult, LightProfile, ProfileItem
 from .room_models import ModeRoomSettings, Room, RoomBehavior, SensorOverride
 
@@ -277,11 +278,25 @@ class RoomEngine:
 
     def tracked_entities(self) -> list[str]:
         out: set[str] = set()
+        prefix = f"{DEVICE_TRIGGER_DOMAIN}."
         for room in self._get_config().rooms.values():
             out.update(room.motion_sensors)
-            out.update(room.switches)
+            out.update(e for e in room.switches if not e.startswith(prefix))
             out.update(room.windows)
         return sorted(out)
+
+    def tracked_device_triggers(self) -> list[str]:
+        prefix = f"{DEVICE_TRIGGER_DOMAIN}."
+        out: set[str] = set()
+        for room in self._get_config().rooms.values():
+            out.update(e for e in room.switches if e.startswith(prefix))
+        return sorted(out)
+
+    async def async_device_trigger_fired(self, trigger_id: str) -> None:
+        """Dispatch a fired Home Assistant device trigger to matching rooms."""
+        for room, role in self.rooms_for(trigger_id):
+            if role == "switch" and self.is_enabled(room.id):
+                await self.async_switch_pressed(room, trigger_id)
 
     async def _call(self, domain: str, service: str, data: dict[str, Any]) -> str | None:
         try:

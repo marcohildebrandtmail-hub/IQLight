@@ -35,6 +35,7 @@ from .daylight import (
     sun_factor,
 )
 from .delivery import AsyncStateCallback, SmartDelivery
+from .device_triggers import parse_device_trigger
 from .engine import apply_items, sync_external_blockers
 from .models import (
     Configuration,
@@ -87,6 +88,9 @@ class IQLightRuntime:
             get_phase=self.current_phase,
         )
         self._room_unsub: CALLBACK_TYPE | None = None
+        self._device_trigger_unsub: CALLBACK_TYPE | None = None
+        self._device_trigger_task: asyncio.Task[None] | None = None
+        self._device_trigger_gen = 0
         self._phase_unsub: CALLBACK_TYPE | None = None
         self._last_phase_id: str | None = None
         self._max_elevation: tuple[Any, float] | None = None
@@ -353,6 +357,7 @@ class IQLightRuntime:
         self.stopped = True
         self._cancel_repeat()
         self._clear_auto_reset_listener()
+        self._clear_device_triggers()
         if self._room_unsub is not None:
             self._room_unsub()
             self._room_unsub = None
@@ -363,30 +368,90 @@ class IQLightRuntime:
         self.rooms.stop()
         self._listeners.clear()
 
+    def _clear_device_triggers(self) -> None:
+        self._device_trigger_gen += 1
+        if self._device_trigger_task is not None and not self._device_trigger_task.done():
+            self._device_trigger_task.cancel()
+        self._device_trigger_task = None
+        if self._device_trigger_unsub is not None:
+            try:
+                self._device_trigger_unsub()
+            except Exception:  # noqa: BLE001
+                pass
+            self._device_trigger_unsub = None
+
+    async def _async_bind_device_triggers(self, gen: int, trigger_ids: list[str]) -> None:
+        from homeassistant.helpers import trigger as ha_trigger
+
+        valid_configs: list[dict[str, Any]] = []
+        for tid in trigger_ids:
+            cfg = parse_device_trigger(tid)
+            if cfg is None:
+                continue
+            cfg["id"] = tid
+            try:
+                validated = await ha_trigger.async_validate_trigger_config(self.hass, [cfg])
+                valid_configs.extend(validated)
+            except Exception as err:  # noqa: BLE001
+                _LOGGER.warning("IQLight Geräte-Event ungültig (%s): %s", tid, err)
+
+        if not valid_configs or self.stopped or self._device_trigger_gen != gen:
+            return
+
+        async def _on_trigger(run_variables: dict[str, Any], context: Any = None) -> None:
+            if self.stopped:
+                return
+            trig = run_variables.get("trigger") if isinstance(run_variables, dict) else None
+            tid = trig.get("id") if isinstance(trig, dict) else None
+            if isinstance(tid, str):
+                await self.rooms.async_device_trigger_fired(tid)
+
+        def _log_cb(level: int, msg: str, **kwargs: Any) -> None:
+            _LOGGER.log(level, "IQLight Geräte-Event: %s", msg)
+
+        unsub = await ha_trigger.async_initialize_triggers(
+            self.hass,
+            valid_configs,
+            _on_trigger,
+            DOMAIN,
+            "IQLight Lichtschalter-Events",
+            _log_cb,
+        )
+        if self.stopped or self._device_trigger_gen != gen:
+            if callable(unsub):
+                unsub()
+            return
+        self._device_trigger_unsub = unsub
+
     def _refresh_room_listener(self) -> None:
         """(Re)subscribe to all motion sensors, wall switches and windows of all rooms."""
         if self._room_unsub is not None:
             self._room_unsub()
             self._room_unsub = None
+        self._clear_device_triggers()
         if not self.rooms.any_enabled():
             return
         tracked = self.rooms.tracked_entities()
-        if not tracked:
-            return
+        if tracked:
 
-        @callback
-        def _on_state_change(event: Event) -> None:
-            if self.stopped:
-                return
-            self.hass.async_create_task(
-                self.rooms.async_handle_state_change(
-                    event.data.get("entity_id", ""),
-                    event.data.get("old_state"),
-                    event.data.get("new_state"),
+            @callback
+            def _on_state_change(event: Event) -> None:
+                if self.stopped:
+                    return
+                self.hass.async_create_task(
+                    self.rooms.async_handle_state_change(
+                        event.data.get("entity_id", ""),
+                        event.data.get("old_state"),
+                        event.data.get("new_state"),
+                    )
                 )
-            )
 
-        self._room_unsub = async_track_state_change_event(self.hass, tracked, _on_state_change)
+            self._room_unsub = async_track_state_change_event(self.hass, tracked, _on_state_change)
+
+        if device_triggers := self.rooms.tracked_device_triggers():
+            self._device_trigger_task = self.hass.async_create_task(
+                self._async_bind_device_triggers(self._device_trigger_gen, device_triggers)
+            )
 
     def subscribe(self, listener: Callable[[], None]) -> Callable[[], None]:
         self._listeners.append(listener)

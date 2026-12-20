@@ -1,4 +1,4 @@
-/* IQLight 0.21.0 · pure frontend utilities · zero dependencies */
+/* IQLight 0.22.0 · pure frontend utilities · zero dependencies */
 
 export const PRESET_ICONS = [
   "mdi:lightbulb-group",
@@ -141,6 +141,7 @@ export const LIGHT_KIND_META = {
   switch: { label: "Schalter", color: "#64748b" },
   power_switch: { label: "Vorschalt", color: "#f97316" },
   iqlight_cct: { label: "Kombi-CCT", color: "#14b8a6" },
+  device_trigger: { label: "Event", color: "#06b6d4" },
   scene_select: { label: "Szene", color: "#a855f7" },
   other: { label: "Lampe", color: "#9ca3af" },
 };
@@ -149,6 +150,7 @@ export function roomKindMeta(entry) {
   if (!entry) return LIGHT_KIND_META.other;
   if (entry.kind && LIGHT_KIND_META[entry.kind]) return LIGHT_KIND_META[entry.kind];
   const eid = entry.entity_id || "";
+  if (eid.startsWith("device_trigger.")) return LIGHT_KIND_META.device_trigger;
   if (eid.startsWith("select.") || eid.startsWith("input_select.")) {
     return LIGHT_KIND_META.wled_preset;
   }

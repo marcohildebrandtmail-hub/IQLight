@@ -22,6 +22,7 @@ from dataclasses import dataclass, field, replace
 from typing import Any
 
 from .daylight import DaylightRoomPhase
+from .device_triggers import DEVICE_TRIGGER_DOMAIN, is_device_trigger_id
 
 _ID_RE = re.compile(r"[^a-z0-9_]+")
 _COLOR_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
@@ -40,6 +41,7 @@ SWITCH_DOMAINS = (
     "input_boolean",
     "input_button",
     "button",
+    DEVICE_TRIGGER_DOMAIN,
 )
 MOTION_DOMAINS = ("binary_sensor",)
 WINDOW_DOMAINS = ("binary_sensor", "input_boolean")
@@ -77,7 +79,10 @@ def _entity_list(raw: Any, domains: tuple[str, ...]) -> list[str]:
         if not isinstance(value, str):
             continue
         eid = value.strip()
-        if _domain(eid) in domains and eid not in out:
+        dom = _domain(eid)
+        if dom in domains and eid not in out:
+            if dom == DEVICE_TRIGGER_DOMAIN and not is_device_trigger_id(eid):
+                continue
             out.append(eid)
     return out
 
@@ -605,8 +610,14 @@ class ModeRoomSettings:
         raw_sw = raw.get("switch_overrides")
         if isinstance(raw_sw, dict):
             for eid, val in raw_sw.items():
-                if isinstance(eid, str) and _domain(eid) in SWITCH_DOMAINS:
-                    sw_overrides[eid.strip()] = SwitchOverride.from_dict(val)
+                if not isinstance(eid, str):
+                    continue
+                cleaned_eid = eid.strip()
+                dom = _domain(cleaned_eid)
+                if dom in SWITCH_DOMAINS:
+                    if dom == DEVICE_TRIGGER_DOMAIN and not is_device_trigger_id(cleaned_eid):
+                        continue
+                    sw_overrides[cleaned_eid] = SwitchOverride.from_dict(val)
         win_overrides: dict[str, WindowOverride] = {}
         raw_win = raw.get("window_overrides")
         if isinstance(raw_win, dict):
