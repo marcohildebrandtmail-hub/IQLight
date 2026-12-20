@@ -47,6 +47,8 @@ def register(hass: HomeAssistant) -> None:
         ws_save_calibration,
         ws_preview_calibration,
         ws_test_room_kelvin,
+        ws_save_daylight,
+        ws_preview_daylight,
     ):
         websocket_api.async_register_command(hass, handler)
 
@@ -690,3 +692,47 @@ async def ws_test_room_kelvin(
         connection.send_result(msg["id"], res)
     except (ValueError, TypeError, HomeAssistantError) as err:
         connection.send_error(msg["id"], "room_test_kelvin_failed", str(err))
+
+
+@websocket_api.websocket_command(
+    {
+        "type": "iqlight/daylight/save",
+        vol.Required("plan"): dict,
+    }
+)
+@websocket_api.require_admin
+@websocket_api.async_response
+async def ws_save_daylight(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict,
+) -> None:
+    try:
+        rt = get_runtime(hass)
+        plan = await rt.save_daylight(msg["plan"])
+        connection.send_result(msg["id"], {"daylight": plan.to_dict(), "state": rt.snapshot()})
+    except (ValueError, TypeError, HomeAssistantError) as err:
+        connection.send_error(msg["id"], "daylight_save_failed", str(err))
+
+
+@websocket_api.websocket_command(
+    {
+        "type": "iqlight/daylight/preview",
+        vol.Required("room_id"): str,
+        vol.Required("phase_id"): str,
+        vol.Optional("settings"): dict,
+    }
+)
+@websocket_api.require_admin
+@websocket_api.async_response
+async def ws_preview_daylight(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict,
+) -> None:
+    try:
+        rt = get_runtime(hass)
+        res = await rt.preview_daylight(msg["room_id"], msg["phase_id"], msg.get("settings"))
+        connection.send_result(msg["id"], {"result": res.to_dict(), "state": rt.snapshot()})
+    except (ValueError, TypeError, HomeAssistantError) as err:
+        connection.send_error(msg["id"], "daylight_preview_failed", str(err))

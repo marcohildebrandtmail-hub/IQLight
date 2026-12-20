@@ -15,6 +15,7 @@ from typing import Any
 
 from homeassistant.core import HomeAssistant
 
+from .daylight import DayPhase, phase_light_values
 from .delivery import SmartDelivery, is_available
 from .models import Configuration, ExecutionResult, LightProfile, ProfileItem
 from .room_models import ModeRoomSettings, Room, RoomBehavior, SensorOverride
@@ -104,8 +105,10 @@ class RoomEngine:
         call_later: CallLater | None = None,
         delivery: SmartDelivery | None = None,
         on_change: Callable[[], None] | None = None,
+        get_phase: Callable[[], DayPhase | None] | None = None,
     ) -> None:
         self.hass = hass
+        self._get_phase = get_phase or (lambda: None)
         self._get_config = get_config
         self._get_mode = get_mode
         self._now = now
@@ -665,10 +668,17 @@ class RoomEngine:
                 ready.append(group)
         if not ready:
             return
-        settings = self._get_mode().room_settings(room.id)
+        mode = self._get_mode()
+        settings = mode.room_settings(room.id)
         override = settings.sensor_overrides.get(sensor)
         scene = (override.scene if override else None) or settings.motion_scene
         unrestricted = sensor not in room.motion_targets and len(ready) == len(groups)
+        phase = self.daylight_phase(room, mode)
+        if phase is not None:
+            await self._apply_daylight(
+                room, ready, phase, settings, unrestricted=unrestricted, source="Bewegung"
+            )
+            return
         if scene and await self._input_scene(
             room, ready, scene, "Bewegung", unrestricted=unrestricted
         ):
@@ -999,6 +1009,202 @@ class RoomEngine:
             if self._is_on(eid):
                 return eid
         return None
+
+    # ------------------------------------------------------------- Tagesverlauf
+    def current_phase(self) -> DayPhase | None:
+        try:
+            return self._get_phase()
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.debug("IQLight Tagesphase nicht ermittelbar: %s", err)
+            return None
+
+    def daylight_phase(self, room: Room, mode: LightProfile | None = None) -> DayPhase | None:
+        """The active phase if this room follows the Tagesverlauf in `mode`, else None."""
+        active_mode = mode or self._get_mode()
+        if not active_mode.room_behavior(room.id).motion_daylight:
+            return None
+        return self.current_phase()
+
+    def _scene_members(self, scene: str) -> set[str]:
+        """Light entities a scene sets (members, Hue room/zone light and its members)."""
+        attrs = getattr(self.hass.states.get(scene), "attributes", None) or {}
+        members = attrs.get("entity_id")
+        out: set[str] = set()
+        if isinstance(members, (list, tuple)):
+            out.update(m for m in members if isinstance(m, str))
+        group_name = attrs.get("group_name")
+        async_all = getattr(self.hass.states, "async_all", None)
+        if isinstance(group_name, str) and group_name.strip() and callable(async_all):
+            target = group_name.strip().lower()
+            for st in async_all():
+                eid = str(getattr(st, "entity_id", ""))
+                la = getattr(st, "attributes", None) or {}
+                fname = la.get("friendly_name")
+                if (
+                    eid.startswith("light.")
+                    and la.get("is_hue_group")
+                    and isinstance(fname, str)
+                    and fname.strip().lower() == target
+                ):
+                    out.add(eid)
+        return self._expanded_light_set(sorted(out))
+
+    def _supports_kelvin(self, entity_id: str) -> bool:
+        st = self.hass.states.get(entity_id)
+        attrs = getattr(st, "attributes", None) or {}
+        if "iqlight_combined_id" in attrs or entity_id.startswith("light.iqlight_"):
+            return True
+        modes = attrs.get("supported_color_modes")
+        if not isinstance(modes, (list, tuple, set)) or not modes:
+            # Offline or unknown: let Home Assistant decide.
+            return True
+        return any(str(m) not in ("onoff", "brightness", "white") for m in modes)
+
+    def daylight_items(
+        self,
+        lights: list[str],
+        phase: DayPhase,
+        settings: ModeRoomSettings,
+        *,
+        exclude: set[str] | None = None,
+        allow_selects: bool = True,
+    ) -> list[ProfileItem]:
+        """Light commands for one phase: fixed per-light values win, else brightness/kelvin."""
+        room_phase = settings.daylight_phases.get(phase.id)
+        bri_pct, kelvin = phase_light_values(phase, room_phase, settings.daylight_scale)
+        bri = max(1, min(255, int(round(bri_pct * 255 / 100))))
+        fixed: dict[str, ProfileItem] = {}
+        for raw in room_phase.items if room_phase else []:
+            try:
+                item = ProfileItem.from_dict(raw)
+            except ValueError:
+                continue
+            if item.domain != "scene":
+                fixed[item.entity_id] = item
+        skip = exclude or set()
+        out: list[ProfileItem] = []
+        for eid in lights:
+            if eid in skip:
+                continue
+            if eid in fixed:
+                out.append(fixed.pop(eid))
+                continue
+            domain = eid.split(".", 1)[0]
+            if domain == "light":
+                out.append(
+                    ProfileItem(
+                        entity_id=eid,
+                        state="on",
+                        brightness=bri,
+                        color_temp_kelvin=kelvin if self._supports_kelvin(eid) else None,
+                    )
+                )
+            elif domain == "switch":
+                out.append(ProfileItem(entity_id=eid, state="on"))
+        # WLED presets (select.*) are not part of light groups: only for the whole room.
+        out.extend(
+            item
+            for item in fixed.values()
+            if allow_selects and item.domain in ("select", "input_select")
+        )
+        return out
+
+    async def _apply_daylight(
+        self,
+        room: Room,
+        groups: list[Room],
+        phase: DayPhase,
+        settings: ModeRoomSettings,
+        *,
+        unrestricted: bool,
+        source: str,
+        transition: float = 1.0,
+    ) -> ExecutionResult:
+        """Switch `groups` to the phase: optional phase scene, then every other light."""
+        room_phase = settings.daylight_phases.get(phase.id)
+        scene = room_phase.scene if room_phase else None
+        lights = (
+            list(room.lights) if unrestricted else [e for g in groups for e in g.lights]
+        )
+        if unrestricted:
+            self._cancel_room_delivery(room.id)
+            scope = room.id
+        else:
+            for group in groups:
+                self._prepare_delivery(group, grouped=True)
+            scope = self._scope(groups[0]) if len(groups) == 1 else room.id
+        total = ExecutionResult(profile_id=f"room:{room.id}")
+        covered: set[str] = set()
+        if scene and (unrestricted or self._scene_fits(lights, scene)):
+            covered = self._scene_members(scene)
+            res = await self.delivery.deliver_scene(
+                scope,
+                scene,
+                watch_candidates=[e for e in lights if e in covered],
+                power_switches=room.power_switches,
+                cancel_existing=False,
+            )
+            total.applied += res.applied
+            total.errors.extend(res.errors)
+        items = self.daylight_items(
+            lights, phase, settings, exclude=covered, allow_selects=unrestricted
+        )
+        if items:
+            res = await self.delivery.deliver_items(
+                scope,
+                items,
+                power_switches=room.power_switches,
+                transition=transition,
+                cancel_existing=False,
+            )
+            total.applied += res.applied
+            total.skipped += res.skipped
+            total.errors.extend(res.errors)
+        bri, kelvin = phase_light_values(phase, room_phase, settings.daylight_scale)
+        extra = f" + Szene {scene}" if covered or (scene and not items) else ""
+        self._note(room, f"{source} → {phase.name} ({bri} %, {kelvin} K){extra}")
+        return total
+
+    async def async_phase_changed(self, transition: float | None = None) -> None:
+        """A new phase began: lights switched on by motion follow it (like Hue)."""
+        phase = self.current_phase()
+        plan = self._get_config().daylight
+        if phase is None or not plan.follow:
+            return
+        fade = plan.transition_seconds if transition is None else transition
+        mode = self._get_mode()
+        for room in self._get_config().ordered_rooms():
+            if not self.is_enabled(room.id) or not mode.room_behavior(room.id).motion_daylight:
+                continue
+            all_groups = room.control_groups()
+            groups = [
+                g
+                for g in all_groups
+                if (rs := self.states.get(self._scope(g))) is not None
+                and rs.auto_on
+                and not rs.switch_on
+                and self.lights_on(g)
+                and not self.is_paused(self._scope(g))
+            ]
+            if not groups:
+                continue
+            await self._apply_daylight(
+                room,
+                groups,
+                phase,
+                mode.room_settings(room.id),
+                unrestricted=not room.has_targets,
+                source="Neue Tagesphase",
+                transition=fade,
+            )
+
+    async def async_preview_daylight(
+        self, room: Room, settings: ModeRoomSettings, phase: DayPhase
+    ) -> ExecutionResult:
+        """Test one phase in one room (whole room, independent of the active mode)."""
+        return await self._apply_daylight(
+            room, [room], phase, settings, unrestricted=True, source="Test"
+        )
 
     # ------------------------------------------------------------- pause/resume
     def pause(self, room: Room, minutes: float) -> None:

@@ -117,6 +117,7 @@ class IQLightCombinedLight(IQLightEntity, RestoreEntity, LightEntity):
                 cfg.max_kelvin,
                 kelvin_offset=cfg.kelvin_offset,
                 brightness_scale=cfg.brightness_scale,
+                mix_mode=cfg.mix_mode,
             )
             if abs(w_live - exp_w) <= 1 and abs(c_live - exp_c) <= 1:
                 return True, self._last_brightness, self._last_kelvin
@@ -129,6 +130,7 @@ class IQLightCombinedLight(IQLightEntity, RestoreEntity, LightEntity):
             cfg.max_kelvin,
             kelvin_offset=cfg.kelvin_offset,
             brightness_scale=cfg.brightness_scale,
+            mix_mode=cfg.mix_mode,
         )
         if is_on:
             if bri is not None:
@@ -283,6 +285,7 @@ class IQLightCombinedLight(IQLightEntity, RestoreEntity, LightEntity):
             cfg.max_kelvin,
             kelvin_offset=cfg.kelvin_offset,
             brightness_scale=cfg.brightness_scale,
+            mix_mode=cfg.mix_mode,
         )
         transition = kwargs.get(ATTR_TRANSITION)
         results = await asyncio.gather(

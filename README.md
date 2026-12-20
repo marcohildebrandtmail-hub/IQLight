@@ -4,6 +4,15 @@ Lokale Home-Assistant-Integration für **Lichtprofile, Live-Snapshots und Automa
 
 > **Wichtig:** IQLight greift nach der Installation **nicht** in bestehende Home-Assistant-Automatisierungen ein. Alles läuft vollständig lokal und opt-in.
 
+## Tagesverlauf „Natürliches Licht“ (v0.16.0)
+
+IQLight führt Helligkeit und Farbtemperatur selbst über den Tag, für jede Lampe mit Kelvin (Hue, Kombi-Leuchten, WLED, Dimmer). Der Hue-Szene muss niemand mehr hinterherlaufen.
+
+- **Reiter „Tagesverlauf“:** ein globaler Tagesplan mit Phasen (Standard: Morgens 06:00, Tag 09:00, Nachmittag = Sonnenuntergang + 4 min, Abend = Sonnenuntergang + 34 min aber frühestens 20:00, Spätabend 22:00, Nacht 00:00). Start per Uhrzeit, Sonnenauf-/untergang ± Minuten (optional frühestens/spätestens) oder `input_datetime`-Helfer. Je Phase Helligkeit + Kelvin, Anzeige der aktiven Phase und Test-Knopf.
+- **Je Modus und Raum:** „Bei Bewegung → Tagesverlauf“ (auch in den Globalen Vorgaben). Dann schaltet Bewegung alle Lampen auf die aktive Phase. Pro Raum anpassbar: Helligkeit gegenüber Plan (%), eigene Helligkeit/Kelvin je Phase, eigene Szene je Phase (z. B. Garderobe) und feste Werte je Lampe (WLED-Preset, RGBW-Farbe).
+- **Nachführen:** Lichter, die per Bewegung an sind, folgen beim Phasenwechsel sanft (Überblendzeit einstellbar). Nach einem Lichtschalter-Druck bleibt das Licht, wie es ist.
+- **Kombi-Leuchten:** neue Kanal-Mischung „volle Helligkeit“ (Standard): 90 % bei 4600 K = 90 % Warm + 90 % Kalt. Die alte „konstante Leistung“ ist je Leuchte wählbar.
+
 ## Räume sortieren (v0.15.0)
 
 Unter **Räume → Räume sortieren** einen Raum auswählen und anschließend auf die gewünschte Einfügeposition tippen. Mit **Reihenfolge speichern** gilt die Reihenfolge dauerhaft. Über **Abbrechen** bleiben die bisherigen Positionen erhalten.

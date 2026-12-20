@@ -1,4 +1,4 @@
-/* IQLight 0.15.0 · rooms tab and per-mode room rules · zero dependencies */
+/* IQLight 0.16.0 · rooms tab and per-mode room rules · zero dependencies */
 import {
   LIGHT_KIND_META,
   brightnessToPercent,
@@ -8,8 +8,8 @@ import {
   itemSwatchColor,
   percentToBrightness,
   roomKindMeta,
-} from "./iqlight-utils.js?v=0.15.0";
-import { formatCalibrationBadge } from "./iqlight-combined.js?v=0.15.0";
+} from "./iqlight-utils.js?v=0.16.0";
+import { formatCalibrationBadge } from "./iqlight-combined.js?v=0.16.0";
 
 const ROOM_CAL_KELVINS = [2700, 3500, 4000, 5000, 6500];
 
@@ -226,6 +226,7 @@ export const DEFAULT_BEHAVIOR = {
   motion_only_when_dark: false,
   motion_time_from: null,
   motion_time_to: null,
+  motion_daylight: false,
   switch_action: "bright",
   switch_brightness_pct: 100,
   switch_pause_minutes: 10,
@@ -240,6 +241,7 @@ const CATEGORY_FIELDS = {
     "motion_off_action",
     "motion_time_from",
     "motion_time_to",
+    "motion_daylight",
   ],
   use_global_brightness: ["motion_lux_sensor", "motion_max_lux", "motion_only_when_dark"],
   use_global_switch: ["switch_action", "switch_brightness_pct", "switch_pause_minutes", "switch_kelvin"],
@@ -268,6 +270,7 @@ export function effectiveRoomBehavior(defaults, rs) {
     // Room time window wins; otherwise the global one applies (only under "Global").
     motion_time_from: rs?.motion_time_from ? rs.motion_time_from : gMotion ? d.motion_time_from : null,
     motion_time_to: rs?.motion_time_from ? rs.motion_time_to : gMotion ? d.motion_time_to : null,
+    motion_daylight: Boolean(gMotion ? d.motion_daylight : b.motion_daylight),
     switch_action: gSwitch ? d.switch_action : b.switch_action,
     switch_brightness_pct: gSwitch ? d.switch_brightness_pct : b.switch_brightness_pct,
     switch_pause_minutes: gSwitch ? d.switch_pause_minutes : b.switch_pause_minutes,
@@ -437,7 +440,94 @@ export function emptyRoomSettings(defaults) {
     sensor_overrides: {},
     switch_overrides: {},
     window_overrides: {},
+    daylight_scale: 100,
+    daylight_phases: {},
   };
+}
+
+// Global day plan (Tagesverlauf), set by the panel before rendering.
+let DAYLIGHT = { plan: null, status: null };
+export function setDaylightContext(plan, status) {
+  DAYLIGHT = { plan: plan || null, status: status || null };
+}
+
+/** (brightness %, kelvin) of a phase in a room: own values win, else plan × scale. */
+export function phaseRoomValues(phase, roomPhase, scale = 100) {
+  const bri =
+    roomPhase?.brightness_pct != null
+      ? Number(roomPhase.brightness_pct)
+      : Math.max(1, Math.min(100, Math.round((Number(phase.brightness_pct) * Number(scale || 100)) / 100)));
+  const kelvin = roomPhase?.kelvin != null ? Number(roomPhase.kelvin) : Number(phase.kelvin);
+  return { bri, kelvin };
+}
+
+function renderRoomDaylight(room, rs, cat, openSubPanels) {
+  const plan = DAYLIGHT.plan;
+  const rid = escapeHtml(room.id);
+  if (!plan?.phases?.length) return "";
+  const activeId = DAYLIGHT.status?.phase_id;
+  const scale = rs.daylight_scale ?? 100;
+  const phases = rs.daylight_phases || {};
+  const tuned = plan.phases.filter((ph) => {
+    const rp = phases[ph.id];
+    return rp && (rp.brightness_pct != null || rp.kelvin != null || rp.scene || (rp.items || []).length);
+  }).length;
+  const key = `daylight:${room.id}`;
+  const isOpen = isSubPanelOpen(openSubPanels, key, false);
+  const rows = plan.phases
+    .map((ph) => {
+      const rp = phases[ph.id] || {};
+      const v = phaseRoomValues(ph, rp, scale);
+      const pkey = `${room.id}~${ph.id}`;
+      const hasItems = (rp.items || []).length > 0;
+      const itemsOpen = isSubPanelOpen(openSubPanels, `dlitems:${pkey}`, hasItems);
+      return `<div class="item-row" style="flex-direction:column;align-items:stretch;gap:6px;">
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+            <b style="min-width:92px;">${escapeHtml(ph.name)}</b>
+            ${ph.id === activeId ? '<span class="badge badge-open">jetzt</span>' : ""}
+            <span class="item-meta">${v.bri} % · ${v.kelvin} K${rp.scene ? ` · ${escapeHtml(nameOf(cat, rp.scene))}` : ""}</span>
+            <button type="button" class="btn btn-sm" style="margin-left:auto;" data-dl-test="${rid}|${escapeHtml(ph.id)}"><ha-icon icon="mdi:play"></ha-icon> Testen</button>
+          </div>
+          <div class="form-grid compact">
+            <label class="field">Helligkeit % (leer = ${Math.max(1, Math.round((ph.brightness_pct * scale) / 100))})
+              <input type="number" min="1" max="100" value="${rp.brightness_pct ?? ""}" data-dl="${rid}|${escapeHtml(ph.id)}|brightness_pct" />
+            </label>
+            <label class="field">Kelvin (leer = ${ph.kelvin})
+              <input type="number" min="1500" max="10000" step="100" value="${rp.kelvin ?? ""}" data-dl="${rid}|${escapeHtml(ph.id)}|kelvin" />
+            </label>
+            <label class="field">Eigene Szene (optional)
+              ${sceneSelect(`data-dl="${rid}|${escapeHtml(ph.id)}|scene"`, cat, room, rp.scene || null, "Keine – IQLight steuert")}
+            </label>
+          </div>
+          <button type="button" class="subpanel-toggle" data-subpanel="dlitems:${escapeHtml(pkey)}" data-default-open="${hasItems ? "1" : "0"}">
+            <span>Feste Werte je Lampe (WLED-Preset, Farbe …) (${(rp.items || []).length})</span>
+            <span style="margin-left:auto;">${itemsOpen ? "▴" : "▾"}</span>
+          </button>
+          ${itemsOpen ? renderRoomItems(room, { items: rp.items || [] }, cat, { key: pkey, capture: false, scenes: false }) : ""}
+        </div>`;
+    })
+    .join("");
+  const badge = [tuned ? `${tuned} Phase${tuned === 1 ? "" : "n"}` : "", scale !== 100 ? `${scale} %` : ""]
+    .filter(Boolean)
+    .join(" · ");
+  return `<div style="margin-top:10px;">
+      <button type="button" class="subpanel-toggle" data-subpanel="${escapeHtml(key)}" data-default-open="0">
+        <span>Tagesverlauf für diesen Raum anpassen</span>
+        ${badge ? `<span class="badge badge-info">${escapeHtml(badge)}</span>` : ""}
+        <span style="margin-left:auto;">${isOpen ? "▴" : "▾"}</span>
+      </button>
+      ${
+        isOpen
+          ? `<div style="margin-top:6px;">
+              <label class="field" style="max-width:260px;">Helligkeit gegenüber Tagesplan (%)
+                <input type="number" min="10" max="200" step="5" value="${scale}" data-dl-scale="${rid}" />
+              </label>
+              <div class="item-meta" style="margin:4px 0 8px;">Leere Felder nutzen den Tagesplan. Lampen mit festem Wert oder in der Szene bekommen keine Tagesphase.</div>
+              ${rows}
+            </div>`
+          : ""
+      }
+    </div>`;
 }
 
 /** Short German sentence describing what a mode does in a room. */
@@ -1974,6 +2064,11 @@ export function renderGlobalDefaultsForm(d, cat, rooms = []) {
       <label class="check-row"><input type="checkbox" data-rb="default|motion_enabled" ${d.motion_enabled ? "checked" : ""} /> Bewegungsmelder schalten das Licht</label>
       ${
         d.motion_enabled
+          ? `<label class="check-row" style="margin-top:6px;"><input type="checkbox" data-rb="default|motion_daylight" ${d.motion_daylight ? "checked" : ""} /> Tagesverlauf: Licht folgt den Tagesphasen (Natürliches Licht)</label>`
+          : ""
+      }
+      ${
+        d.motion_enabled
           ? `<div class="form-grid compact" style="margin-top:8px;">
               <label class="field">Bei keiner Bewegung
                 <select data-rb="default|motion_off_action">${options(MOTION_OFF_ACTIONS, offAction)}</select>
@@ -2102,7 +2197,11 @@ export function renderSingleRoomModeBody(profile, room, cat, openSubPanels = nul
   const gWindow = categoryFlag(rs, "use_global_window");
   const b = effectiveRoomBehavior(defaults, rs);
   const effOffAction = b.motion_off_action || "off";
-  const flowOn = rs.motion_scene ? nameOf(cat, rs.motion_scene) : "Lichter an";
+  const flowOn = b.motion_daylight
+    ? `Tagesverlauf${DAYLIGHT.status?.phase_name ? ` (${DAYLIGHT.status.phase_name})` : ""}`
+    : rs.motion_scene
+      ? nameOf(cat, rs.motion_scene)
+      : "Lichter an";
   const flowOff =
     effOffAction === "keep"
       ? "An lassen"
@@ -2131,6 +2230,7 @@ export function renderSingleRoomModeBody(profile, room, cat, openSubPanels = nul
     if (defaults.motion_time_from && defaults.motion_time_to) {
       globalMotionParts.push(`${defaults.motion_time_from}–${defaults.motion_time_to}`);
     }
+    if (defaults.motion_daylight) globalMotionParts.push("Tagesverlauf");
   }
   const globalLuxSensor = defaults.motion_lux_sensor || room.lux_sensor;
   // Say plainly where the lux sensor comes from: the global defaults may leave
@@ -2455,10 +2555,19 @@ export function renderSingleRoomModeBody(profile, room, cat, openSubPanels = nul
                 ? `<div class="motion-flow" data-motion-flow-for="${escapeHtml(room.id)}" data-flow-on="${escapeHtml(flowOn)}" data-flow-off="${escapeHtml(flowOff)}" data-flow-off-action="${escapeHtml(effOffAction)}">
                     ${buildMotionFlowHtml(flowOn, effOffAction, b.motion_off_minutes, flowOff)}
                   </div>
+                  ${
+                    !gMotion
+                      ? `<label class="check-row" style="margin:6px 0;"><input type="checkbox" data-rb="${escapeHtml(room.id)}|motion_daylight" ${b.motion_daylight ? "checked" : ""} /> Tagesverlauf: Licht folgt den Tagesphasen (Natürliches Licht)</label>`
+                      : ""
+                  }
                   <div class="form-grid compact">
-                    <label class="field">Bei Bewegung
-                      ${sceneSelect(`data-mr="${escapeHtml(room.id)}|motion_scene"`, cat, room, rs.motion_scene, "Lichter einfach einschalten")}
-                    </label>
+                    ${
+                      b.motion_daylight
+                        ? ""
+                        : `<label class="field">Bei Bewegung
+                            ${sceneSelect(`data-mr="${escapeHtml(room.id)}|motion_scene"`, cat, room, rs.motion_scene, "Lichter einfach einschalten")}
+                          </label>`
+                    }
                     ${
                       !gMotion
                         ? `<label class="field">Bei keiner Bewegung
@@ -2486,6 +2595,7 @@ export function renderSingleRoomModeBody(profile, room, cat, openSubPanels = nul
                         : ""
                     }
                   </div>
+                  ${b.motion_daylight ? renderRoomDaylight(room, rs, cat, openSubPanels) : ""}
                   ${renderMotionTimeWindow(room, rs, defaults, gMotion)}
                   ${motionOverridesHtml}`
                 : gMotion
@@ -2692,8 +2802,9 @@ export function renderModeRooms(panel) {
     </div>`;
 }
 
-function renderRoomItems(room, rs, cat) {
+function renderRoomItems(room, rs, cat, { key = room.id, capture = true, scenes = true } = {}) {
   const items = rs.items || [];
+  const k = escapeHtml(key);
   const missing = (room.lights || []).filter((eid) => !items.some((i) => i.entity_id === eid));
   const sceneOpts = slotOptionsScenes(cat, room).filter(
     (s) => !items.some((i) => i.entity_id === s.entity_id)
@@ -2701,14 +2812,16 @@ function renderRoomItems(room, rs, cat) {
   return `
     <div style="margin-top:12px;">
       <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:6px;">
-        <div style="${LABEL_CSS};margin:0;">Feste Lichtstimmung (${items.length})</div>
+        ${capture ? `<div style="${LABEL_CSS};margin:0;">Feste Lichtstimmung (${items.length})</div>` : ""}
         <div style="display:flex;gap:6px;flex-wrap:wrap;">
-          <button type="button" class="btn btn-sm" data-mr-capture="${escapeHtml(room.id)}"><ha-icon icon="mdi:camera-outline"></ha-icon> Aktuelles Licht des Raums übernehmen</button>
+          ${capture ? `<button type="button" class="btn btn-sm" data-mr-capture="${escapeHtml(room.id)}"><ha-icon icon="mdi:camera-outline"></ha-icon> Aktuelles Licht des Raums übernehmen</button>` : ""}
         </div>
       </div>
       ${
         items.length === 0
-          ? `<div class="item-meta">Stelle das Licht im Raum live ein und übernimm es mit einem Klick, oder füge unten Lampen, WLED-Presets oder Szenen hinzu.</div>`
+          ? capture
+            ? `<div class="item-meta">Stelle das Licht im Raum live ein und übernimm es mit einem Klick, oder füge unten Lampen, WLED-Presets oder Szenen hinzu.</div>`
+            : `<div class="item-meta">Füge Lampen oder WLED-Presets hinzu, die in dieser Phase einen festen Wert bekommen.</div>`
           : items
               .map((item, idx) => {
                 const displayName = item.name || nameOf(cat, item.entity_id);
@@ -2743,22 +2856,22 @@ function renderRoomItems(room, rs, cat) {
                   <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
                     ${
                       isLight || isSwitch
-                        ? `<button type="button" class="btn btn-sm" data-mri="${escapeHtml(room.id)}|${idx}|toggle">${item.state === "on" ? "An" : "Aus"}</button>`
+                        ? `<button type="button" class="btn btn-sm" data-mri="${k}|${idx}|toggle">${item.state === "on" ? "An" : "Aus"}</button>`
                         : ""
                     }
                     ${
                       isLight && item.state === "on"
-                        ? `<input type="number" min="1" max="100" value="${pct ?? 100}" style="width:68px;" data-mri="${escapeHtml(room.id)}|${idx}|bri" title="Helligkeit %" />
-                           ${showColorPicker ? `<input type="color" value="${hex}" data-mri="${escapeHtml(room.id)}|${idx}|color" title="RGB-Farbe" />` : ""}
-                           <input type="number" min="1500" max="10000" step="100" value="${item.color_temp_kelvin ?? ""}" placeholder="K" style="width:76px;" data-mri="${escapeHtml(room.id)}|${idx}|kelvin" title="Farbtemperatur in Kelvin" />
+                        ? `<input type="number" min="1" max="100" value="${pct ?? 100}" style="width:68px;" data-mri="${k}|${idx}|bri" title="Helligkeit %" />
+                           ${showColorPicker ? `<input type="color" value="${hex}" data-mri="${k}|${idx}|color" title="RGB-Farbe" />` : ""}
+                           <input type="number" min="1500" max="10000" step="100" value="${item.color_temp_kelvin ?? ""}" placeholder="K" style="width:76px;" data-mri="${k}|${idx}|kelvin" title="Farbtemperatur in Kelvin" />
                            <span class="kelvin-btns">
-                             <button type="button" class="btn btn-sm" data-mri="${escapeHtml(room.id)}|${idx}|kpreset|2700" title="Warmweiß 2700 K">W</button>
-                             <button type="button" class="btn btn-sm" data-mri="${escapeHtml(room.id)}|${idx}|kpreset|4000" title="Neutralweiß 4000 K">N</button>
-                             <button type="button" class="btn btn-sm" data-mri="${escapeHtml(room.id)}|${idx}|kpreset|6000" title="Kaltweiß 6000 K">K</button>
+                             <button type="button" class="btn btn-sm" data-mri="${k}|${idx}|kpreset|2700" title="Warmweiß 2700 K">W</button>
+                             <button type="button" class="btn btn-sm" data-mri="${k}|${idx}|kpreset|4000" title="Neutralweiß 4000 K">N</button>
+                             <button type="button" class="btn btn-sm" data-mri="${k}|${idx}|kpreset|6000" title="Kaltweiß 6000 K">K</button>
                            </span>
                            ${
                              effects.length
-                               ? `<select style="width:130px;" data-mri="${escapeHtml(room.id)}|${idx}|effect" title="Effekt">
+                               ? `<select style="width:130px;" data-mri="${k}|${idx}|effect" title="Effekt">
                                    <option value="">Kein Effekt</option>
                                    ${effects
                                      .map(
@@ -2773,7 +2886,7 @@ function renderRoomItems(room, rs, cat) {
                     }
                     ${
                       isSelect && presetOpts.length
-                        ? `<select style="width:160px;" data-mri="${escapeHtml(room.id)}|${idx}|option">
+                        ? `<select style="width:160px;" data-mri="${k}|${idx}|option">
                             ${presetOpts
                               .map(
                                 (opt) =>
@@ -2783,7 +2896,7 @@ function renderRoomItems(room, rs, cat) {
                            </select>`
                         : ""
                     }
-                    <button type="button" class="btn btn-sm btn-danger" data-mri="${escapeHtml(room.id)}|${idx}|del"><ha-icon icon="mdi:close"></ha-icon></button>
+                    <button type="button" class="btn btn-sm btn-danger" data-mri="${k}|${idx}|del"><ha-icon icon="mdi:close"></ha-icon></button>
                   </div>
                 </div>`;
               })
@@ -2793,15 +2906,15 @@ function renderRoomItems(room, rs, cat) {
         ${
           missing.length
             ? `<div style="display:flex;gap:6px;">
-                <select data-mr-additem-sel="${escapeHtml(room.id)}">
+                <select data-mr-additem-sel="${k}">
                   ${missing.map((eid) => `<option value="${escapeHtml(eid)}">[${escapeHtml(roomKindMeta(findEntry(cat, eid) || { entity_id: eid }).label)}] ${escapeHtml(nameOf(cat, eid))}</option>`).join("")}
                 </select>
-                <button type="button" class="btn btn-sm" data-mr-additem="${escapeHtml(room.id)}"><ha-icon icon="mdi:plus"></ha-icon> Licht / Preset</button>
+                <button type="button" class="btn btn-sm" data-mr-additem="${k}"><ha-icon icon="mdi:plus"></ha-icon> Licht / Preset</button>
               </div>`
             : ""
         }
         ${
-          sceneOpts.length
+          scenes && sceneOpts.length
             ? `<div style="display:flex;gap:6px;">
                 <select data-mr-addscene-sel="${escapeHtml(room.id)}">
                   <option value="">Szene hinzufügen…</option>
@@ -2926,7 +3039,9 @@ function parseBehaviorValue(field, el) {
     if (el.type === "checkbox") return el.checked ? KELVIN_NORMAL : null;
     return el.value === "" ? null : Number(el.value);
   }
-  if (field === "motion_enabled" || field === "motion_only_when_dark") return el.checked;
+  if (field === "motion_enabled" || field === "motion_only_when_dark" || field === "motion_daylight") {
+    return el.checked;
+  }
   if (field === "switch_action" || field === "window_action" || field === "motion_off_action") {
     return el.value;
   }
@@ -2954,8 +3069,27 @@ function bindSingleRoomModeEvents(panel, p, { onDirty = null, root = null } = {}
   const markDirty = () => {
     if (onDirty) onDirty();
   };
+  // Items of a room ("rid") or of one Tagesverlauf phase ("rid~phase").
+  const dlPhase = (rid, phaseId) => {
+    const rs = settingsFor(rid);
+    rs.daylight_phases = rs.daylight_phases || {};
+    if (!rs.daylight_phases[phaseId]) {
+      rs.daylight_phases[phaseId] = { brightness_pct: null, kelvin: null, scene: null, items: [] };
+    }
+    const ph = rs.daylight_phases[phaseId];
+    ph.items = ph.items || [];
+    return ph;
+  };
+  const itemsFor = (key) => {
+    const [rid, phaseId] = String(key).split("~");
+    if (phaseId) return dlPhase(rid, phaseId).items;
+    const rs = settingsFor(rid);
+    rs.items = rs.items || [];
+    return rs.items;
+  };
   const rerenderFields = new Set([
     "motion_enabled",
+    "motion_daylight",
     "motion_off_action",
     "switch_action",
     "motion_only_when_dark",
@@ -3232,12 +3366,12 @@ function bindSingleRoomModeEvents(panel, p, { onDirty = null, root = null } = {}
     const [rid, idxText, action, extra] = el.dataset.mri.split("|");
     const evt = action === "toggle" || action === "del" || action === "kpreset" ? "click" : "change";
     el.addEventListener(evt, () => {
-      const rs = settingsFor(rid);
+      const list = itemsFor(rid);
       const idx = Number(idxText);
-      const item = rs.items[idx];
+      const item = list[idx];
       if (!item) return;
       if (action === "toggle") item.state = item.state === "on" ? "off" : "on";
-      else if (action === "del") rs.items.splice(idx, 1);
+      else if (action === "del") list.splice(idx, 1);
       else if (action === "bri") item.brightness = percentToBrightness(el.value);
       else if (action === "color") {
         const rgb = hexToRgb(el.value);
@@ -3286,7 +3420,7 @@ function bindSingleRoomModeEvents(panel, p, { onDirty = null, root = null } = {}
       };
       if (eid.startsWith("light.")) item.brightness = 200;
       if (isSelect && entry?.options?.length) item.option = entry.options[0];
-      settingsFor(rid).items.push(item);
+      itemsFor(rid).push(item);
       markDirty();
       panel._render();
     })
@@ -3331,6 +3465,46 @@ function bindSingleRoomModeEvents(panel, p, { onDirty = null, root = null } = {}
         );
       } catch (err) {
         panel._showToast(`Übernehmen fehlgeschlagen: ${err?.message || err}`, true);
+      }
+    })
+  );
+  r.querySelectorAll("[data-dl]").forEach((el) =>
+    el.addEventListener("change", () => {
+      const [rid, phaseId, field] = el.dataset.dl.split("|");
+      const ph = dlPhase(rid, phaseId);
+      if (field === "scene") ph.scene = el.value || null;
+      else if (el.value === "") ph[field] = null;
+      else {
+        const [lo, hi] = field === "kelvin" ? [1500, 10000] : [1, 100];
+        ph[field] = Math.max(lo, Math.min(hi, Math.round(Number(el.value))));
+      }
+      markDirty();
+      panel._render();
+    })
+  );
+  r.querySelectorAll("[data-dl-scale]").forEach((el) =>
+    el.addEventListener("change", () => {
+      const rs = settingsFor(el.dataset.dlScale);
+      rs.daylight_scale = Math.max(10, Math.min(200, Math.round(Number(el.value) || 100)));
+      markDirty();
+      panel._render();
+    })
+  );
+  r.querySelectorAll("[data-dl-test]").forEach((el) =>
+    el.addEventListener("click", async () => {
+      const [rid, phaseId] = el.dataset.dlTest.split("|");
+      try {
+        const res = await panel._hass.callWS({
+          type: "iqlight/daylight/preview",
+          room_id: rid,
+          phase_id: phaseId,
+          settings: settingsFor(rid),
+        });
+        if (res.state) panel._state = res.state;
+        const name = (DAYLIGHT.plan?.phases || []).find((x) => x.id === phaseId)?.name || phaseId;
+        panel._showToast(`Test „${name}“ · ${res.result?.applied || 0} geschaltet`);
+      } catch (err) {
+        panel._showToast(`Test fehlgeschlagen: ${err?.message || err}`, true);
       }
     })
   );

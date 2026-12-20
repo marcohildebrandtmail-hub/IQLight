@@ -1,5 +1,5 @@
-/* IQLight 0.15.0 · native ES module sidebar panel · zero build step */
-import { DESIGN_CSS, LOGO, masterSwitch } from "./iqlight-design.js?v=0.15.0";
+/* IQLight 0.16.0 · native ES module sidebar panel · zero build step */
+import { DESIGN_CSS, LOGO, masterSwitch } from "./iqlight-design.js?v=0.16.0";
 import {
   PRESET_COLORS,
   PRESET_ICONS,
@@ -11,12 +11,19 @@ import {
   itemSwatchColor,
   percentToBrightness,
   profileStatsText,
-} from "./iqlight-utils.js?v=0.15.0";
-import { bindCombinedTab, renderCombinedTab } from "./iqlight-combined.js?v=0.15.0";
-import { bindModeRooms, bindRoomsTab, renderModeRooms, renderRoomsTab } from "./iqlight-rooms.js?v=0.15.0";
+} from "./iqlight-utils.js?v=0.16.0";
+import { bindCombinedTab, renderCombinedTab } from "./iqlight-combined.js?v=0.16.0";
+import {
+  bindModeRooms,
+  bindRoomsTab,
+  renderModeRooms,
+  renderRoomsTab,
+  setDaylightContext,
+} from "./iqlight-rooms.js?v=0.16.0";
+import { bindDaylightTab, renderDaylightTab } from "./iqlight-daylight.js?v=0.16.0";
 
-const FRONTEND_VERSION = "0.15.0";
-const PANEL_TAG = "iqlight-panel-0-15-0";
+const FRONTEND_VERSION = "0.16.0";
+const PANEL_TAG = "iqlight-panel-0-16-0";
 
 const PANEL_CSS = `
 ${DESIGN_CSS}
@@ -1957,17 +1964,21 @@ class IQLightPanel extends HTMLElement {
     const tabs = [
       ["profiles", "view-grid-outline", "Modi", "Modi", st.profiles.length],
       ["rooms", "floor-plan", "Räume", "Räume", rooms.length],
+      ["daylight", "weather-sunset", "Tagesverlauf", "Tag"],
       ["combined", "lightbulb-multiple-outline", "Kombi-Leuchten", "Kombi", st.combined_lights?.length],
       ["snapshot", "camera-outline", "Live-Snapshot", "Snapshot"],
       ["editor", "tune", "Editor", "Editor"],
       ["settings", "cog-outline", "Einstellungen", "System"],
     ];
     const candidates = this._catalog?.combined_candidates?.length;
+    setDaylightContext(st.daylight, st.daylight_status);
     const bodyHtml =
       this._tab === "profiles"
         ? this._renderProfilesTab()
         : this._tab === "rooms"
           ? renderRoomsTab(this)
+          : this._tab === "daylight"
+            ? renderDaylightTab(this)
           : this._tab === "combined"
             ? renderCombinedTab(this)
             : this._tab === "snapshot"
@@ -2139,6 +2150,7 @@ class IQLightPanel extends HTMLElement {
     r.getElementById("btn-new-mode")?.addEventListener("click", () => this._newMode());
     if (this._tab === "rooms") bindRoomsTab(this);
     if (this._tab === "combined") bindCombinedTab(this);
+    if (this._tab === "daylight") bindDaylightTab(this);
     r.getElementById("btn-normal")?.addEventListener("click", () => this._activate("normal"));
 
     r.querySelectorAll(".more-actions button").forEach((el) =>

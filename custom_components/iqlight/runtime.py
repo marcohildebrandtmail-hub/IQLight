@@ -11,7 +11,10 @@ from typing import Any
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import CALLBACK_TYPE, Event, HomeAssistant, callback
 from homeassistant.helpers import entity_registry as er
-from homeassistant.helpers.event import async_track_state_change_event
+from homeassistant.helpers.event import (
+    async_track_state_change_event,
+    async_track_time_change,
+)
 from homeassistant.util import dt as dt_util
 
 from .combined_lights import (
@@ -21,6 +24,7 @@ from .combined_lights import (
     new_combined_light_id,
 )
 from .const import DOMAIN, FREE_DESIGN_PROFILE_ID, NORMAL_PROFILE_ID, VERSION
+from .daylight import DaylightPlan, DayPhase, format_hm
 from .delivery import AsyncStateCallback, SmartDelivery
 from .engine import apply_items, sync_external_blockers
 from .models import (
@@ -71,8 +75,11 @@ class IQLightRuntime:
             now_hm=lambda: dt_util.now().strftime("%H:%M"),
             delivery=self.delivery,
             on_change=self.publish,
+            get_phase=self.current_phase,
         )
         self._room_unsub: CALLBACK_TYPE | None = None
+        self._phase_unsub: CALLBACK_TYPE | None = None
+        self._last_phase_id: str | None = None
 
     def _track_delivery_states(
         self, entity_ids: list[str], async_cb: AsyncStateCallback
@@ -165,6 +172,99 @@ class IQLightRuntime:
         await self.store.async_load()
         self._refresh_auto_reset_listener()
         self._refresh_room_listener()
+        self._last_phase_id = (phase := self.current_phase()) and phase.id
+        self._phase_unsub = async_track_time_change(self.hass, self._on_minute, second=5)
+
+    # ------------------------------------------------------------- Tagesverlauf
+    def _sun_minutes(self, day: Any) -> tuple[int | None, int | None]:
+        """Local sunrise/sunset of `day` in minutes after midnight (None if unknown)."""
+        try:
+            from homeassistant.helpers.sun import get_astral_event_date
+
+            out: list[int | None] = []
+            for event in ("sunrise", "sunset"):
+                when = get_astral_event_date(self.hass, event, day)
+                if when is None:
+                    out.append(None)
+                    continue
+                local = dt_util.as_local(when)
+                out.append(local.hour * 60 + local.minute)
+            return out[0], out[1]
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.debug("IQLight Sonnenzeiten nicht verfügbar: %s", err)
+            return None, None
+
+    def _phase_entity_values(self, plan: DaylightPlan) -> dict[str, str]:
+        values: dict[str, str] = {}
+        for phase in plan.phases:
+            if phase.entity_id and (st := self.hass.states.get(phase.entity_id)) is not None:
+                values[phase.entity_id] = str(st.state)
+        return values
+
+    def daylight_status(self) -> dict[str, Any] | None:
+        """Today's schedule and the active phase for the panel."""
+        plan = self.config.daylight
+        now = dt_util.now()
+        sunrise, sunset = self._sun_minutes(now.date())
+        entities = self._phase_entity_values(plan)
+        active = plan.active(now.hour * 60 + now.minute, sunrise, sunset, entities)
+        if active is None:
+            return None
+        cur, _cur_start, nxt, nxt_start = active
+        return {
+            "phase_id": cur.id,
+            "phase_name": cur.name,
+            "next_phase_id": nxt.id,
+            "next_phase_name": nxt.name,
+            "next_start": format_hm(nxt_start),
+            "sunrise": format_hm(sunrise) if sunrise is not None else None,
+            "sunset": format_hm(sunset) if sunset is not None else None,
+            "schedule": [
+                {"phase_id": p.id, "start": format_hm(m)}
+                for m, p in plan.schedule(sunrise, sunset, entities)
+            ],
+        }
+
+    def current_phase(self) -> DayPhase | None:
+        status = self.daylight_status()
+        return self.config.daylight.phase(status["phase_id"]) if status else None
+
+    @callback
+    def _on_minute(self, _now: Any) -> None:
+        if self.stopped:
+            return
+        phase = self.current_phase()
+        phase_id = phase.id if phase else None
+        if phase_id == self._last_phase_id:
+            return
+        self._last_phase_id = phase_id
+        self.publish()
+        if self.rooms.any_enabled():
+            self.hass.async_create_task(self.rooms.async_phase_changed())
+
+    async def save_daylight(self, raw_plan: dict[str, Any]) -> DaylightPlan:
+        """Store the global day plan; running lights follow a changed active phase."""
+        self.config.daylight = DaylightPlan.from_dict(raw_plan)
+        await self.store.async_save(config=self.config)
+        self._last_phase_id = None
+        self._on_minute(None)
+        self.publish()
+        return self.config.daylight
+
+    async def preview_daylight(
+        self, room_id: str, phase_id: str, raw_settings: dict[str, Any] | None = None
+    ) -> ExecutionResult:
+        """Test a phase in one room (with unsaved room settings if given)."""
+        room = self.get_room(room_id)
+        phase = self.config.daylight.phase(phase_id)
+        if phase is None:
+            raise ValueError(f"Tagesphase nicht gefunden: {phase_id}")
+        settings = (
+            ModeRoomSettings.from_dict(raw_settings)
+            if isinstance(raw_settings, dict)
+            else self.active_profile.room_settings(room_id)
+        )
+        return await self.rooms.async_preview_daylight(room, settings, phase)
 
     async def stop(self) -> None:
         self.stopped = True
@@ -173,6 +273,9 @@ class IQLightRuntime:
         if self._room_unsub is not None:
             self._room_unsub()
             self._room_unsub = None
+        if self._phase_unsub is not None:
+            self._phase_unsub()
+            self._phase_unsub = None
         self.delivery.stop()
         self.rooms.stop()
         self._listeners.clear()
@@ -291,6 +394,8 @@ class IQLightRuntime:
             "room_status": {
                 r.id: self.rooms.room_status(r) for r in self.config.ordered_rooms()
             },
+            "daylight": self.config.daylight.to_dict(),
+            "daylight_status": self.daylight_status(),
         }
 
     async def activate_profile(
@@ -976,6 +1081,7 @@ class IQLightRuntime:
                 cl.max_kelvin,
                 kelvin_offset=cal.kelvin_offset,
                 brightness_scale=cal.brightness_scale,
+                mix_mode=cl.mix_mode,
             )
 
             async def _push_ch(ch_eid: str, ch_bri: int) -> None:
