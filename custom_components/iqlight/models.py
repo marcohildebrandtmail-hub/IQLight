@@ -251,6 +251,7 @@ class LightProfile:
             switch_action=d.switch_action if g_switch else b.switch_action,
             switch_brightness_pct=d.switch_brightness_pct if g_switch else b.switch_brightness_pct,
             switch_pause_minutes=d.switch_pause_minutes if g_switch else b.switch_pause_minutes,
+            switch_kelvin=d.switch_kelvin if g_switch else b.switch_kelvin,
             window_action=d.window_action if g_window else b.window_action,
         )
 

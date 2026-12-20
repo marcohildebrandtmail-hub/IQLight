@@ -43,7 +43,7 @@ MOTION_DOMAINS = ("binary_sensor",)
 WINDOW_DOMAINS = ("binary_sensor", "input_boolean")
 LUX_DOMAINS = ("sensor",)
 
-SWITCH_ACTIONS = ("ignore", "toggle", "bright", "off", "scene", "restore")
+SWITCH_ACTIONS = ("ignore", "toggle", "instant", "bright", "off", "scene", "restore")
 WINDOW_ACTIONS = ("normal", "block_motion", "lights_off", "lights_off_and_block")
 ACTIVATE_ACTIONS = ("keep", "off", "scene", "items")
 MOTION_OFF_ACTIONS = ("off", "scene", "restore", "keep")
@@ -237,6 +237,7 @@ class RoomBehavior:
     switch_action: str = "bright"
     switch_brightness_pct: int = 100
     switch_pause_minutes: float = 10.0  # motion paused after a switch press
+    switch_kelvin: int | None = None  # colour temperature on switch-on (None = unchanged)
     window_action: str = "normal"
 
     def to_dict(self) -> dict[str, Any]:
@@ -252,6 +253,7 @@ class RoomBehavior:
             "switch_action": self.switch_action,
             "switch_brightness_pct": self.switch_brightness_pct,
             "switch_pause_minutes": self.switch_pause_minutes,
+            "switch_kelvin": self.switch_kelvin,
             "window_action": self.window_action,
         }
 
@@ -281,6 +283,11 @@ class RoomBehavior:
             _optional_hhmm(raw.get("motion_time_to"))
             if "motion_time_to" in raw
             else base.motion_time_to
+        )
+        kelvin = (
+            _optional_int(raw.get("switch_kelvin"), 1500, 10000)
+            if "switch_kelvin" in raw
+            else base.switch_kelvin
         )
         try:
             bri = int(raw.get("switch_brightness_pct", base.switch_brightness_pct))
@@ -312,6 +319,7 @@ class RoomBehavior:
                 0.0,
                 720.0,
             ),
+            switch_kelvin=kelvin,
             window_action=_choice(raw.get("window_action"), WINDOW_ACTIONS, base.window_action),
         )
 
@@ -323,7 +331,12 @@ MOTION_CATEGORY_FIELDS = (
     "motion_time_from",
     "motion_time_to",
 )
-SWITCH_CATEGORY_FIELDS = ("switch_action", "switch_brightness_pct", "switch_pause_minutes")
+SWITCH_CATEGORY_FIELDS = (
+    "switch_action",
+    "switch_brightness_pct",
+    "switch_pause_minutes",
+    "switch_kelvin",
+)
 
 
 @dataclass

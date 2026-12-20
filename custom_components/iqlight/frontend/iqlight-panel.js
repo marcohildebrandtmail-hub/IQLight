@@ -1,4 +1,4 @@
-/* IQLight 0.11.1 · native ES module sidebar panel · zero build step */
+/* IQLight 0.12.0 · native ES module sidebar panel · zero build step */
 import {
   PRESET_COLORS,
   PRESET_ICONS,
@@ -10,12 +10,12 @@ import {
   itemSwatchColor,
   percentToBrightness,
   profileStatsText,
-} from "./iqlight-utils.js?v=0.11.1";
-import { bindCombinedTab, renderCombinedTab } from "./iqlight-combined.js?v=0.11.1";
-import { bindModeRooms, bindRoomsTab, renderModeRooms, renderRoomsTab } from "./iqlight-rooms.js?v=0.11.1";
+} from "./iqlight-utils.js?v=0.12.0";
+import { bindCombinedTab, renderCombinedTab } from "./iqlight-combined.js?v=0.12.0";
+import { bindModeRooms, bindRoomsTab, renderModeRooms, renderRoomsTab } from "./iqlight-rooms.js?v=0.12.0";
 
-const FRONTEND_VERSION = "0.11.1";
-const PANEL_TAG = "iqlight-panel-0-11-1";
+const FRONTEND_VERSION = "0.12.0";
+const PANEL_TAG = "iqlight-panel-0-12-0";
 
 const PANEL_CSS = `
 :host {
@@ -108,6 +108,22 @@ const PANEL_CSS = `
 .section,
 .room-card {
   scroll-margin-top: 72px;
+}
+.kelvin-range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: #fff;
+  border: 2px solid var(--primary-color, #3b82f6);
+  box-shadow: 0 1px 4px rgba(0,0,0,0.35);
+}
+.kelvin-range::-moz-range-thumb {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: #fff;
+  border: 2px solid var(--primary-color, #3b82f6);
 }
 .room-rules-slot { grid-column: 1 / -1; }
 .room-rules-slot > .section { margin-bottom: 0; }
