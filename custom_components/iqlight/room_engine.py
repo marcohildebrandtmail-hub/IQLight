@@ -759,14 +759,17 @@ class RoomEngine:
                 if new_s == "on" and old_s not in ("on", *_INVALID):
                     await self.async_window_opened(room, entity_id)
                 elif old_s == "on" and new_s != "on":
-                    await self.async_window_closed(room)
+                    await self.async_window_closed(room, entity_id)
 
-    async def async_motion_detected(self, room: Room, sensor: str) -> None:
+    async def async_motion_detected(
+        self, room: Room, sensor: str, *, door_scene: str | None = None, door: bool = False
+    ) -> None:
+        """Motion (or, with `door`, an opened door/window set to "Licht an")."""
         room = self._eff(room)
         groups = room.control_groups()
         ready = []
         for group in groups:
-            if sensor not in group.motion_sensors:
+            if not door and sensor not in group.motion_sensors:
                 continue
             if self._prepare_motion(group, sensor):
                 ready.append(group)
@@ -781,18 +784,23 @@ class RoomEngine:
         settings = mode.room_settings(room.id)
         override = settings.sensor_overrides.get(sensor)
         scene = (override.scene if override else None) or settings.motion_scene
+        source = "Tür/Fenster auf" if door else "Bewegung"
         unrestricted = sensor not in room.motion_targets and len(ready) == len(groups)
+        if door_scene and await self._input_scene(
+            room, ready, door_scene, source, unrestricted=unrestricted
+        ):
+            return
         phase = self.daylight_phase(room, mode)
         if phase is not None:
             await self._apply_daylight(
-                room, ready, phase, settings, unrestricted=unrestricted, source="Bewegung"
+                room, ready, phase, settings, unrestricted=unrestricted, source=source
             )
             return
         if scene and await self._input_scene(
-            room, ready, scene, "Bewegung", unrestricted=unrestricted
+            room, ready, scene, source, unrestricted=unrestricted
         ):
             return
-        self._note(room, "Bewegung → Licht an")
+        self._note(room, f"{source} → Licht an")
         for group in ready:
             await self._lights(group, on=True)
 
@@ -1226,8 +1234,26 @@ class RoomEngine:
             self._note(room, "Fenster offen → Licht aus")
         elif action == "block_motion":
             self._note(room, "Fenster offen → Bewegungsmelder pausiert")
+        elif action == "light_on":
+            await self._door_pulse(room, window, opened=True)
 
-    async def async_window_closed(self, room: Room) -> None:
+    async def _door_pulse(self, room: Room, window: str, *, opened: bool) -> None:
+        """Door/window set to "Licht an": acts like one short motion.
+
+        Opening switches the light on (like motion, incl. time window and lux limit);
+        opening and closing (re)start the normal "no motion" off timer.
+        """
+        room = self._eff(room)
+        if opened:
+            override = self._get_mode().room_settings(room.id).window_overrides.get(window)
+            await self.async_motion_detected(
+                room, window, door=True, door_scene=override.scene if override else None
+            )
+        for group in room.control_groups():
+            if self._control(group).auto_on:
+                self._motion_cleared(group)
+
+    async def async_window_closed(self, room: Room, window: str | None = None) -> None:
         """Window closed while someone is still in the room: switch the light on now.
 
         Motion sensors stay "on" while people are present, so without this the
@@ -1237,6 +1263,8 @@ class RoomEngine:
             return
         mode = self._get_mode()
         room = self._eff(room, mode)
+        if window and self.window_action_for(room, window, mode) == "light_on":
+            await self._door_pulse(room, window, opened=False)
         if not self.blocking_windows_open(room, mode):
             sensors = dict.fromkeys(
                 self._active_motion_sensor(group, mode) for group in room.control_groups()

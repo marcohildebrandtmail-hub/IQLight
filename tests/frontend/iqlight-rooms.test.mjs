@@ -692,3 +692,16 @@ test("Sonder-Automatisierungen je Raum und Modus", () => {
   assert.match(html, /an in: Party/);
   assert.doesNotMatch(html, /<option value="automation.wandregal">/);
 });
+
+test("Tür/Fenster auf → Licht an mit optionaler Szene", () => {
+  const room = { id: "flur", name: "Flur", lights: ["light.a"], windows: ["binary_sensor.tuer"], motion_sensors: [], switches: [] };
+  const profile = {
+    id: "normal",
+    room_defaults: {},
+    rooms: { flur: { use_global_window: false, behavior: { window_action: "light_on" }, window_overrides: {} } },
+  };
+  const html = renderSingleRoomModeBody(profile, room, { scenes: [{ entity_id: "scene.flur_hell", name: "Hell" }] }, new Set(["window:flur:open"]));
+  assert.match(html, /value="light_on"/);
+  assert.match(html, /data-mrw="flur\|binary_sensor.tuer\|scene"/);
+  assert.equal(hasActiveWindowOverride({ action: null, scene: "scene.x" }), true);
+});

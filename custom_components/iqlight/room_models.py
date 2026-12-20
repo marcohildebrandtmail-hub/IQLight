@@ -53,7 +53,7 @@ SWITCH_ACTIONS = (
     "ignore", "toggle", "instant", "bright", "on", "max_on", "max_toggle",
     "off", "scene", "scene_on", "restore",
 )
-WINDOW_ACTIONS = ("normal", "block_motion", "lights_off", "lights_off_and_block")
+WINDOW_ACTIONS = ("normal", "block_motion", "lights_off", "lights_off_and_block", "light_on")
 ACTIVATE_ACTIONS = ("keep", "off", "scene", "items")
 MOTION_OFF_ACTIONS = ("off", "scene", "restore", "keep")
 
@@ -600,15 +600,19 @@ class WindowOverride:
     """Per window / door tweak inside a mode/room."""
 
     action: str | None = None
+    scene: str | None = None  # "light_on": this scene instead of the motion light
 
     def to_dict(self) -> dict[str, Any]:
-        return {"action": self.action}
+        return {"action": self.action, "scene": self.scene}
 
     @classmethod
     def from_dict(cls, raw: Any) -> WindowOverride:
         if not isinstance(raw, dict):
             return cls()
-        return cls(action=_optional_choice(raw.get("action"), WINDOW_ACTIONS))
+        return cls(
+            action=_optional_choice(raw.get("action"), WINDOW_ACTIONS),
+            scene=_optional_entity(raw.get("scene"), ("scene",)),
+        )
 
 
 @dataclass

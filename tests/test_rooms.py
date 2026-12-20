@@ -797,6 +797,56 @@ class EngineTests(unittest.TestCase):
 
         run(go())
 
+    def test_door_open_turns_light_on_like_motion(self) -> None:
+        cfg, room = _config_with_room()
+        d = cfg.profiles["normal"].room_defaults
+        d.motion_daylight = False
+        d.motion_off_minutes = 5
+        d.window_action = "light_on"
+        h = Harness(cfg)
+
+        async def go():
+            await h.change("binary_sensor.kueche_fenster", "on")
+            self.assertEqual(h.hass.states.get("light.kueche").state, "on")
+            self.assertIn("Tür/Fenster auf", h.engine.room_status(room)["last_event"])
+            # Door stays open: light still goes off after the normal delay.
+            await h.clock.advance(5 * 60 + 1)
+            self.assertEqual(h.hass.states.get("light.kueche").state, "off")
+
+            # Outside the time window the door does nothing.
+            d.motion_time_from, d.motion_time_to = "08:00", "09:00"
+            h.engine._now_hm = lambda: "21:00"
+            await h.change("binary_sensor.kueche_fenster", "off")
+            await h.change("binary_sensor.kueche_fenster", "on")
+            self.assertEqual(h.hass.states.get("light.kueche").state, "off")
+
+        run(go())
+
+    def test_door_override_scene(self) -> None:
+        cfg, room = _config_with_room()
+        prof = cfg.profiles["normal"]
+        prof.room_defaults.motion_daylight = False
+        settings = room_models.ModeRoomSettings.from_dict(
+            {
+                "use_global_window": False,
+                "window_overrides": {
+                    "binary_sensor.kueche_fenster": {"action": "light_on", "scene": "scene.tuer"}
+                },
+            },
+            prof.room_defaults,
+        )
+        prof.rooms[room.id] = settings
+        self.assertEqual(
+            settings.window_overrides["binary_sensor.kueche_fenster"].scene, "scene.tuer"
+        )
+        h = Harness(cfg)
+
+        async def go():
+            await h.change("binary_sensor.kueche_fenster", "on")
+            self.assertIn(("scene", "turn_on"), h.services())
+
+        run(go())
+
     def test_window_blocks_motion_or_turns_off(self) -> None:
         cfg, room = _config_with_room()
         cfg.profiles["normal"].room_defaults.window_action = "block_motion"

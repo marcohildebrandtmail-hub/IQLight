@@ -1,4 +1,4 @@
-/* IQLight 0.25.0 · rooms tab and per-mode room rules · zero dependencies */
+/* IQLight 0.26.0 · rooms tab and per-mode room rules · zero dependencies */
 import {
   LIGHT_KIND_META,
   brightnessToPercent,
@@ -8,8 +8,8 @@ import {
   itemSwatchColor,
   percentToBrightness,
   roomKindMeta,
-} from "./iqlight-utils.js?v=0.25.0";
-import { formatCalibrationBadge } from "./iqlight-combined.js?v=0.25.0";
+} from "./iqlight-utils.js?v=0.26.0";
+import { formatCalibrationBadge } from "./iqlight-combined.js?v=0.26.0";
 
 const ROOM_CAL_KELVINS = [2700, 3500, 4000, 5000, 6500];
 
@@ -129,6 +129,7 @@ export const WINDOW_ACTIONS = [
   ["block_motion", "Bewegungsmelder ignorieren"],
   ["lights_off", "Licht ausschalten"],
   ["lights_off_and_block", "Licht aus & Bewegung sperren"],
+  ["light_on", "Beim Öffnen Licht an (wie Bewegung)"],
 ];
 
 export const ACTIVATE_ACTIONS = [
@@ -854,7 +855,7 @@ export function hasActiveSwitchOverride(ov) {
 }
 
 export function hasActiveWindowOverride(ov) {
-  return Boolean(ov && typeof ov === "object" && ov.action);
+  return Boolean(ov && typeof ov === "object" && (ov.action || ov.scene));
 }
 
 function isSubPanelOpen(openSubPanels, key, defaultOpen = false) {
@@ -3017,7 +3018,7 @@ export function renderSingleRoomModeBody(profile, room, cat, openSubPanels = nul
   let windowOverridesHtml = "";
   if (gWindow) {
     windowOverridesHtml = globalDeviceHint("Kontakt", windows, cat);
-  } else if (windows.length === 1 && activeWinOvs.length === 0) {
+  } else if (windows.length === 1 && activeWinOvs.length === 0 && b.window_action !== "light_on") {
     windowOverridesHtml = `<div class="item-meta" style="margin-top:8px;">Kontakt: <b>${escapeHtml(nameOf(cat, windows[0]))}</b></div>`;
   } else if (windows.length >= 1) {
     const key = `window:${room.id}`;
@@ -3042,6 +3043,11 @@ export function renderSingleRoomModeBody(profile, room, cat, openSubPanels = nul
                         <option value="" ${!ov.action ? "selected" : ""}>Wie Raum (${escapeHtml(windowActionLabel(b.window_action))})</option>
                         ${options(WINDOW_ACTIONS, ov.action)}
                       </select>
+                      ${
+                        (ov.action || b.window_action) === "light_on"
+                          ? sceneSelect(`data-mrw="${escapeHtml(room.id)}|${escapeHtml(eid)}|scene"`, cat, room, ov.scene, "Licht wie bei Bewegung")
+                          : ""
+                      }
                     </div>
                   </div>`;
               })
@@ -4005,9 +4011,12 @@ function bindSingleRoomModeEvents(panel, p, { onDirty = null, root = null } = {}
       const [rid, eid, field] = el.dataset.mrw.split("|");
       const rs = settingsFor(rid);
       rs.window_overrides = rs.window_overrides || {};
-      rs.window_overrides[eid] = { action: el.value || null };
-      if (field === "action" && !el.value) delete rs.window_overrides[eid];
+      const ov = { action: null, scene: null, ...(rs.window_overrides[eid] || {}) };
+      ov[field] = el.value || null;
+      if (!ov.action && !ov.scene) delete rs.window_overrides[eid];
+      else rs.window_overrides[eid] = ov;
       markDirty();
+      if (field === "action") panel._render();
     })
   );
   r.querySelectorAll("[data-mri]").forEach((el) => {
