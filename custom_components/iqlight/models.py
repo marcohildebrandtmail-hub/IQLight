@@ -451,6 +451,9 @@ class GlobalSettings:
     """Global non-intrusive settings for IQLight."""
 
     enabled: bool = True
+    # Room switches: only used while the master switch is off, so single rooms can be
+    # handed to IQLight one by one while the old automations are being replaced.
+    enabled_rooms: list[str] = field(default_factory=list)
     default_transition: float = DEFAULT_TRANSITION
     auto_backup_before_activate: bool = True
     sync_blockers_enabled: bool = False  # Off by default: never touch existing helpers unasked
@@ -460,6 +463,7 @@ class GlobalSettings:
     def to_dict(self) -> dict[str, Any]:
         return {
             "enabled": self.enabled,
+            "enabled_rooms": list(self.enabled_rooms),
             "default_transition": self.default_transition,
             "auto_backup_before_activate": self.auto_backup_before_activate,
             "sync_blockers_enabled": self.sync_blockers_enabled,
@@ -478,8 +482,13 @@ class GlobalSettings:
         ]
         reset_ent = raw.get("default_auto_reset_entity")
         reset_ent = reset_ent.strip() or None if isinstance(reset_ent, str) else None
+        enabled_rooms: list[str] = []
+        for rid in raw.get("enabled_rooms") or []:
+            if isinstance(rid, str) and rid.strip() and rid.strip() not in enabled_rooms:
+                enabled_rooms.append(rid.strip())
         return cls(
             enabled=bool(raw.get("enabled", True)),
+            enabled_rooms=enabled_rooms,
             default_transition=max(
                 0.0, min(60.0, float(raw.get("default_transition", DEFAULT_TRANSITION)))
             ),

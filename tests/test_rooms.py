@@ -717,6 +717,51 @@ class EngineTests(unittest.TestCase):
 
         run(go())
 
+    def test_room_switch_controls_single_room_while_master_off(self) -> None:
+        cfg, room = _config_with_room()
+        other = room_models.Room.from_dict(
+            {"name": "Flur", "lights": ["light.flur"], "motion_sensors": ["binary_sensor.flur"]}
+        )
+        cfg.rooms[other.id] = other
+        cfg.settings.enabled = False
+        h = Harness(cfg)
+        h.hass.states.set("light.flur", "off")
+        h.hass.states.set("binary_sensor.flur", "off")
+
+        async def go():
+            # Master off, no room switch: nothing reacts.
+            self.assertFalse(h.engine.any_enabled())
+            await h.change("binary_sensor.kueche_bewegung", "on")
+            self.assertEqual(h.hass.services.calls, [])
+            await h.change("binary_sensor.kueche_bewegung", "off")
+
+            # Room switch Küche on: only Küche reacts, Flur stays with the old automations.
+            cfg.settings.enabled_rooms = [room.id]
+            self.assertTrue(h.engine.any_enabled())
+            status = h.engine.room_status(room)
+            self.assertEqual(status["status"], "motion")
+            self.assertTrue(status["room_switch"])
+            self.assertEqual(h.engine.room_status(other)["status"], "disabled")
+            await h.change("binary_sensor.flur", "on")
+            self.assertEqual(h.hass.states.get("light.flur").state, "off")
+            await h.change("binary_sensor.kueche_bewegung", "on")
+            self.assertEqual(h.hass.states.get("light.kueche").state, "on")
+            await h.change("binary_sensor.kueche_bewegung", "off")
+
+            # Room switch off again: pending off-timer is dropped, light stays as it is.
+            cfg.settings.enabled_rooms = []
+            h.engine.reset_disabled()
+            await h.clock.advance(60 * 60)
+            self.assertEqual(h.hass.states.get("light.kueche").state, "on")
+
+            # Master on: every room is controlled regardless of room switches.
+            cfg.settings.enabled = True
+            await h.change("binary_sensor.flur", "off")
+            await h.change("binary_sensor.flur", "on")
+            self.assertEqual(h.hass.states.get("light.flur").state, "on")
+
+        run(go())
+
 
 if __name__ == "__main__":
     unittest.main()

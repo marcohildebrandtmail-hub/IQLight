@@ -1,4 +1,4 @@
-/* IQLight 0.4.1 · native ES module sidebar panel · zero build step */
+/* IQLight 0.5.1 · native ES module sidebar panel · zero build step */
 import {
   PRESET_COLORS,
   PRESET_ICONS,
@@ -10,8 +10,8 @@ import {
   itemSwatchColor,
   percentToBrightness,
   profileStatsText,
-} from "./iqlight-utils.js?v=0.4.1";
-import { bindModeRooms, bindRoomsTab, renderModeRooms, renderRoomsTab } from "./iqlight-rooms.js?v=0.4.1";
+} from "./iqlight-utils.js?v=0.5.1";
+import { bindModeRooms, bindRoomsTab, renderModeRooms, renderRoomsTab } from "./iqlight-rooms.js?v=0.5.1";
 
 const PANEL_CSS = `
 :host {
@@ -472,6 +472,22 @@ details.room-box[open] > summary { margin-bottom: 10px; }
   margin-bottom: 14px;
 }
 .btn:disabled { opacity: 0.45; cursor: not-allowed; }
+.room-switches { display: flex; flex-wrap: wrap; gap: 6px; width: 100%; }
+.room-switch {
+  appearance: none;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  padding: 6px 12px;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.room-switch.on { background: rgba(16,185,129,0.2); color: #10b981; border-color: rgba(16,185,129,0.45); }
+.room-switch.off { background: rgba(107,114,128,0.18); color: var(--secondary-text-color, #9ca3af); border-color: rgba(107,114,128,0.4); }
 `;
 
 class IQLightPanel extends HTMLElement {
@@ -768,11 +784,44 @@ class IQLightPanel extends HTMLElement {
       this._showToast(
         res.enabled
           ? "IQLight eingeschaltet"
-          : "IQLight ausgeschaltet – alle Automatik-Reaktionen pausiert"
+          : "Hauptschalter AUS – nur Räume mit Raumschalter AN werden gesteuert"
       );
     } catch (err) {
       this._showToast(`Fehler: ${err?.message || err}`, true);
     }
+  }
+
+  async _setRoomEnabled(roomId, enabled) {
+    try {
+      const res = await this._hass.callWS({
+        type: "iqlight/room/set_enabled",
+        room_id: roomId,
+        enabled: Boolean(enabled),
+      });
+      this._state = res.state;
+      const name = (res.state.rooms || []).find((x) => x.id === roomId)?.name || roomId;
+      this._showToast(`Raumschalter ${name}: ${res.enabled ? "AN" : "AUS"}`);
+    } catch (err) {
+      this._showToast(`Fehler: ${err?.message || err}`, true);
+    }
+  }
+
+  _renderRoomSwitches() {
+    const st = this._state;
+    const rooms = st.rooms || [];
+    if (!rooms.length) {
+      return `<div class="item-meta">Noch keine Räume angelegt. Sobald es Räume gibt, kannst du sie hier einzeln einschalten.</div>`;
+    }
+    const status = st.room_status || {};
+    return `<div class="room-switches">${rooms
+      .map((room) => {
+        const on = Boolean(status[room.id]?.room_switch);
+        return `<button class="room-switch ${on ? "on" : "off"}" data-room-switch="${escapeHtml(room.id)}" data-on="${on ? "1" : "0"}" title="Raumschalter ${escapeHtml(room.name)}">
+          <ha-icon icon="${escapeHtml(room.icon || "mdi:sofa-outline")}" style="--mdc-icon-size:14px;"></ha-icon>
+          ${escapeHtml(room.name)}: ${on ? "AN" : "AUS"}
+        </button>`;
+      })
+      .join("")}</div>`;
   }
 
   async _saveSettings(formData) {
@@ -1292,8 +1341,9 @@ class IQLightPanel extends HTMLElement {
           enabled
             ? ""
             : `<div class="master-off-banner">
-                <div><b>Hauptschalter ist AUS</b> – IQLight schaltet aktuell nichts automatisch (Bewegungsmelder, Schalter, Fenster und Modi sind pausiert). Du kannst in Ruhe alles konfigurieren und zum Testen jederzeit wieder einschalten.</div>
-                <button class="btn btn-primary" id="btn-master-enable"><ha-icon icon="mdi:power"></ha-icon> Jetzt einschalten</button>
+                <div><b>Hauptschalter ist AUS</b> – IQLight steuert nur Räume, deren <b>Raumschalter</b> AN ist (Bewegungsmelder, Lichtschalter und Fenster). Modi wechseln geht erst wieder mit Hauptschalter AN. So kannst du während des Umbaus Raum für Raum umstellen.</div>
+                <button class="btn btn-primary" id="btn-master-enable"><ha-icon icon="mdi:power"></ha-icon> Alles einschalten</button>
+                ${this._renderRoomSwitches()}
               </div>`
         }
 
@@ -1362,6 +1412,11 @@ class IQLightPanel extends HTMLElement {
       this._setEnabled(this._state?.enabled === false)
     );
     r.getElementById("btn-master-enable")?.addEventListener("click", () => this._setEnabled(true));
+    r.querySelectorAll("[data-room-switch]").forEach((el) =>
+      el.addEventListener("click", () =>
+        this._setRoomEnabled(el.dataset.roomSwitch, el.dataset.on !== "1")
+      )
+    );
     r.getElementById("btn-undo")?.addEventListener("click", () => this._undo());
     r.getElementById("btn-new-mode")?.addEventListener("click", () => this._newMode());
     if (this._tab === "rooms") bindRoomsTab(this);
@@ -1582,7 +1637,6 @@ class IQLightPanel extends HTMLElement {
       );
       r.getElementById("btn-set-save")?.addEventListener("click", () => {
         const next = {
-          enabled: s.enabled !== false,
           default_transition: Number(r.getElementById("set-trans")?.value || 1),
           auto_backup_before_activate: Boolean(r.getElementById("set-backup")?.checked),
           sync_blockers_enabled: Boolean(r.getElementById("set-sync-en")?.checked),

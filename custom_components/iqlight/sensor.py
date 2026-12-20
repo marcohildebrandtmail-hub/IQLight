@@ -40,7 +40,7 @@ async def async_setup_entry(
 
 
 ROOM_STATUS_TEXT = {
-    "disabled": "Deaktiviert (Hauptschalter aus)",
+    "disabled": "Aus (Hauptschalter und Raumschalter aus)",
     "motion": "Bewegungsmelder aktiv",
     "paused": "Pausiert",
     "window": "Fenster offen",

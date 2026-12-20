@@ -1,5 +1,5 @@
-/* IQLight 0.4.1 · custom Lovelace card · zero dependencies */
-import { escapeHtml } from "./iqlight-utils.js?v=0.4.1";
+/* IQLight 0.5.1 · custom Lovelace card · zero dependencies */
+import { escapeHtml } from "./iqlight-utils.js?v=0.5.1";
 
 const CARD_CSS = `
 ha-card { padding: 14px; }
@@ -37,6 +37,22 @@ ha-card { padding: 14px; }
 .master-btn.off { background: rgba(239,68,68,0.2); color: #ef4444; border-color: rgba(239,68,68,0.45); }
 .grid.disabled { opacity: 0.45; }
 .tile:disabled { cursor: not-allowed; }
+.rooms-head { font-size: 12px; font-weight: 700; opacity: 0.8; margin: 4px 0 6px; }
+.room-switches { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
+.room-switch {
+  appearance: none;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  padding: 4px 10px;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.room-switch.on { background: rgba(16,185,129,0.2); color: #10b981; border-color: rgba(16,185,129,0.45); }
+.room-switch.off { background: rgba(107,114,128,0.18); color: var(--secondary-text-color, #9ca3af); border-color: rgba(107,114,128,0.4); }
 .grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));
@@ -157,6 +173,19 @@ class IQLightCard extends HTMLElement {
     }
   }
 
+  async _setRoomEnabled(roomId, enabled) {
+    if (!this._hass) return;
+    const res = await this._hass.callWS({
+      type: "iqlight/room/set_enabled",
+      room_id: roomId,
+      enabled: Boolean(enabled),
+    });
+    if (res?.state) {
+      this._state = res.state;
+      this._render();
+    }
+  }
+
   async _undo() {
     if (!this._hass || this._state?.enabled === false) return;
     await this._hass.callWS({ type: "iqlight/undo" });
@@ -189,6 +218,22 @@ class IQLightCard extends HTMLElement {
             </span>
           </div>
         </div>
+        ${
+          !enabled && (st.rooms || []).length
+            ? `<div class="rooms-head">Raumschalter</div>
+              <div class="room-switches">
+                ${(st.rooms || [])
+                  .map((room) => {
+                    const on = Boolean(st.room_status?.[room.id]?.room_switch);
+                    return `<button class="room-switch ${on ? "on" : "off"}" data-room-switch="${escapeHtml(room.id)}" data-on="${on ? "1" : "0"}">
+                      <ha-icon icon="${escapeHtml(room.icon || "mdi:sofa-outline")}" style="--mdc-icon-size:14px;"></ha-icon>
+                      ${escapeHtml(room.name)}
+                    </button>`;
+                  })
+                  .join("")}
+              </div>`
+            : ""
+        }
         <div class="grid ${enabled ? "" : "disabled"}">
           ${st.profiles
             .map(
@@ -211,6 +256,11 @@ class IQLightCard extends HTMLElement {
     this.shadowRoot.getElementById("master-btn")?.addEventListener("click", () => this._setEnabled(!enabled));
     this.shadowRoot.querySelectorAll("[data-id]").forEach((el) =>
       el.addEventListener("click", () => this._activate(el.dataset.id))
+    );
+    this.shadowRoot.querySelectorAll("[data-room-switch]").forEach((el) =>
+      el.addEventListener("click", () =>
+        this._setRoomEnabled(el.dataset.roomSwitch, el.dataset.on !== "1")
+      )
     );
     this.shadowRoot.getElementById("undo-btn")?.addEventListener("click", () => this._undo());
   }

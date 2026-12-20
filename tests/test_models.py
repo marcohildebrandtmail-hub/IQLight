@@ -63,6 +63,13 @@ class TestModels(unittest.TestCase):
         restored = models.GlobalSettings.from_dict(settings.to_dict())
         self.assertFalse(restored.enabled)
         self.assertTrue(models.GlobalSettings.from_dict({}).enabled)
+        raw = {"enabled_rooms": ["kueche", "kueche", 3, " flur "]}
+        rooms = models.GlobalSettings.from_dict(raw)
+        self.assertEqual(rooms.enabled_rooms, ["kueche", "flur"])
+        self.assertEqual(
+            models.GlobalSettings.from_dict(rooms.to_dict()).enabled_rooms, ["kueche", "flur"]
+        )
+        self.assertEqual(models.GlobalSettings.from_dict({}).enabled_rooms, [])
 
     def test_builtin_profiles_never_hold_items(self) -> None:
         stored_item = {"entity_id": "light.wz", "state": "on"}

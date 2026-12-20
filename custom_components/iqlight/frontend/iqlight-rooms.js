@@ -1,4 +1,4 @@
-/* IQLight 0.4.1 · rooms tab and per-mode room rules · zero dependencies */
+/* IQLight 0.5.1 · rooms tab and per-mode room rules · zero dependencies */
 import {
   LIGHT_KIND_META,
   brightnessToPercent,
@@ -8,7 +8,7 @@ import {
   itemSwatchColor,
   percentToBrightness,
   roomKindMeta,
-} from "./iqlight-utils.js?v=0.4.1";
+} from "./iqlight-utils.js?v=0.5.1";
 
 export const SWITCH_ACTIONS = [
   ["ignore", "Nichts tun (Schalter gesperrt)"],
@@ -111,7 +111,7 @@ export const DEFAULT_BEHAVIOR = {
 };
 
 export const ROOM_STATUS = {
-  disabled: { label: "Hauptschalter aus", cls: "badge-lock", icon: "mdi:power-off" },
+  disabled: { label: "Raumschalter aus", cls: "badge-lock", icon: "mdi:power-off" },
   motion: { label: "Bewegungsmelder aktiv", cls: "badge-open", icon: "mdi:motion-sensor" },
   paused: { label: "Pausiert", cls: "badge-lock", icon: "mdi:pause-circle-outline" },
   window: { label: "Fenster offen", cls: "badge-lock", icon: "mdi:window-open-variant" },
@@ -454,7 +454,17 @@ export function renderRoomsTab(panel) {
                   <div class="item-meta">${escapeHtml(areaName(room.area_id) || "kein HA-Bereich")} · Licht ${s.lights_on ? "an" : "aus"}${s.motion ? " · Bewegung" : ""}</div>
                 </div>
               </div>
-              <span class="badge ${meta.cls}"><ha-icon icon="${meta.icon}" style="--mdc-icon-size:14px;"></ha-icon> ${meta.label}${pausedText}</span>
+              <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;justify-content:flex-end;">
+                ${
+                  st.enabled === false
+                    ? `<button class="room-switch ${s.room_switch ? "on" : "off"}" data-room-switch="${escapeHtml(room.id)}" data-on="${s.room_switch ? "1" : "0"}" title="Raumschalter (nur bei Hauptschalter AUS)">
+                        <ha-icon icon="${s.room_switch ? "mdi:power" : "mdi:power-off"}" style="--mdc-icon-size:14px;"></ha-icon>
+                        Raumschalter ${s.room_switch ? "AN" : "AUS"}
+                      </button>`
+                    : ""
+                }
+                <span class="badge ${meta.cls}"><ha-icon icon="${meta.icon}" style="--mdc-icon-size:14px;"></ha-icon> ${meta.label}${pausedText}</span>
+              </div>
             </div>
             ${roomKindSummaryBadges(room, cat)}
             <div class="room-slots">

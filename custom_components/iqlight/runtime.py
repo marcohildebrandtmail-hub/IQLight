@@ -96,13 +96,10 @@ class IQLightRuntime:
         if not self.enabled:
             self._cancel_repeat()
             self._clear_auto_reset_listener()
-            if self._room_unsub is not None:
-                self._room_unsub()
-                self._room_unsub = None
-            self.rooms.reset_all()
+            self.rooms.reset_disabled()
         else:
             self._refresh_auto_reset_listener()
-            self._refresh_room_listener()
+        self._refresh_room_listener()
 
     async def set_enabled(self, enabled: bool) -> bool:
         """Turn IQLight on or off persistently without losing configuration."""
@@ -111,6 +108,25 @@ class IQLightRuntime:
         await self.store.async_save(config=self.config)
         self.publish()
         return self.enabled
+
+    def room_switch_on(self, room_id: str) -> bool:
+        return self.rooms.room_switch_on(room_id)
+
+    async def set_room_enabled(self, room_id: str, enabled: bool) -> bool:
+        """Room switch: hand a single room to IQLight while the master switch is off."""
+        room = self.get_room(room_id)
+        was_enabled = self.rooms.is_enabled(room_id)
+        rooms = [r for r in self.config.settings.enabled_rooms if r != room_id]
+        if enabled:
+            rooms.append(room_id)
+        self.config.settings.enabled_rooms = rooms
+        self._apply_enabled_state()
+        if not was_enabled and self.rooms.is_enabled(room_id):
+            # Lights already on are handed to motion control so they time out normally.
+            self.rooms.adopt_leftover_light(room, self.active_profile)
+        await self.store.async_save(config=self.config)
+        self.publish()
+        return self.room_switch_on(room_id)
 
     async def start(self) -> None:
         await self.store.async_load()
@@ -132,7 +148,7 @@ class IQLightRuntime:
         if self._room_unsub is not None:
             self._room_unsub()
             self._room_unsub = None
-        if not self.enabled:
+        if not self.rooms.any_enabled():
             return
         tracked = self.rooms.tracked_entities()
         if not tracked:
@@ -605,7 +621,11 @@ class IQLightRuntime:
 
     async def save_settings(self, raw_settings: dict[str, Any]) -> GlobalSettings:
         """Update global settings."""
-        merged = {"enabled": self.config.settings.enabled, **raw_settings}
+        merged = {
+            "enabled": self.config.settings.enabled,
+            "enabled_rooms": list(self.config.settings.enabled_rooms),
+            **raw_settings,
+        }
         self.config.settings = GlobalSettings.from_dict(merged)
         await self.store.async_save(config=self.config)
         self._apply_enabled_state()
@@ -637,6 +657,9 @@ class IQLightRuntime:
     async def delete_room(self, room_id: str) -> None:
         self.get_room(room_id)
         del self.config.rooms[room_id]
+        self.config.settings.enabled_rooms = [
+            r for r in self.config.settings.enabled_rooms if r != room_id
+        ]
         for profile in self.config.profiles.values():
             profile.rooms.pop(room_id, None)
         rs = self.rooms.states.pop(room_id, None)
