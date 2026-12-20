@@ -1,5 +1,5 @@
-/* IQLight 0.24.3 · live overview tab (rooms with lights on, running timers) */
-import { brightnessToPercent, escapeHtml, formatTimestamp } from "./iqlight-utils.js?v=0.24.3";
+/* IQLight 0.24.4 · live overview tab (rooms with lights on, running timers) */
+import { brightnessToPercent, escapeHtml, formatTimestamp } from "./iqlight-utils.js?v=0.24.4";
 
 const SOURCE = {
   motion: { label: "Per Bewegungsmelder an", icon: "mdi:motion-sensor" },

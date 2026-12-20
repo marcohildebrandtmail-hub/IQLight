@@ -1772,12 +1772,32 @@ class LightAssignmentTests(unittest.IsolatedAsyncioTestCase):
 
         await h.change(self.two, "first-press")
         self.assertEqual(h.hass.services.calls[-1][2]["brightness_pct"], 100)
+        self.assertEqual(h.hass.services.calls[-1][2]["color_temp_kelvin"], 4000)
         await h.change(self.both, "first-press")
         self.assert_lit()
 
         h.hass.states.set(self.right, "off", supported_color_modes=["onoff"])
         await h.clock.advance(2)
         await h.change(self.two, "second-press")
+        self.assertEqual(h.hass.services.calls[-1], (
+            "light", "turn_on", {"entity_id": [self.right]}
+        ))
+
+        rule = profile.rooms[self.room.id].switch_overrides[self.two]
+        rule.action = "max_toggle"
+        await h.clock.advance(2)
+        await h.change(self.two, "third-press")
+        self.assert_lit()
+        h.hass.states.set(self.right, "off", supported_color_modes=["brightness"])
+        await h.clock.advance(2)
+        await h.change(self.two, "fourth-press")
+        self.assertEqual(h.hass.services.calls[-1], (
+            "light", "turn_on", {"entity_id": [self.right], "brightness_pct": 100}
+        ))
+
+        rule.action = "on"
+        await h.clock.advance(2)
+        await h.change(self.two, "fifth-press")
         self.assertEqual(h.hass.services.calls[-1], (
             "light", "turn_on", {"entity_id": [self.right]}
         ))

@@ -363,9 +363,8 @@ class RoomEngine:
             if brightness_pct is not None
             else None
         )
-        online_lights: list[str] = []
+        online_lights: dict[tuple[int | None, int | None], list[str]] = {}
         onoff_lights: list[str] = []
-        scaled_lights: list[tuple[str, int]] = []
         online_switches: list[str] = []
         offline_items: list[ProfileItem] = []
         verify_items: list[ProfileItem] = []
@@ -376,36 +375,30 @@ class RoomEngine:
             st = self.hass.states.get(eid)
             modes = (getattr(st, "attributes", None) or {}).get("supported_color_modes")
             onoff = bool(modes) and set(modes) == {"onoff"}
+            target_pct = None if onoff else brightness_pct
+            target_kelvin = kelvin if not modes or "color_temp" in modes else None
             item = ProfileItem(
                 entity_id=eid,
                 state="on",
                 brightness=None if onoff else bri_255,
-                color_temp_kelvin=None if onoff else kelvin,
-                # keep "ohne Fade" when the light is (re)applied later
+                color_temp_kelvin=target_kelvin,
+                # Keep "ohne Fade" for lights delivered later.
                 transition=0.0 if transition == 0 else None,
             )
             if st is not None and not is_available(st):
                 offline_items.append(item)
+                continue
+            attrs = getattr(st, "attributes", None) or {}
+            cal = calibrations.get(eid)
+            is_combined = "iqlight_combined_id" in attrs or eid.startswith("light.iqlight_")
+            if target_pct is not None and cal is not None and not is_combined:
+                target_pct = max(1, min(100, round(target_pct * cal.brightness_scale / 100)))
+            if onoff:
+                onoff_lights.append(eid)
             else:
-                attrs = getattr(st, "attributes", None) or {}
-                cal = calibrations.get(eid)
-                is_combined = "iqlight_combined_id" in attrs or eid.startswith("light.iqlight_")
-                if onoff:
-                    onoff_lights.append(eid)
-                elif (
-                    brightness_pct is not None
-                    and cal is not None
-                    and cal.brightness_scale != 100
-                    and not is_combined
-                ):
-                    scaled_pct = max(
-                        1, min(100, int(round(brightness_pct * cal.brightness_scale / 100.0)))
-                    )
-                    scaled_lights.append((eid, scaled_pct))
-                else:
-                    online_lights.append(eid)
-                if power_switched_on:
-                    verify_items.append(item)
+                online_lights.setdefault((target_pct, target_kelvin), []).append(eid)
+            if power_switched_on:
+                verify_items.append(item)
 
         for eid in switches:
             st = self.hass.states.get(eid)
@@ -423,32 +416,17 @@ class RoomEngine:
                 errors.append(err)
             else:
                 applied += len(onoff_lights)
-        if online_lights:
-            data: dict[str, Any] = {"entity_id": online_lights, **fade}
-            if kelvin is not None:
-                data["color_temp_kelvin"] = kelvin
-            if brightness_pct is not None:
-                data["brightness_pct"] = brightness_pct
+        for (target_pct, target_kelvin), entities in online_lights.items():
+            data: dict[str, Any] = {"entity_id": entities, **fade}
+            if target_kelvin is not None:
+                data["color_temp_kelvin"] = target_kelvin
+            if target_pct is not None:
+                data["brightness_pct"] = target_pct
             err = await self._call("light", service, data)
             if err:
                 errors.append(err)
             else:
-                applied += len(online_lights)
-        for eid, scaled_pct in scaled_lights:
-            err = await self._call(
-                "light",
-                service,
-                {
-                    "entity_id": eid,
-                    "brightness_pct": scaled_pct,
-                    **fade,
-                    **({"color_temp_kelvin": kelvin} if kelvin is not None else {}),
-                },
-            )
-            if err:
-                errors.append(err)
-            else:
-                applied += 1
+                applied += len(entities)
         if online_switches:
             err = await self._call("switch", service, {"entity_id": online_switches})
             if err:
@@ -1038,15 +1016,17 @@ class RoomEngine:
 
         # A button toggles its whole selection together, even if a second button
         # or sensor controls a subset. Never look at other lights in the room.
-        toggle = action in ("toggle", "instant")
+        toggle = action in ("toggle", "instant", "max_toggle")
         turn_off = action == "off" or any(
             self.lights_on(group) and (toggle or self._control(group).switch_on)
             for group in groups
         )
-        if action in ("max_on", "scene_on"):
+        if action in ("on", "max_on", "scene_on"):
             turn_off = False
-        if action == "max_on":
-            bri_pct = 100
+        if action in ("max_on", "max_toggle"):
+            bri_pct, sw_kelvin = 100, 4000
+        elif action == "on":
+            bri_pct = sw_kelvin = None
         whole_room = switch not in room.switch_targets
         if action == "scene_on" and (
             not sw_scene
@@ -1091,7 +1071,7 @@ class RoomEngine:
                     await self._lights(group, on=False, transition=fade)
                     self._note(room, f"Lichtschalter → aus{suffix}")
                 else:
-                    label = f"an{suffix}" if toggle else f"hell ({bri_pct} %)"
+                    label = f"an{suffix}" if toggle or bri_pct is None else f"hell ({bri_pct} %)"
                     self._note(room, f"Lichtschalter → {label}")
                     await self._lights(
                         group, on=True, brightness_pct=bri_pct, transition=fade, kelvin=sw_kelvin

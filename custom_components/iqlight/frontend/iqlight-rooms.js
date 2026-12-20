@@ -1,4 +1,4 @@
-/* IQLight 0.24.3 · rooms tab and per-mode room rules · zero dependencies */
+/* IQLight 0.24.4 · rooms tab and per-mode room rules · zero dependencies */
 import {
   LIGHT_KIND_META,
   brightnessToPercent,
@@ -8,8 +8,8 @@ import {
   itemSwatchColor,
   percentToBrightness,
   roomKindMeta,
-} from "./iqlight-utils.js?v=0.24.3";
-import { formatCalibrationBadge } from "./iqlight-combined.js?v=0.24.3";
+} from "./iqlight-utils.js?v=0.24.4";
+import { formatCalibrationBadge } from "./iqlight-combined.js?v=0.24.4";
 
 const ROOM_CAL_KELVINS = [2700, 3500, 4000, 5000, 6500];
 
@@ -115,10 +115,12 @@ export const SWITCH_ACTIONS = [
   ["toggle", "Hell / Aus umschalten (Licht an = aus, Licht aus = hell)"],
   ["instant", "Hell / Aus sofort (wie umschalten, aber 0 Fade)"],
   ["bright", "Immer erst hell (nochmal drücken = aus)"],
-  ["max_on", "Maximal hell einschalten (100 %)"],
+  ["on", "Einschalten"],
+  ["max_on", "Max Hell (100 %, 4.000 K)"],
+  ["max_toggle", "Aus / Max Hell umschalten"],
   ["off", "Licht ausschalten"],
   ["scene", "Szene schalten (nochmal drücken = aus)"],
-  ["scene_on", "Szene einschalten"],
+  ["scene_on", "Hue-Szene aktivieren"],
   ["restore", "Licht des Modus wiederherstellen"],
 ];
 
@@ -2805,12 +2807,19 @@ export function renderSingleRoomModeBody(profile, room, cat, openSubPanels = nul
     const relayOnly = targets.length > 0 && targets.every((id) =>
       id.startsWith("switch.") || (findEntry(cat, id)?.supported_color_modes || []).join() === "onoff"
     );
-    const actions = relayOnly ? SWITCH_ACTIONS.map(([key, label]) => [
-      key,
-      ({ toggle: "Relais umschalten", instant: "Relais sofort umschalten",
-        max_on: "Relais einschalten", off: "Relais ausschalten" })[key] || label,
-    ]) : SWITCH_ACTIONS;
-    const actionLabel = actions.find(([key]) => key === b.switch_action)?.[1];
+    const actions = relayOnly ? [
+      ["on", "Relais auf AN"], ["off", "Relais auf AUS"], ["toggle", "Relais umschalten"],
+    ] : [
+      ["off", "Licht ausschalten"], ["on", "Einschalten"],
+      ["max_on", "Max Hell (100 %, 4.000 K)"], ["max_toggle", "Aus / Max Hell umschalten"],
+      ["scene_on", "Hue-Szene aktivieren"],
+    ];
+    // Keep an existing legacy action visible until the user chooses a replacement.
+    const actionLabel = (key) =>
+      actions.find(([id]) => id === key)?.[1] || switchActionShort(key);
+    if (ov.action && !actions.some(([id]) => id === ov.action)) {
+      actions.push([ov.action, switchActionShort(ov.action)]);
+    }
     const hasBrightness = !relayOnly && ["bright", "toggle", "instant"].includes(effAction);
     return `
       <div class="override-row">
@@ -2822,11 +2831,11 @@ export function renderSingleRoomModeBody(profile, room, cat, openSubPanels = nul
           ov.enabled !== false
             ? `<div class="override-fields">
                 <select aria-label="Aktion für ${escapeHtml(nameOf(cat, eid))}" data-mrsw="${escapeHtml(room.id)}|${escapeHtml(eid)}|action" style="min-width:170px;">
-                  <option value="" ${!ov.action ? "selected" : ""}>Wie Raum (${escapeHtml(actionLabel?.split(" (")[0] || b.switch_action)})</option>
+                  <option value="" ${!ov.action ? "selected" : ""}>Wie Raum (${escapeHtml(actionLabel(b.switch_action))})</option>
                   ${options(actions, ov.action)}
                 </select>
                 ${
-                  ["scene", "scene_on"].includes(effAction)
+                  !relayOnly && ["scene", "scene_on"].includes(effAction)
                     ? sceneSelect(`data-mrsw="${escapeHtml(room.id)}|${escapeHtml(eid)}|scene"`, cat, room, ov.scene, rs.switch_scene ? "Szene: wie Raum" : "Szene auswählen")
                     : ""
                 }
@@ -2861,13 +2870,9 @@ export function renderSingleRoomModeBody(profile, room, cat, openSubPanels = nul
     switchOverridesHtml = globalDeviceHint("Schalter", switches, cat);
   } else if (switches.length === 1) {
     const eid = switches[0];
-    if (activeSwitchOvs.length === 0) {
-      switchOverridesHtml = `<div class="item-meta" style="margin-top:8px;">Schalter: <b>${escapeHtml(nameOf(cat, eid))}</b></div>`;
-    } else {
-      switchOverridesHtml = `<div style="margin-top:10px;">
-        ${renderSwitchOverrideRow(eid, { showReset: true })}
-      </div>`;
-    }
+    switchOverridesHtml = `<div style="margin-top:10px;">
+      ${renderSwitchOverrideRow(eid, { showReset: activeSwitchOvs.length > 0 })}
+    </div>`;
   } else if (switches.length > 1) {
     const key = `switch:${room.id}`;
     const defOpen = activeSwitchOvs.length > 0;
