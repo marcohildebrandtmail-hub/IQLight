@@ -1,4 +1,4 @@
-/* IQLight 0.24.0 · rooms tab and per-mode room rules · zero dependencies */
+/* IQLight 0.24.1 · rooms tab and per-mode room rules · zero dependencies */
 import {
   LIGHT_KIND_META,
   brightnessToPercent,
@@ -8,8 +8,8 @@ import {
   itemSwatchColor,
   percentToBrightness,
   roomKindMeta,
-} from "./iqlight-utils.js?v=0.24.0";
-import { formatCalibrationBadge } from "./iqlight-combined.js?v=0.24.0";
+} from "./iqlight-utils.js?v=0.24.1";
+import { formatCalibrationBadge } from "./iqlight-combined.js?v=0.24.1";
 
 const ROOM_CAL_KELVINS = [2700, 3500, 4000, 5000, 6500];
 
@@ -1111,6 +1111,44 @@ function modeTargetSelection(room, rs, key, id) {
   return { own: true, selected: own === "all" ? undefined : own };
 }
 
+/** Rows "Wie im Raum / Alle im Raum / einzelne Leuchten" for one mode's own assignment. */
+function modeTargetRows(room, rs, cat, attr, refPrefix) {
+  const lights = targetLights(room);
+  const names = (selected) => {
+    if (!selected) return "Alle im Raum";
+    const picked = lights.filter((e) => selected.includes(e)).map((e) => nameOf(cat, e));
+    return picked.join(", ") || "Keine Leuchte";
+  };
+  return TARGET_INPUTS.map(([slot, tkey, label, icon]) => {
+    if (!room[slot]?.length) return "";
+    return `<h4><ha-icon icon="${icon}"></ha-icon> ${label}</h4>
+      ${room[slot].map((id) => {
+        const { own, selected } = modeTargetSelection(room, rs, tkey, id);
+        const source = escapeHtml(nameOf(cat, id));
+        const ref = `${escapeHtml(refPrefix)}|${tkey}|${escapeHtml(id)}`;
+        const count = lights.filter((e) => selected?.includes(e)).length;
+        return `<div class="target-row" role="group" aria-label="${source}">
+          <div class="target-source" title="${escapeHtml(id)}">${source}
+            <span class="item-meta">${own ? targetCount(selected, count, lights.length) : `Wie im Raum: ${escapeHtml(names(room[tkey]?.[id]))}`}</span>
+          </div>
+          <div class="chips">
+            <button type="button" class="target-choice" ${attr}="${ref}|" aria-pressed="${!own}">
+              <ha-icon icon="mdi:home-outline"></ha-icon> Wie im Raum
+            </button>
+            <button type="button" class="target-choice" ${attr}="${ref}|*" aria-pressed="${own && !selected}">
+              <ha-icon icon="mdi:lightbulb-group-outline"></ha-icon> Alle im Raum
+            </button>
+            ${lights.map((eid) => `<button type="button" class="target-choice" ${attr}="${ref}|${escapeHtml(eid)}"
+                aria-pressed="${own && !!selected?.includes(eid)}" title="${escapeHtml(eid)}">
+                <ha-icon icon="mdi:check"></ha-icon><ha-icon icon="mdi:plus"></ha-icon>
+                ${escapeHtml(nameOf(cat, eid))}
+              </button>`).join("")}
+          </div>
+        </div>`;
+      }).join("")}`;
+  }).join("");
+}
+
 export function renderModeTargets(room, rs, cat, openSubPanels = null) {
   const lights = targetLights(room);
   if (!lights.length || !TARGET_INPUTS.some(([slot]) => room[slot]?.length)) return "";
@@ -1132,34 +1170,7 @@ export function renderModeTargets(room, rs, cat, openSubPanels = null) {
         → ${escapeHtml(names(selected))}${own ? ` <span class="badge badge-info">nur in diesem Modus</span>` : ""}</div>`;
     })
   );
-  const rows = TARGET_INPUTS.map(([slot, tkey, label, icon]) => {
-    if (!room[slot]?.length) return "";
-    return `<h4><ha-icon icon="${icon}"></ha-icon> ${label}</h4>
-      ${room[slot].map((id) => {
-        const { own, selected } = modeTargetSelection(room, rs, tkey, id);
-        const source = escapeHtml(nameOf(cat, id));
-        const ref = `${escapeHtml(room.id)}|${tkey}|${escapeHtml(id)}`;
-        const count = lights.filter((e) => selected?.includes(e)).length;
-        return `<div class="target-row" role="group" aria-label="${source}">
-          <div class="target-source" title="${escapeHtml(id)}">${source}
-            <span class="item-meta">${own ? targetCount(selected, count, lights.length) : `Wie im Raum: ${escapeHtml(names(room[tkey]?.[id]))}`}</span>
-          </div>
-          <div class="chips">
-            <button type="button" class="target-choice" data-mrt="${ref}|" aria-pressed="${!own}">
-              <ha-icon icon="mdi:home-outline"></ha-icon> Wie im Raum
-            </button>
-            <button type="button" class="target-choice" data-mrt="${ref}|*" aria-pressed="${own && !selected}">
-              <ha-icon icon="mdi:lightbulb-group-outline"></ha-icon> Alle im Raum
-            </button>
-            ${lights.map((eid) => `<button type="button" class="target-choice" data-mrt="${ref}|${escapeHtml(eid)}"
-                aria-pressed="${own && !!selected?.includes(eid)}" title="${escapeHtml(eid)}">
-                <ha-icon icon="mdi:check"></ha-icon><ha-icon icon="mdi:plus"></ha-icon>
-                ${escapeHtml(nameOf(cat, eid))}
-              </button>`).join("")}
-          </div>
-        </div>`;
-      }).join("")}`;
-  }).join("");
+  const rows = modeTargetRows(room, rs, cat, "data-mrt", room.id);
   return `<div class="target-summary targets mode-targets">
     <button type="button" class="subpanel-toggle" data-subpanel="${escapeHtml(key)}" data-default-open="0">
       <span><strong>Leuchtenzuordnung</strong> · ${ownCount ? "in diesem Modus angepasst" : "wie im Raum (alle Modi)"}</span>
@@ -1173,13 +1184,55 @@ export function renderModeTargets(room, rs, cat, openSubPanels = null) {
   </div>`;
 }
 
-function renderTargets(room, cat) {
+/** Own assignment of `profile` for this room, as edited in the room editor (draft first). */
+function targetModeDraft(panel, profile, roomId) {
+  panel._targetDrafts = panel._targetDrafts || {};
+  if (!panel._targetDrafts[profile.id]) {
+    const rs = (profile.rooms || {})[roomId] || {};
+    panel._targetDrafts[profile.id] = {
+      motion_targets: { ...(rs.motion_targets || {}) },
+      switch_targets: { ...(rs.switch_targets || {}) },
+      changed: false,
+    };
+  }
+  return panel._targetDrafts[profile.id];
+}
+
+export function renderTargets(room, cat, panel = null) {
   const lights = targetLights(room);
   if (!lights.length || !TARGET_INPUTS.some(([slot]) => room[slot]?.length)) return "";
+  const profiles = panel?._state?.profiles || [];
+  const modeId = profiles.some((x) => x.id === panel?._targetMode) ? panel._targetMode : null;
+  const ownCount = (prof) => {
+    const d = panel?._targetDrafts?.[prof.id];
+    const rs = d || (prof.rooms || {})[room.id] || {};
+    return Object.keys(rs.motion_targets || {}).length + Object.keys(rs.switch_targets || {}).length;
+  };
+  const pills = profiles.length
+    ? `<div class="mode-pills" style="margin-bottom:10px;">
+        <button type="button" class="chip ${modeId ? "" : "selected"}" aria-pressed="${!modeId}" data-target-mode="">
+          <ha-icon icon="mdi:home-outline" style="--mdc-icon-size:15px;"></ha-icon> Grundeinstellung (alle Modi)</button>
+        ${profiles.map((prof) => `<button type="button" class="chip ${prof.id === modeId ? "selected" : ""}" aria-pressed="${prof.id === modeId}" data-target-mode="${escapeHtml(prof.id)}">
+          <ha-icon icon="${escapeHtml(prof.icon || "mdi:lightbulb")}" style="--mdc-icon-size:15px;"></ha-icon> ${escapeHtml(prof.name)}${ownCount(prof) ? ` <span class="badge badge-info">${ownCount(prof)}</span>` : ""}</button>`).join("")}
+      </div>`
+    : "";
+  if (modeId) {
+    const prof = profiles.find((x) => x.id === modeId);
+    const draft = targetModeDraft(panel, prof, room.id);
+    return `
+    <section class="targets">
+      <h3>Leuchten zuweisen</h3>
+      ${pills}
+      <p>Nur für den Modus „${escapeHtml(prof.name)}“. „Wie im Raum“ übernimmt die Grundeinstellung, alles andere gilt nur in diesem Modus.</p>
+      ${modeTargetRows(room, draft, cat, "data-rtm", modeId)}
+      <button class="btn btn-primary" type="button" data-save-targets><ha-icon icon="mdi:content-save-outline"></ha-icon> Raum speichern</button>
+    </section>`;
+  }
   return `
     <section class="targets">
       <h3>Leuchten zuweisen</h3>
-      <p>Wähle pro Melder und Taste eine oder mehrere Leuchten. Das ist die Grundeinstellung für alle Modi; in einem Modus kannst du sie unter „Leuchtenzuordnung“ abweichend einstellen.
+      ${pills}
+      <p>Wähle pro Melder und Taste eine oder mehrere Leuchten. Das ist die Grundeinstellung für alle Modi. Oben kannst du einen Modus wählen und dort abweichend zuweisen.
         „Alle im Raum“ schließt auch später hinzugefügte Leuchten ein.</p>
       ${TARGET_INPUTS.map(([slot, key, label, icon]) => {
         if (!room[slot]?.length) return "";
@@ -1215,7 +1268,36 @@ function targetCount(selected, count, total) {
   return count ? `${count} von ${total} gewählt` : "Keine Leuchte";
 }
 
-function bindTargets(root, room) {
+function bindTargets(root, room, panel = null) {
+  root.querySelectorAll("[data-target-mode]").forEach((el) =>
+    el.addEventListener("click", () => {
+      panel._targetMode = el.dataset.targetMode || null;
+      panel._render();
+    })
+  );
+  root.querySelectorAll("[data-rtm]").forEach((el) =>
+    el.addEventListener("click", () => {
+      const [modeId, key, source, target] = el.dataset.rtm.split("|");
+      const prof = (panel._state?.profiles || []).find((x) => x.id === modeId);
+      if (!prof) return;
+      const draft = targetModeDraft(panel, prof, room.id);
+      const map = (draft[key] = { ...(draft[key] || {}) });
+      if (!target) {
+        delete map[source];
+      } else if (target === "*") {
+        map[source] = "all";
+      } else {
+        const { selected } = modeTargetSelection(room, draft, key, source);
+        const lights = targetLights(room);
+        const ids = new Set(selected || lights);
+        if (ids.has(target)) ids.delete(target);
+        else ids.add(target);
+        map[source] = lights.filter((eid) => ids.has(eid));
+      }
+      draft.changed = true;
+      panel._render();
+    })
+  );
   root.querySelectorAll(".target-row").forEach((row) => {
     const { targetMap, source } = row.dataset;
     const buttons = row.querySelectorAll("[data-target]");
@@ -1294,7 +1376,7 @@ function renderRoomEditor(panel) {
           </select>
         </label>
       </div>
-      ${renderTargets(room, cat)}
+      ${renderTargets(room, cat, panel)}
       <div class="room-editor-slots">
         ${ROOM_SLOTS.map((slot) => {
           const selected = room[slot.key] || [];
@@ -1672,6 +1754,8 @@ export function bindRoomsTab(panel) {
     panel._roomsGlobalOpen = false;
     panel._roomsGlobalDirty = false;
     const idx = (panel._state.rooms || []).length;
+    panel._targetDrafts = null;
+    panel._targetMode = null;
     panel._editRoom = {
       name: "",
       icon: "mdi:sofa-outline",
@@ -1722,6 +1806,8 @@ export function bindRoomsTab(panel) {
       panel._roomRulesDirty = false;
       panel._roomsGlobalOpen = false;
       panel._roomsGlobalDirty = false;
+      panel._targetDrafts = null;
+      panel._targetMode = null;
       panel._editRoom = JSON.parse(JSON.stringify(room));
       panel._roomSlotFilters = {};
       panel._scrollTo = "#room-editor";
@@ -2031,7 +2117,7 @@ export function bindRoomsTab(panel) {
 
   const room = panel._editRoom;
   if (!room) return;
-  bindTargets(r, room);
+  bindTargets(r, room, panel);
   r.getElementById("room-name")?.addEventListener("input", (e) => {
     room.name = e.target.value;
   });
@@ -2161,7 +2247,25 @@ export function bindRoomsTab(panel) {
     }
     const res = await call({ type: "iqlight/room/save", room }, `Raum „${room.name}“ gespeichert`);
     if (res) {
-      panel._scrollTo = roomCardSelector(res.room?.id || room.id);
+      const rid = res.room?.id || room.id;
+      for (const [modeId, draft] of Object.entries(panel._targetDrafts || {})) {
+        if (!draft.changed) continue;
+        const current = (panel._state.profiles || []).find((x) => x.id === modeId);
+        if (!current) continue;
+        const prof = JSON.parse(JSON.stringify(current));
+        prof.rooms = prof.rooms || {};
+        const rs = prof.rooms[rid] || emptyRoomSettings(prof.room_defaults);
+        rs.motion_targets = draft.motion_targets || {};
+        rs.switch_targets = draft.switch_targets || {};
+        prof.rooms[rid] = rs;
+        await call(
+          { type: "iqlight/profile/save", profile: prof },
+          `Leuchtenzuordnung für „${prof.name}“ gespeichert`
+        );
+      }
+      panel._targetDrafts = null;
+      panel._targetMode = null;
+      panel._scrollTo = roomCardSelector(rid);
       panel._editRoom = null;
       panel._render();
     }

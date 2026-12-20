@@ -18,6 +18,7 @@ import {
   kelvinLabel,
   renderDimBeforeOff,
   renderModeTargets,
+  renderTargets,
   renderSingleRoomModeBody,
   slotOptions,
 } from "../../custom_components/iqlight/frontend/iqlight-rooms.js";
@@ -584,4 +585,27 @@ test("Wie Hue: Abdunkeln vor dem Ausschalten", () => {
   const eff = effectiveRoomBehavior({ motion_dim_before_off: true }, {});
   assert.equal(eff.motion_dim_before_off, true);
   assert.equal(eff.motion_dim_percent, 50);
+});
+
+test("Raum bearbeiten: Leuchten je Modus zuweisen", () => {
+  const room = {
+    id: "hwr", lights: ["light.a", "light.b"], switches: ["event.t1"], motion_sensors: [],
+    switch_targets: { "event.t1": ["light.a"] },
+  };
+  const panel = {
+    _state: { profiles: [
+      { id: "normal", name: "Natürliches Licht", rooms: { hwr: { switch_targets: { "event.t1": ["light.b"] } } } },
+      { id: "party", name: "Party", rooms: {} },
+    ] },
+    _targetMode: null,
+  };
+  const base = renderTargets(room, {}, panel);
+  assert.match(base, /data-target-mode=""/);
+  assert.match(base, /data-target-mode="party"/);
+  assert.match(base, /Natürliches Licht <span class="badge badge-info">1<\/span>/);
+  assert.match(base, /data-target-map="switch_targets"/);
+  panel._targetMode = "normal";
+  const mode = renderTargets(room, {}, panel);
+  assert.match(mode, /Nur für den Modus „Natürliches Licht“/);
+  assert.match(mode, /data-rtm="normal\|switch_targets\|event\.t1\|light\.b"\s+aria-pressed="true"/);
 });
