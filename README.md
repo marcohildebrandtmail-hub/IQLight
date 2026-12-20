@@ -4,7 +4,13 @@ Lokale Home-Assistant-Integration für **Lichtprofile, Live-Snapshots und Automa
 
 > **Wichtig:** IQLight greift nach der Installation **nicht** in bestehende Home-Assistant-Automatisierungen ein. Alles läuft vollständig lokal und opt-in.
 
-## Funktionen (v0.7.0)
+## Funktionen (v0.8.0)
+
+### Globale Vorgaben & Global / Eigene je Kategorie
+
+Jeder Modus definiert jetzt klar vier **Globale Vorgaben**: **Bewegungsmelder**, **Helligkeit** (inkl. globalem Helligkeitssensor für alle Räume), **Lichtschalter / Taster** und **Fenster / Türen**.
+
+In den Raum-Regeln gibt es keinen versteckten „Eigene Raum-Regeln“-Haken mehr: Jede Kategorie steht direkt in ihrem eigenen Kasten mit einem klaren **`Global | Eigene`**-Schalter – inklusive 1-Klick-Button, falls Bewegungsmelder im gewählten Modus global aus sind.
 
 ### Smart Delivery (ohne blinde Wartezeiten)
 

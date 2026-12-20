@@ -1,4 +1,4 @@
-/* IQLight 0.7.1 · native ES module sidebar panel · zero build step */
+/* IQLight 0.8.0 · native ES module sidebar panel · zero build step */
 import {
   PRESET_COLORS,
   PRESET_ICONS,
@@ -10,11 +10,11 @@ import {
   itemSwatchColor,
   percentToBrightness,
   profileStatsText,
-} from "./iqlight-utils.js?v=0.7.1";
-import { bindModeRooms, bindRoomsTab, renderModeRooms, renderRoomsTab } from "./iqlight-rooms.js?v=0.7.1";
+} from "./iqlight-utils.js?v=0.8.0";
+import { bindModeRooms, bindRoomsTab, renderModeRooms, renderRoomsTab } from "./iqlight-rooms.js?v=0.8.0";
 
-const FRONTEND_VERSION = "0.7.1";
-const PANEL_TAG = "iqlight-panel-0-7-1";
+const FRONTEND_VERSION = "0.8.0";
+const PANEL_TAG = "iqlight-panel-0-8-0";
 
 const PANEL_CSS = `
 :host {
@@ -517,6 +517,43 @@ details.room-box[open] > summary { margin-bottom: 10px; }
   font-size: 12px;
   margin-bottom: 10px;
 }
+.seg-toggle {
+  display: inline-flex;
+  align-items: center;
+  border: 1px solid var(--divider-color, rgba(128, 128, 128, 0.35));
+  border-radius: 999px;
+  overflow: hidden;
+  background: rgba(128, 128, 128, 0.08);
+  flex-shrink: 0;
+}
+.seg-btn {
+  appearance: none;
+  border: none;
+  background: transparent;
+  color: var(--secondary-text-color, #9ca3af);
+  font-size: 11px;
+  font-weight: 700;
+  padding: 4px 10px;
+  cursor: pointer;
+  line-height: 1.2;
+}
+.seg-btn.active {
+  background: var(--primary-color, #3b82f6);
+  color: #fff;
+}
+.global-hint {
+  font-size: 12px;
+  color: var(--secondary-text-color, #9ca3af);
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: rgba(128, 128, 128, 0.08);
+  margin-bottom: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
 `;
 
 class IQLightPanel extends HTMLElement {
@@ -778,6 +815,8 @@ class IQLightPanel extends HTMLElement {
       room_defaults: {
         motion_enabled: false,
         motion_off_minutes: 5,
+        motion_off_action: "off",
+        motion_lux_sensor: null,
         motion_max_lux: null,
         motion_only_when_dark: false,
         motion_time_from: null,

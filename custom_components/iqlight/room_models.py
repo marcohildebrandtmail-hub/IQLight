@@ -229,6 +229,7 @@ class RoomBehavior:
     motion_enabled: bool = True
     motion_off_minutes: float = 5.0  # 0 = lights stay on
     motion_off_action: str = "off"  # off | scene | restore | keep
+    motion_lux_sensor: str | None = None  # optional global/per-room lux sensor override
     motion_max_lux: float | None = None  # only switch on below this illuminance
     motion_only_when_dark: bool = False
     motion_time_from: str | None = None
@@ -243,6 +244,7 @@ class RoomBehavior:
             "motion_enabled": self.motion_enabled,
             "motion_off_minutes": self.motion_off_minutes,
             "motion_off_action": self.motion_off_action,
+            "motion_lux_sensor": self.motion_lux_sensor,
             "motion_max_lux": self.motion_max_lux,
             "motion_only_when_dark": self.motion_only_when_dark,
             "motion_time_from": self.motion_time_from,
@@ -265,6 +267,11 @@ class RoomBehavior:
             max_lux = None
         else:
             max_lux = _float(max_lux, 0.0, 0.0, 100000.0)
+        lux_sensor = (
+            _optional_entity(raw.get("motion_lux_sensor"), LUX_DOMAINS)
+            if "motion_lux_sensor" in raw
+            else base.motion_lux_sensor
+        )
         time_from = (
             _optional_hhmm(raw.get("motion_time_from"))
             if "motion_time_from" in raw
@@ -290,6 +297,7 @@ class RoomBehavior:
             motion_off_action=_choice(
                 raw.get("motion_off_action"), MOTION_OFF_ACTIONS, base.motion_off_action
             ),
+            motion_lux_sensor=lux_sensor,
             motion_max_lux=max_lux,
             motion_only_when_dark=bool(
                 raw.get("motion_only_when_dark", base.motion_only_when_dark)
@@ -399,6 +407,10 @@ class ModeRoomSettings:
     """How one room behaves while one mode is active."""
 
     use_defaults: bool = True
+    use_global_motion: bool | None = None
+    use_global_brightness: bool | None = None
+    use_global_switch: bool | None = None
+    use_global_window: bool | None = None
     behavior: RoomBehavior = field(default_factory=RoomBehavior)
     on_activate: str = "keep"
     activate_scene: str | None = None
@@ -412,9 +424,29 @@ class ModeRoomSettings:
     switch_overrides: dict[str, SwitchOverride] = field(default_factory=dict)
     window_overrides: dict[str, WindowOverride] = field(default_factory=dict)
 
+    def __post_init__(self) -> None:
+        if self.use_global_motion is None:
+            self.use_global_motion = self.use_defaults
+        if self.use_global_brightness is None:
+            self.use_global_brightness = self.use_defaults
+        if self.use_global_switch is None:
+            self.use_global_switch = self.use_defaults
+        if self.use_global_window is None:
+            self.use_global_window = self.use_defaults
+        self.use_defaults = bool(
+            self.use_global_motion
+            and self.use_global_brightness
+            and self.use_global_switch
+            and self.use_global_window
+        )
+
     def to_dict(self) -> dict[str, Any]:
         return {
             "use_defaults": self.use_defaults,
+            "use_global_motion": bool(self.use_global_motion),
+            "use_global_brightness": bool(self.use_global_brightness),
+            "use_global_switch": bool(self.use_global_switch),
+            "use_global_window": bool(self.use_global_window),
             "behavior": self.behavior.to_dict(),
             "on_activate": self.on_activate,
             "activate_scene": self.activate_scene,
@@ -451,8 +483,32 @@ class ModeRoomSettings:
                 if isinstance(eid, str) and _domain(eid) in WINDOW_DOMAINS:
                     win_overrides[eid.strip()] = WindowOverride.from_dict(val)
         items = raw.get("items")
+        legacy_default = bool(raw.get("use_defaults", True))
+        use_global_motion = (
+            bool(raw["use_global_motion"]) if "use_global_motion" in raw else legacy_default
+        )
+        use_global_brightness = (
+            bool(raw["use_global_brightness"])
+            if "use_global_brightness" in raw
+            else legacy_default
+        )
+        use_global_switch = (
+            bool(raw["use_global_switch"]) if "use_global_switch" in raw else legacy_default
+        )
+        use_global_window = (
+            bool(raw["use_global_window"]) if "use_global_window" in raw else legacy_default
+        )
         return cls(
-            use_defaults=bool(raw.get("use_defaults", True)),
+            use_defaults=(
+                use_global_motion
+                and use_global_brightness
+                and use_global_switch
+                and use_global_window
+            ),
+            use_global_motion=use_global_motion,
+            use_global_brightness=use_global_brightness,
+            use_global_switch=use_global_switch,
+            use_global_window=use_global_window,
             behavior=RoomBehavior.from_dict(raw.get("behavior"), defaults),
             on_activate=_choice(raw.get("on_activate"), ACTIVATE_ACTIONS, "keep"),
             activate_scene=_optional_entity(raw.get("activate_scene"), ("scene",)),

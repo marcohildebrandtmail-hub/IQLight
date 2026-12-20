@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   behaviorSummary,
+  effectiveRoomBehavior,
   emptyRoomSettings,
   fillRoomFromArea,
   filterSlotOptions,
@@ -117,12 +118,56 @@ test("behaviorSummary describes the rules in German", () => {
 test("emptyRoomSettings copies mode defaults", () => {
   const rs = emptyRoomSettings({ motion_enabled: false });
   assert.equal(rs.use_defaults, true);
+  assert.equal(rs.use_global_motion, true);
+  assert.equal(rs.use_global_brightness, true);
+  assert.equal(rs.use_global_switch, true);
+  assert.equal(rs.use_global_window, true);
   assert.equal(rs.behavior.motion_enabled, false);
   assert.equal(rs.on_activate, "keep");
   assert.equal(rs.motion_off_action, null);
   assert.equal(rs.motion_off_scene, null);
   assert.deepEqual(rs.switch_overrides, {});
   assert.deepEqual(rs.window_overrides, {});
+});
+
+test("effectiveRoomBehavior merges per category and respects legacy use_defaults", () => {
+  const defaults = {
+    motion_enabled: false,
+    motion_off_minutes: 5,
+    motion_off_action: "off",
+    motion_lux_sensor: "sensor.global_lux",
+    motion_max_lux: 5000,
+    motion_only_when_dark: false,
+    switch_action: "scene",
+    switch_pause_minutes: 10,
+    window_action: "block_motion",
+  };
+  const mixed = effectiveRoomBehavior(defaults, {
+    use_global_motion: false,
+    use_global_brightness: true,
+    use_global_switch: true,
+    use_global_window: false,
+    behavior: {
+      motion_enabled: true,
+      motion_off_minutes: 2,
+      motion_max_lux: 100,
+      switch_action: "off",
+      window_action: "lights_off",
+    },
+  });
+  assert.equal(mixed.motion_enabled, true);
+  assert.equal(mixed.motion_off_minutes, 2);
+  assert.equal(mixed.motion_lux_sensor, "sensor.global_lux");
+  assert.equal(mixed.motion_max_lux, 5000);
+  assert.equal(mixed.switch_action, "scene");
+  assert.equal(mixed.window_action, "lights_off");
+
+  const legacy = effectiveRoomBehavior(defaults, {
+    use_defaults: false,
+    behavior: { motion_enabled: true, motion_max_lux: 250 },
+  });
+  assert.equal(legacy.motion_enabled, true);
+  assert.equal(legacy.motion_max_lux, 250);
 });
 
 test("slotOptions for power_switches excludes iqlight switches and sorts area first", () => {

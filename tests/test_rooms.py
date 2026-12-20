@@ -1120,6 +1120,113 @@ class EngineTests(unittest.TestCase):
 
         run(go())
 
+    def test_per_category_global_inheritance_and_global_lux_sensor(self) -> None:
+        # Legacy migration: use_defaults=False -> all 4 use_global_* become False.
+        legacy_own = room_models.ModeRoomSettings.from_dict(
+            {"use_defaults": False, "behavior": {"motion_off_minutes": 9.0}}
+        )
+        self.assertFalse(legacy_own.use_defaults)
+        self.assertFalse(legacy_own.use_global_motion)
+        self.assertFalse(legacy_own.use_global_brightness)
+        self.assertFalse(legacy_own.use_global_switch)
+        self.assertFalse(legacy_own.use_global_window)
+
+        legacy_def = room_models.ModeRoomSettings.from_dict({"use_defaults": True})
+        self.assertTrue(legacy_def.use_defaults)
+        self.assertTrue(legacy_def.use_global_motion)
+        self.assertTrue(legacy_def.use_global_brightness)
+        self.assertTrue(legacy_def.use_global_switch)
+        self.assertTrue(legacy_def.use_global_window)
+
+        # Per-category merge: only motion is custom, brightness/switch/window stay global.
+        prof = models.LightProfile.from_dict(
+            {
+                "name": "Natürliches Licht",
+                "room_defaults": {
+                    "motion_enabled": False,
+                    "motion_off_minutes": 5.0,
+                    "motion_lux_sensor": "sensor.global_lux",
+                    "motion_max_lux": 5000.0,
+                    "motion_only_when_dark": False,
+                    "switch_action": "scene",
+                    "switch_pause_minutes": 15.0,
+                    "window_action": "block_motion",
+                },
+                "rooms": {
+                    "sophie": {
+                        "use_global_motion": False,
+                        "use_global_brightness": True,
+                        "use_global_switch": True,
+                        "use_global_window": True,
+                        "behavior": {
+                            "motion_enabled": True,
+                            "motion_off_minutes": 2.0,
+                            "motion_max_lux": 100.0,  # ignored while global brightness is on
+                            "switch_action": "off",  # ignored while global switch is on
+                            "window_action": "normal",  # ignored while global window is on
+                        },
+                    }
+                },
+            }
+        )
+        self.assertFalse(prof.rooms["sophie"].use_defaults)
+        eff = prof.room_behavior("sophie")
+        self.assertTrue(eff.motion_enabled)
+        self.assertEqual(eff.motion_off_minutes, 2.0)
+        self.assertEqual(eff.motion_lux_sensor, "sensor.global_lux")
+        self.assertEqual(eff.motion_max_lux, 5000.0)
+        self.assertEqual(eff.switch_action, "scene")
+        self.assertEqual(eff.switch_pause_minutes, 15.0)
+        self.assertEqual(eff.window_action, "block_motion")
+
+        # Updating global defaults immediately propagates to categories still on Global.
+        prof.room_defaults.motion_max_lux = 1200.0
+        self.assertEqual(prof.room_behavior("sophie").motion_max_lux, 1200.0)
+
+        # Engine checks global motion_lux_sensor when room.lux_sensor is None.
+        cfg = models.Configuration.from_dict(None)
+        room = room_models.Room.from_dict(
+            {
+                "id": "sophie",
+                "name": "Sophie",
+                "lights": ["light.sophie"],
+                "motion_sensors": ["binary_sensor.m"],
+                "lux_sensor": None,
+            }
+        )
+        cfg.rooms[room.id] = room
+        cfg.profiles["normal"].room_defaults.motion_lux_sensor = "sensor.global_lux"
+        cfg.profiles["normal"].room_defaults.motion_max_lux = 500.0
+        h = Harness(cfg)
+        h.hass.states.set("light.sophie", "off")
+        h.hass.states.set("binary_sensor.m", "off")
+        h.hass.states.set("sensor.global_lux", "800")
+
+        async def go():
+            await h.change("binary_sensor.m", "on")
+            self.assertEqual(h.hass.services.calls, [])
+
+            # Custom brightness sensor overrides global sensor.
+            cfg.profiles["normal"].rooms[room.id] = room_models.ModeRoomSettings(
+                use_global_motion=True,
+                use_global_brightness=False,
+                use_global_switch=True,
+                use_global_window=True,
+                behavior=room_models.RoomBehavior(
+                    motion_lux_sensor="sensor.room_lux",
+                    motion_max_lux=500.0,
+                ),
+            )
+            h.hass.states.set("sensor.room_lux", "120")
+            await h.change("binary_sensor.m", "off")
+            await h.change("binary_sensor.m", "on")
+            self.assertEqual(
+                h.hass.services.calls,
+                [("light", "turn_on", {"entity_id": ["light.sophie"]})],
+            )
+
+        run(go())
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -220,11 +220,30 @@ class LightProfile:
         return settings
 
     def room_behavior(self, room_id: str) -> RoomBehavior:
-        """Effective rules for a room: the mode defaults or the room's own rules."""
+        """Effective rules for a room: merged per category from mode defaults or room rules."""
         settings = self.rooms.get(room_id)
-        if settings is None or settings.use_defaults:
+        if settings is None:
             return self.room_defaults
-        return settings.behavior
+        d = self.room_defaults
+        b = settings.behavior
+        g_motion = settings.use_global_motion
+        g_bright = settings.use_global_brightness
+        g_switch = settings.use_global_switch
+        g_window = settings.use_global_window
+        return RoomBehavior(
+            motion_enabled=d.motion_enabled if g_motion else b.motion_enabled,
+            motion_off_minutes=d.motion_off_minutes if g_motion else b.motion_off_minutes,
+            motion_off_action=d.motion_off_action if g_motion else b.motion_off_action,
+            motion_lux_sensor=d.motion_lux_sensor if g_bright else b.motion_lux_sensor,
+            motion_max_lux=d.motion_max_lux if g_bright else b.motion_max_lux,
+            motion_only_when_dark=d.motion_only_when_dark if g_bright else b.motion_only_when_dark,
+            motion_time_from=d.motion_time_from if g_motion else b.motion_time_from,
+            motion_time_to=d.motion_time_to if g_motion else b.motion_time_to,
+            switch_action=d.switch_action if g_switch else b.switch_action,
+            switch_brightness_pct=d.switch_brightness_pct if g_switch else b.switch_brightness_pct,
+            switch_pause_minutes=d.switch_pause_minutes if g_switch else b.switch_pause_minutes,
+            window_action=d.window_action if g_window else b.window_action,
+        )
 
     def to_dict(self) -> dict[str, Any]:
         return {

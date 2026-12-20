@@ -597,9 +597,10 @@ class RoomEngine:
             if (override is not None and override.max_lux is not None)
             else behavior.motion_max_lux
         )
-        if max_lux is not None and room.lux_sensor:
+        lux_sensor = behavior.motion_lux_sensor or room.lux_sensor
+        if max_lux is not None and lux_sensor:
             try:
-                lux = float(_state(self.hass.states.get(room.lux_sensor)) or "")
+                lux = float(_state(self.hass.states.get(lux_sensor)) or "")
             except ValueError:
                 return None
             if lux > max_lux:

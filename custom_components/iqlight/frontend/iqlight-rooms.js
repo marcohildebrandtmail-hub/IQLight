@@ -1,4 +1,4 @@
-/* IQLight 0.7.1 · rooms tab and per-mode room rules · zero dependencies */
+/* IQLight 0.8.0 · rooms tab and per-mode room rules · zero dependencies */
 import {
   LIGHT_KIND_META,
   brightnessToPercent,
@@ -8,7 +8,7 @@ import {
   itemSwatchColor,
   percentToBrightness,
   roomKindMeta,
-} from "./iqlight-utils.js?v=0.7.1";
+} from "./iqlight-utils.js?v=0.8.0";
 
 export const SWITCH_ACTIONS = [
   ["ignore", "Nichts tun (Schalter gesperrt)"],
@@ -119,6 +119,7 @@ export const DEFAULT_BEHAVIOR = {
   motion_enabled: true,
   motion_off_minutes: 5,
   motion_off_action: "off",
+  motion_lux_sensor: null,
   motion_max_lux: null,
   motion_only_when_dark: false,
   motion_time_from: null,
@@ -128,6 +129,47 @@ export const DEFAULT_BEHAVIOR = {
   switch_pause_minutes: 10,
   window_action: "normal",
 };
+
+const CATEGORY_FIELDS = {
+  use_global_motion: [
+    "motion_enabled",
+    "motion_off_minutes",
+    "motion_off_action",
+    "motion_time_from",
+    "motion_time_to",
+  ],
+  use_global_brightness: ["motion_lux_sensor", "motion_max_lux", "motion_only_when_dark"],
+  use_global_switch: ["switch_action", "switch_brightness_pct", "switch_pause_minutes"],
+  use_global_window: ["window_action"],
+};
+
+function categoryFlag(rs, flag) {
+  return typeof rs?.[flag] === "boolean" ? rs[flag] : rs?.use_defaults !== false;
+}
+
+/** Merge mode defaults and per-room behavior independently per category. */
+export function effectiveRoomBehavior(defaults, rs) {
+  const d = { ...DEFAULT_BEHAVIOR, ...(defaults || {}) };
+  const b = { ...d, ...(rs?.behavior || {}) };
+  const gMotion = categoryFlag(rs, "use_global_motion");
+  const gBright = categoryFlag(rs, "use_global_brightness");
+  const gSwitch = categoryFlag(rs, "use_global_switch");
+  const gWindow = categoryFlag(rs, "use_global_window");
+  return {
+    motion_enabled: gMotion ? d.motion_enabled : b.motion_enabled,
+    motion_off_minutes: gMotion ? d.motion_off_minutes : b.motion_off_minutes,
+    motion_off_action: gMotion ? d.motion_off_action : b.motion_off_action,
+    motion_lux_sensor: gBright ? d.motion_lux_sensor : b.motion_lux_sensor,
+    motion_max_lux: gBright ? d.motion_max_lux : b.motion_max_lux,
+    motion_only_when_dark: gBright ? d.motion_only_when_dark : b.motion_only_when_dark,
+    motion_time_from: gMotion ? d.motion_time_from : b.motion_time_from,
+    motion_time_to: gMotion ? d.motion_time_to : b.motion_time_to,
+    switch_action: gSwitch ? d.switch_action : b.switch_action,
+    switch_brightness_pct: gSwitch ? d.switch_brightness_pct : b.switch_brightness_pct,
+    switch_pause_minutes: gSwitch ? d.switch_pause_minutes : b.switch_pause_minutes,
+    window_action: gWindow ? d.window_action : b.window_action,
+  };
+}
 
 export const ROOM_STATUS = {
   disabled: { label: "Raumschalter aus", cls: "badge-lock", icon: "mdi:power-off" },
@@ -273,6 +315,10 @@ export function fillRoomFromArea(room, catalog, areaId) {
 export function emptyRoomSettings(defaults) {
   return {
     use_defaults: true,
+    use_global_motion: true,
+    use_global_brightness: true,
+    use_global_switch: true,
+    use_global_window: true,
     behavior: { ...DEFAULT_BEHAVIOR, ...(defaults || {}) },
     on_activate: "keep",
     activate_scene: null,
@@ -583,9 +629,9 @@ function renderRoomEditor(panel) {
             <button class="btn btn-sm" id="btn-room-fill" title="Lichter, Melder und Fenster aus dem Bereich übernehmen"><ha-icon icon="mdi:auto-fix"></ha-icon> Übernehmen</button>
           </div>
         </label>
-        <label class="field">Helligkeitssensor (optional)
+        <label class="field">Helligkeitssensor (optional – sonst globaler Sensor des Modus)
           <select id="room-lux">
-            <option value="">Keiner</option>
+            <option value="">Keiner (globalen Sensor nutzen)</option>
             ${slotOptions(cat, "lux_sensor", room.area_id)
               .map((e) => `<option value="${escapeHtml(e.entity_id)}" ${room.lux_sensor === e.entity_id ? "selected" : ""}>${escapeHtml(e.name)}</option>`)
               .join("")}
@@ -666,8 +712,9 @@ function renderRoomRulesDrawer(panel) {
             <div class="item-meta">Wähle einen Modus und stelle ein, wie Licht, Bewegungsmelder, Schalter und Fenster reagieren.</div>
           </div>
         </div>
-        <div style="display:flex;gap:8px;">
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
           <button class="btn btn-primary" id="btn-rr-save"><ha-icon icon="mdi:content-save"></ha-icon> Für Modus speichern</button>
+          <button class="btn" id="btn-rr-globals"><ha-icon icon="mdi:earth"></ha-icon> Globale Vorgaben</button>
           <button class="btn" id="btn-rr-close">Schließen</button>
         </div>
       </div>
@@ -806,6 +853,17 @@ export function bindRoomsTab(panel) {
       panel._scrollTo = roomCardSelector(panel._roomRulesId);
       panel._roomRulesId = null;
       panel._roomRulesDraft = null;
+      panel._render();
+    });
+    r.getElementById("btn-rr-globals")?.addEventListener("click", () => {
+      const prof =
+        (panel._state.profiles || []).find((x) => x.id === panel._roomRulesDraft.id) ||
+        panel._roomRulesDraft;
+      panel._editProfile = JSON.parse(JSON.stringify(prof));
+      panel._roomRulesId = null;
+      panel._roomRulesDraft = null;
+      panel._tab = "editor";
+      panel._scrollTo = "#global-defaults";
       panel._render();
     });
     r.querySelectorAll("[data-rr-mode]").forEach((el) =>
@@ -952,82 +1010,144 @@ export function bindRoomsTab(panel) {
 
 /* ------------------------------------------------- mode editor: room rules */
 
-function behaviorForm(scope, b, hasLux) {
-  const motion = b.motion_enabled;
-  const offAction = b.motion_off_action || "off";
-  const offMinutesLabel =
-    offAction === "scene"
-      ? "Szene wechseln nach … Min. ohne Bewegung (0 = nicht)"
-      : offAction === "restore"
-        ? "Modus-Licht zurück nach … Min. ohne Bewegung (0 = nicht)"
-        : "Licht aus nach … Minuten ohne Bewegung (0 = bleibt an)";
+function renderSegToggle(roomId, field, isGlobal) {
+  return `<div class="seg-toggle" role="group">
+    <button type="button" class="seg-btn ${isGlobal ? "active" : ""}" data-mrcat="${escapeHtml(roomId)}|${field}|1">Global</button>
+    <button type="button" class="seg-btn ${!isGlobal ? "active" : ""}" data-mrcat="${escapeHtml(roomId)}|${field}|0">Eigene</button>
+  </div>`;
+}
+
+function offActionLabel(action) {
+  return MOTION_OFF_ACTIONS.find(([k]) => k === (action || "off"))?.[1] || "Lichter ausschalten";
+}
+
+function switchActionShort(action) {
+  return (SWITCH_ACTIONS.find(([k]) => k === action)?.[1] || action || "").split(" (")[0];
+}
+
+function windowActionLabel(action) {
+  return WINDOW_ACTIONS.find(([k]) => k === action)?.[1] || action;
+}
+
+function offMinutesFieldLabel(offAction) {
+  if (offAction === "scene") return "Szene wechseln nach … Min. ohne Bewegung (0 = nicht)";
+  if (offAction === "restore") return "Modus-Licht zurück nach … Min. ohne Bewegung (0 = nicht)";
+  return "Licht aus nach … Minuten ohne Bewegung (0 = bleibt an)";
+}
+
+function renderGlobalDefaultsForm(d, cat) {
+  const offAction = d.motion_off_action || "off";
+  const luxOpts = slotOptions(cat, "lux_sensor", null);
   return `
-    <label class="check-row"><input type="checkbox" data-rb="${escapeHtml(scope)}|motion_enabled" ${motion ? "checked" : ""} /> Bewegungsmelder schalten das Licht</label>
-    <div class="form-grid compact">
+    <div class="sub-card">
+      <div class="sub-card-title">
+        <ha-icon icon="mdi:motion-sensor" style="--mdc-icon-size:17px;"></ha-icon>
+        Bewegungsmelder (Global)
+        <span class="badge ${d.motion_enabled ? "badge-open" : "badge-lock"}" style="margin-left:auto;">${d.motion_enabled ? "Aktiv" : "Aus"}</span>
+      </div>
+      <label class="check-row"><input type="checkbox" data-rb="default|motion_enabled" ${d.motion_enabled ? "checked" : ""} /> Bewegungsmelder schalten das Licht</label>
       ${
-        motion
-          ? `<label class="field">Bei keiner Bewegung
-              <select data-rb="${escapeHtml(scope)}|motion_off_action">${options(MOTION_OFF_ACTIONS, offAction)}</select>
-            </label>
+        d.motion_enabled
+          ? `<div class="form-grid compact" style="margin-top:8px;">
+              <label class="field">Bei keiner Bewegung
+                <select data-rb="default|motion_off_action">${options(MOTION_OFF_ACTIONS, offAction)}</select>
+              </label>
+              ${
+                offAction !== "keep"
+                  ? `<label class="field">${offMinutesFieldLabel(offAction)}
+                      <input type="number" min="0" max="720" step="0.5" value="${d.motion_off_minutes}" data-rb="default|motion_off_minutes" />
+                    </label>`
+                  : ""
+              }
+              <label class="field">Zeitfenster von (optional)
+                <input type="time" value="${escapeHtml(d.motion_time_from || "")}" data-rb="default|motion_time_from" />
+              </label>
+              <label class="field">Zeitfenster bis (optional)
+                <input type="time" value="${escapeHtml(d.motion_time_to || "")}" data-rb="default|motion_time_to" />
+              </label>
+            </div>`
+          : ""
+      }
+    </div>
+
+    <div class="sub-card">
+      <div class="sub-card-title">
+        <ha-icon icon="mdi:brightness-6" style="--mdc-icon-size:17px;"></ha-icon>
+        Helligkeit (Global)
+      </div>
+      <div class="form-grid compact">
+        <label class="field">Globaler Helligkeitssensor
+          <select data-rb="default|motion_lux_sensor">
+            <option value="" ${!d.motion_lux_sensor ? "selected" : ""}>Kein globaler Sensor (Raum-Sensor nutzen)</option>
+            ${luxOpts
+              .map(
+                (e) =>
+                  `<option value="${escapeHtml(e.entity_id)}" ${d.motion_lux_sensor === e.entity_id ? "selected" : ""}>${escapeHtml(e.name)}</option>`
+              )
+              .join("")}
             ${
-              offAction !== "keep"
-                ? `<label class="field">${offMinutesLabel}
-                    <input type="number" min="0" max="720" step="0.5" value="${b.motion_off_minutes}" data-rb="${escapeHtml(scope)}|motion_off_minutes" />
-                  </label>`
+              d.motion_lux_sensor && !luxOpts.some((e) => e.entity_id === d.motion_lux_sensor)
+                ? `<option value="${escapeHtml(d.motion_lux_sensor)}" selected>${escapeHtml(d.motion_lux_sensor)}</option>`
                 : ""
             }
-            <label class="field">Zeitfenster von (optional)
-              <input type="time" value="${escapeHtml(b.motion_time_from || "")}" data-rb="${escapeHtml(scope)}|motion_time_from" />
-            </label>
-            <label class="field">Zeitfenster bis (optional)
-              <input type="time" value="${escapeHtml(b.motion_time_to || "")}" data-rb="${escapeHtml(scope)}|motion_time_to" />
-            </label>`
-          : ""
-      }
-      ${
-        motion && hasLux
-          ? `<label class="field">Nur einschalten unter … Lux (leer = immer)
-              <input type="number" min="0" step="1" value="${b.motion_max_lux ?? ""}" data-rb="${escapeHtml(scope)}|motion_max_lux" />
-            </label>`
-          : ""
-      }
-      <label class="field">Lichtschalter gedrückt
-        <select data-rb="${escapeHtml(scope)}|switch_action">${options(SWITCH_ACTIONS, b.switch_action)}</select>
-      </label>
-      ${
-        b.switch_action === "bright" || b.switch_action === "toggle"
-          ? `<label class="field">Helligkeit beim Einschalten (%)
-              <input type="number" min="1" max="100" step="1" value="${b.switch_brightness_pct}" data-rb="${escapeHtml(scope)}|switch_brightness_pct" />
-            </label>`
-          : ""
-      }
-      ${
-        motion && b.switch_action !== "ignore"
-          ? `<label class="field">Bewegungsmelder danach pausieren (Minuten)
-              <input type="number" min="0" max="720" step="1" value="${b.switch_pause_minutes}" data-rb="${escapeHtml(scope)}|switch_pause_minutes" />
-            </label>`
-          : ""
-      }
-      <label class="field">Fenster / Tür offen
-        <select data-rb="${escapeHtml(scope)}|window_action">${options(WINDOW_ACTIONS, b.window_action)}</select>
-      </label>
+          </select>
+        </label>
+        <label class="field">Nur einschalten unter … Lux (leer = immer)
+          <input type="number" min="0" step="1" value="${d.motion_max_lux ?? ""}" data-rb="default|motion_max_lux" />
+        </label>
+      </div>
+      <label class="check-row" style="margin-top:6px;"><input type="checkbox" data-rb="default|motion_only_when_dark" ${d.motion_only_when_dark ? "checked" : ""} /> Nur bei Dunkelheit (<code>sun.sun</code> unter dem Horizont)</label>
     </div>
-    ${
-      motion
-        ? `<label class="check-row" style="margin-top:6px;"><input type="checkbox" data-rb="${escapeHtml(scope)}|motion_only_when_dark" ${b.motion_only_when_dark ? "checked" : ""} /> Nur bei Dunkelheit (<code>sun.sun</code> unter dem Horizont)</label>`
-        : ""
-    }`;
+
+    <div class="sub-card">
+      <div class="sub-card-title">
+        <ha-icon icon="mdi:light-switch" style="--mdc-icon-size:17px;"></ha-icon>
+        Lichtschalter / Taster (Global)
+      </div>
+      <div class="form-grid compact">
+        <label class="field">Lichtschalter gedrückt
+          <select data-rb="default|switch_action">${options(SWITCH_ACTIONS, d.switch_action)}</select>
+        </label>
+        ${
+          d.switch_action === "bright" || d.switch_action === "toggle"
+            ? `<label class="field">Helligkeit beim Einschalten (%)
+                <input type="number" min="1" max="100" step="1" value="${d.switch_brightness_pct}" data-rb="default|switch_brightness_pct" />
+              </label>`
+            : ""
+        }
+        ${
+          d.switch_action !== "ignore"
+            ? `<label class="field">Bewegungsmelder danach pausieren (Minuten)
+                <input type="number" min="0" max="720" step="1" value="${d.switch_pause_minutes}" data-rb="default|switch_pause_minutes" />
+              </label>`
+            : ""
+        }
+      </div>
+    </div>
+
+    <div class="sub-card">
+      <div class="sub-card-title">
+        <ha-icon icon="mdi:window-open-variant" style="--mdc-icon-size:17px;"></ha-icon>
+        Fenster / Türen (Global)
+      </div>
+      <div class="form-grid compact">
+        <label class="field">Fenster / Tür offen
+          <select data-rb="default|window_action">${options(WINDOW_ACTIONS, d.window_action)}</select>
+        </label>
+      </div>
+    </div>`;
 }
 
 function renderSingleRoomModeBody(profile, room, cat) {
   const defaults = { ...DEFAULT_BEHAVIOR, ...(profile.room_defaults || {}) };
   const rs = { ...emptyRoomSettings(defaults), ...((profile.rooms || {})[room.id] || {}) };
-  const b = rs.use_defaults ? defaults : { ...DEFAULT_BEHAVIOR, ...rs.behavior };
+  const gMotion = categoryFlag(rs, "use_global_motion");
+  const gBright = categoryFlag(rs, "use_global_brightness");
+  const gSwitch = categoryFlag(rs, "use_global_switch");
+  const gWindow = categoryFlag(rs, "use_global_window");
+  const b = effectiveRoomBehavior(defaults, rs);
   const effOffAction = rs.motion_off_action || b.motion_off_action || "off";
-  const defaultOffLabel = (
-    MOTION_OFF_ACTIONS.find(([k]) => k === (b.motion_off_action || "off"))?.[1] ||
-    "Lichter ausschalten"
-  );
+  const defaultOffLabel = offActionLabel(b.motion_off_action);
   const flowOn = rs.motion_scene ? nameOf(cat, rs.motion_scene) : "Lichter an";
   const flowOff =
     effOffAction === "keep"
@@ -1040,6 +1160,36 @@ function renderSingleRoomModeBody(profile, room, cat) {
           ? "Modus-Licht"
           : "Lichter aus";
   const powerList = room.power_switches || [];
+  const effLuxSensor = b.motion_lux_sensor || room.lux_sensor || null;
+  const luxOpts = slotOptions(cat, "lux_sensor", room.area_id);
+
+  // Human-readable global hints
+  const globalMotionParts = [defaults.motion_enabled ? "Aktiv" : "Aus"];
+  if (defaults.motion_enabled) {
+    globalMotionParts.push(
+      defaults.motion_off_action === "keep" || defaults.motion_off_minutes <= 0
+        ? "bleibt an"
+        : `${offActionLabel(defaults.motion_off_action)} (${defaults.motion_off_minutes} min)`
+    );
+    if (defaults.motion_time_from && defaults.motion_time_to) {
+      globalMotionParts.push(`${defaults.motion_time_from}–${defaults.motion_time_to}`);
+    }
+  }
+  const globalLuxSensor = defaults.motion_lux_sensor || room.lux_sensor;
+  const globalBrightParts = [
+    globalLuxSensor
+      ? nameOf(cat, globalLuxSensor)
+      : "kein Sensor",
+    defaults.motion_max_lux != null ? `< ${defaults.motion_max_lux} lx` : "keine Lux-Grenze",
+  ];
+  if (defaults.motion_only_when_dark) globalBrightParts.push("nur dunkel");
+  const globalSwitchParts = [switchActionShort(defaults.switch_action)];
+  if (defaults.switch_action === "bright" || defaults.switch_action === "toggle") {
+    globalSwitchParts.push(`${defaults.switch_brightness_pct} %`);
+  }
+  if (defaults.switch_action !== "ignore" && defaults.switch_pause_minutes > 0) {
+    globalSwitchParts.push(`Pause ${defaults.switch_pause_minutes} min`);
+  }
 
   return `
     ${
@@ -1079,8 +1229,21 @@ function renderSingleRoomModeBody(profile, room, cat) {
       <div class="sub-card-title">
         <ha-icon icon="mdi:motion-sensor" style="--mdc-icon-size:17px;"></ha-icon>
         Bewegungsmelder
-        <span class="badge ${b.motion_enabled ? "badge-open" : "badge-lock"}" style="margin-left:auto;">${b.motion_enabled ? "Aktiv" : "Aus"}</span>
+        <span class="badge ${b.motion_enabled ? "badge-open" : "badge-lock"}">${b.motion_enabled ? "Aktiv" : "Aus"}</span>
+        <span style="margin-left:auto;">${renderSegToggle(room.id, "use_global_motion", gMotion)}</span>
       </div>
+      ${
+        gMotion
+          ? `<div class="global-hint">
+              <span><b>Global</b> („${escapeHtml(profile.name)}“): ${escapeHtml(globalMotionParts.join(" · "))}</span>
+              ${
+                !defaults.motion_enabled
+                  ? `<button type="button" class="btn btn-sm btn-primary" data-mr-enable-motion="${escapeHtml(room.id)}">Für diesen Raum aktivieren</button>`
+                  : ""
+              }
+            </div>`
+          : `<label class="check-row" style="margin-bottom:8px;"><input type="checkbox" data-rb="${escapeHtml(room.id)}|motion_enabled" ${b.motion_enabled ? "checked" : ""} /> Bewegungsmelder schalten das Licht</label>`
+      }
       ${
         b.motion_enabled
           ? `<div class="motion-flow">
@@ -1093,15 +1256,36 @@ function renderSingleRoomModeBody(profile, room, cat) {
                 ${sceneSelect(`data-mr="${escapeHtml(room.id)}|motion_scene"`, cat, room, rs.motion_scene, "Lichter einfach einschalten")}
               </label>
               <label class="field">Bei keiner Bewegung
-                <select data-mr="${escapeHtml(room.id)}|motion_off_action">
-                  <option value="" ${!rs.motion_off_action ? "selected" : ""}>Standard (${escapeHtml(defaultOffLabel)})</option>
-                  ${options(MOTION_OFF_ACTIONS, rs.motion_off_action)}
-                </select>
+                ${
+                  gMotion
+                    ? `<select data-mr="${escapeHtml(room.id)}|motion_off_action">
+                        <option value="" ${!rs.motion_off_action ? "selected" : ""}>Global (${escapeHtml(defaultOffLabel)})</option>
+                        ${options(MOTION_OFF_ACTIONS, rs.motion_off_action)}
+                      </select>`
+                    : `<select data-rb="${escapeHtml(room.id)}|motion_off_action">${options(MOTION_OFF_ACTIONS, effOffAction)}</select>`
+                }
               </label>
               ${
                 effOffAction === "scene"
                   ? `<label class="field">Szene bei keiner Bewegung
                       ${sceneSelect(`data-mr="${escapeHtml(room.id)}|motion_off_scene"`, cat, room, rs.motion_off_scene, "Szene wählen…")}
+                    </label>`
+                  : ""
+              }
+              ${
+                !gMotion
+                  ? `${
+                      effOffAction !== "keep"
+                        ? `<label class="field">${offMinutesFieldLabel(effOffAction)}
+                            <input type="number" min="0" max="720" step="0.5" value="${b.motion_off_minutes}" data-rb="${escapeHtml(room.id)}|motion_off_minutes" />
+                          </label>`
+                        : ""
+                    }
+                    <label class="field">Zeitfenster von (optional)
+                      <input type="time" value="${escapeHtml(b.motion_time_from || "")}" data-rb="${escapeHtml(room.id)}|motion_time_from" />
+                    </label>
+                    <label class="field">Zeitfenster bis (optional)
+                      <input type="time" value="${escapeHtml(b.motion_time_to || "")}" data-rb="${escapeHtml(room.id)}|motion_time_to" />
                     </label>`
                   : ""
               }
@@ -1136,7 +1320,7 @@ function renderSingleRoomModeBody(profile, room, cat) {
                                   }
                                   <input type="number" min="0" max="720" step="0.5" value="${ov.off_minutes ?? ""}" placeholder="Aus (min)" title="Eigene Nachlaufzeit (Minuten)" style="width:96px;" data-mro="${escapeHtml(room.id)}|${escapeHtml(eid)}|off_minutes" />
                                   ${
-                                    room.lux_sensor
+                                    effLuxSensor
                                       ? `<input type="number" min="0" step="1" value="${ov.max_lux ?? ""}" placeholder="Max Lux" title="Eigene Lux-Grenze" style="width:92px;" data-mro="${escapeHtml(room.id)}|${escapeHtml(eid)}|max_lux" />`
                                       : ""
                                   }
@@ -1154,16 +1338,80 @@ function renderSingleRoomModeBody(profile, room, cat) {
                   </div>`
                 : `<div class="item-meta" style="margin-top:6px;">Keine Bewegungsmelder in diesem Raum zugeordnet.</div>`
             }`
-          : `<div class="item-meta">In diesem Modus schalten Bewegungsmelder das Licht in diesem Raum nicht.</div>`
+          : gMotion
+            ? ""
+            : `<div class="item-meta">In diesem Raum sind Bewegungsmelder in „${escapeHtml(profile.name)}“ ausgeschaltet.</div>`
       }
     </div>
+
+    ${
+      b.motion_enabled
+        ? `<div class="sub-card">
+            <div class="sub-card-title">
+              <ha-icon icon="mdi:brightness-6" style="--mdc-icon-size:17px;"></ha-icon>
+              Helligkeit
+              <span style="margin-left:auto;">${renderSegToggle(room.id, "use_global_brightness", gBright)}</span>
+            </div>
+            ${
+              gBright
+                ? `<div class="global-hint"><span><b>Global</b>: ${escapeHtml(globalBrightParts.join(" · "))}</span></div>`
+                : `<div class="form-grid compact">
+                    <label class="field">Helligkeitssensor
+                      <select data-rb="${escapeHtml(room.id)}|motion_lux_sensor">
+                        <option value="" ${!b.motion_lux_sensor ? "selected" : ""}>${room.lux_sensor ? `Raum-Sensor (${escapeHtml(nameOf(cat, room.lux_sensor))})` : "Keiner"}</option>
+                        ${luxOpts
+                          .map(
+                            (e) =>
+                              `<option value="${escapeHtml(e.entity_id)}" ${b.motion_lux_sensor === e.entity_id ? "selected" : ""}>${escapeHtml(e.name)}</option>`
+                          )
+                          .join("")}
+                        ${
+                          b.motion_lux_sensor && !luxOpts.some((e) => e.entity_id === b.motion_lux_sensor)
+                            ? `<option value="${escapeHtml(b.motion_lux_sensor)}" selected>${escapeHtml(b.motion_lux_sensor)}</option>`
+                            : ""
+                        }
+                      </select>
+                    </label>
+                    <label class="field">Nur einschalten unter … Lux (leer = immer)
+                      <input type="number" min="0" step="1" value="${b.motion_max_lux ?? ""}" data-rb="${escapeHtml(room.id)}|motion_max_lux" />
+                    </label>
+                  </div>
+                  <label class="check-row" style="margin-top:6px;"><input type="checkbox" data-rb="${escapeHtml(room.id)}|motion_only_when_dark" ${b.motion_only_when_dark ? "checked" : ""} /> Nur bei Dunkelheit (<code>sun.sun</code> unter dem Horizont)</label>`
+            }
+          </div>`
+        : ""
+    }
 
     <div class="sub-card">
       <div class="sub-card-title">
         <ha-icon icon="mdi:light-switch" style="--mdc-icon-size:17px;"></ha-icon>
         Lichtschalter / Taster
-        <span class="badge ${b.switch_action === "ignore" ? "badge-lock" : "badge-info"}" style="margin-left:auto;">${escapeHtml((SWITCH_ACTIONS.find(([k]) => k === b.switch_action)?.[1] || b.switch_action).split(" (")[0])}</span>
+        <span class="badge ${b.switch_action === "ignore" ? "badge-lock" : "badge-info"}">${escapeHtml(switchActionShort(b.switch_action))}</span>
+        <span style="margin-left:auto;">${renderSegToggle(room.id, "use_global_switch", gSwitch)}</span>
       </div>
+      ${
+        gSwitch
+          ? `<div class="global-hint"><span><b>Global</b>: ${escapeHtml(globalSwitchParts.join(" · "))}</span></div>`
+          : `<div class="form-grid compact" style="margin-bottom:8px;">
+              <label class="field">Lichtschalter gedrückt
+                <select data-rb="${escapeHtml(room.id)}|switch_action">${options(SWITCH_ACTIONS, b.switch_action)}</select>
+              </label>
+              ${
+                b.switch_action === "bright" || b.switch_action === "toggle"
+                  ? `<label class="field">Helligkeit beim Einschalten (%)
+                      <input type="number" min="1" max="100" step="1" value="${b.switch_brightness_pct}" data-rb="${escapeHtml(room.id)}|switch_brightness_pct" />
+                    </label>`
+                  : ""
+              }
+              ${
+                b.motion_enabled && b.switch_action !== "ignore"
+                  ? `<label class="field">Bewegungsmelder danach pausieren (Minuten)
+                      <input type="number" min="0" max="720" step="1" value="${b.switch_pause_minutes}" data-rb="${escapeHtml(room.id)}|switch_pause_minutes" />
+                    </label>`
+                  : ""
+              }
+            </div>`
+      }
       ${
         b.switch_action === "scene"
           ? `<div class="form-grid compact">
@@ -1191,7 +1439,7 @@ function renderSingleRoomModeBody(profile, room, cat) {
                       ov.enabled !== false
                         ? `<div class="override-fields">
                             <select data-mrsw="${escapeHtml(room.id)}|${escapeHtml(eid)}|action" style="min-width:170px;">
-                              <option value="" ${!ov.action ? "selected" : ""}>Standard (${escapeHtml((SWITCH_ACTIONS.find(([k]) => k === b.switch_action)?.[1] || "").split(" (")[0])})</option>
+                              <option value="" ${!ov.action ? "selected" : ""}>Standard (${escapeHtml(switchActionShort(b.switch_action))})</option>
                               ${options(SWITCH_ACTIONS, ov.action)}
                             </select>
                             ${
@@ -1224,8 +1472,18 @@ function renderSingleRoomModeBody(profile, room, cat) {
       <div class="sub-card-title">
         <ha-icon icon="mdi:window-open-variant" style="--mdc-icon-size:17px;"></ha-icon>
         Fenster / Türen
-        <span class="badge ${b.window_action === "normal" ? "badge-info" : "badge-lock"}" style="margin-left:auto;">${escapeHtml(WINDOW_ACTIONS.find(([k]) => k === b.window_action)?.[1] || b.window_action)}</span>
+        <span class="badge ${b.window_action === "normal" ? "badge-info" : "badge-lock"}">${escapeHtml(windowActionLabel(b.window_action))}</span>
+        <span style="margin-left:auto;">${renderSegToggle(room.id, "use_global_window", gWindow)}</span>
       </div>
+      ${
+        gWindow
+          ? `<div class="global-hint"><span><b>Global</b>: ${escapeHtml(windowActionLabel(defaults.window_action))}</span></div>`
+          : `<div class="form-grid compact" style="margin-bottom:8px;">
+              <label class="field">Fenster / Tür offen
+                <select data-rb="${escapeHtml(room.id)}|window_action">${options(WINDOW_ACTIONS, b.window_action)}</select>
+              </label>
+            </div>`
+      }
       ${
         room.windows.length
           ? `${room.windows
@@ -1236,7 +1494,7 @@ function renderSingleRoomModeBody(profile, room, cat) {
                   <span style="min-width:170px;"><b>${escapeHtml(nameOf(cat, eid))}</b></span>
                   <div class="override-fields">
                     <select data-mrw="${escapeHtml(room.id)}|${escapeHtml(eid)}|action" style="min-width:210px;">
-                      <option value="" ${!ov.action ? "selected" : ""}>Standard (${escapeHtml(WINDOW_ACTIONS.find(([k]) => k === b.window_action)?.[1] || "")})</option>
+                      <option value="" ${!ov.action ? "selected" : ""}>Standard (${escapeHtml(windowActionLabel(b.window_action))})</option>
                       ${options(WINDOW_ACTIONS, ov.action)}
                     </select>
                   </div>
@@ -1245,11 +1503,6 @@ function renderSingleRoomModeBody(profile, room, cat) {
               .join("")}`
           : `<div class="item-meta">Keine Fenster / Türen in diesem Raum zugeordnet.</div>`
       }
-    </div>
-
-    <div class="sub-card">
-      <label class="check-row" style="margin:0;"><input type="checkbox" data-mr-own="${escapeHtml(room.id)}" ${rs.use_defaults ? "" : "checked"} /> <b>Eigene Raum-Regeln</b> (statt Standard des Modus „${escapeHtml(profile.name)}“)</label>
-      ${rs.use_defaults ? "" : `<div style="margin-top:10px;">${behaviorForm(room.id, b, Boolean(room.lux_sensor))}</div>`}
     </div>`;
 }
 
@@ -1258,7 +1511,6 @@ export function renderModeRooms(panel) {
   const rooms = panel._state.rooms || [];
   const cat = panel._catalog || {};
   const defaults = { ...DEFAULT_BEHAVIOR, ...(p.room_defaults || {}) };
-  const anyLux = rooms.some((r) => r.lux_sensor);
 
   if (!rooms.length) {
     return `
@@ -1269,10 +1521,10 @@ export function renderModeRooms(panel) {
   }
 
   return `
-    <div class="section">
-      <h2>Standard für alle Räume in „${escapeHtml(p.name)}“</h2>
-      <div class="item-meta" style="margin-bottom:8px;">Gilt für jeden Raum, der unten keine eigenen Regeln hat.</div>
-      ${behaviorForm("default", defaults, anyLux)}
+    <div class="section" id="global-defaults">
+      <h2>Globale Vorgaben für „${escapeHtml(p.name)}“</h2>
+      <div class="item-meta" style="margin-bottom:10px;">Gelten für alle Räume, bei denen die jeweilige Kategorie auf „Global“ steht.</div>
+      ${renderGlobalDefaultsForm(defaults, cat)}
     </div>
     <div class="section">
       <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-bottom:12px;">
@@ -1285,7 +1537,12 @@ export function renderModeRooms(panel) {
       ${rooms
         .map((room) => {
           const rs = { ...emptyRoomSettings(defaults), ...((p.rooms || {})[room.id] || {}) };
-          const b = rs.use_defaults ? defaults : { ...DEFAULT_BEHAVIOR, ...rs.behavior };
+          const b = effectiveRoomBehavior(defaults, rs);
+          const hasOwn =
+            !categoryFlag(rs, "use_global_motion") ||
+            !categoryFlag(rs, "use_global_brightness") ||
+            !categoryFlag(rs, "use_global_switch") ||
+            !categoryFlag(rs, "use_global_window");
           const open = panel._openModeRooms.has(room.id);
           const color = room.color || "#3b82f6";
           const activate = ACTIVATE_ACTIONS.find(([k]) => k === rs.on_activate)?.[1] || "";
@@ -1296,9 +1553,9 @@ export function renderModeRooms(panel) {
               <b>${escapeHtml(room.name)}</b>
               <span class="pill-badges">
                 <span class="badge ${b.motion_enabled ? "badge-open" : "badge-lock"}">${b.motion_enabled ? "Bewegung an" : "Bewegung aus"}</span>
-                <span class="badge ${b.switch_action === "ignore" ? "badge-lock" : "badge-info"}">${escapeHtml((SWITCH_ACTIONS.find(([k]) => k === b.switch_action)?.[1] || b.switch_action).split(" (")[0])}</span>
-                ${b.window_action !== "normal" ? `<span class="badge badge-lock">${escapeHtml(WINDOW_ACTIONS.find(([k]) => k === b.window_action)?.[1] || b.window_action)}</span>` : ""}
-                ${rs.use_defaults ? "" : `<span class="badge badge-info">eigene Regeln</span>`}
+                <span class="badge ${b.switch_action === "ignore" ? "badge-lock" : "badge-info"}">${escapeHtml(switchActionShort(b.switch_action))}</span>
+                ${b.window_action !== "normal" ? `<span class="badge badge-lock">${escapeHtml(windowActionLabel(b.window_action))}</span>` : ""}
+                ${hasOwn ? `<span class="badge badge-info">eigene Regeln</span>` : ""}
               </span>
               <span class="item-meta" style="width:100%;">Start: ${escapeHtml(activate)}${rs.on_activate === "scene" && rs.activate_scene ? ` (${escapeHtml(nameOf(cat, rs.activate_scene))})` : ""} · ${escapeHtml(behaviorSummary(b))}</span>
             </summary>
@@ -1438,7 +1695,9 @@ function parseBehaviorValue(field, el) {
   if (field === "switch_action" || field === "window_action" || field === "motion_off_action") {
     return el.value;
   }
-  if (field === "motion_time_from" || field === "motion_time_to") return el.value || null;
+  if (field === "motion_time_from" || field === "motion_time_to" || field === "motion_lux_sensor") {
+    return el.value || null;
+  }
   if (field === "motion_max_lux") return el.value === "" ? null : Number(el.value);
   return Number(el.value || 0);
 }
@@ -1459,11 +1718,27 @@ function bindSingleRoomModeEvents(panel, p) {
   };
   const rerenderFields = new Set(["motion_enabled", "motion_off_action", "switch_action"]);
 
+  const syncUseDefaults = (rs) => {
+    rs.use_defaults = Boolean(
+      categoryFlag(rs, "use_global_motion") &&
+        categoryFlag(rs, "use_global_brightness") &&
+        categoryFlag(rs, "use_global_switch") &&
+        categoryFlag(rs, "use_global_window")
+    );
+  };
+  const ensureOwnFlags = (rs) => {
+    for (const flag of Object.keys(CATEGORY_FIELDS)) {
+      if (typeof rs[flag] !== "boolean") rs[flag] = categoryFlag(rs, flag);
+    }
+  };
   r.querySelectorAll("[data-rb]").forEach((el) =>
     el.addEventListener("change", () => {
       const [scope, field] = el.dataset.rb.split("|");
       const target = scope === "default" ? p.room_defaults : settingsFor(scope).behavior;
       target[field] = parseBehaviorValue(field, el);
+      if (scope !== "default" && field === "motion_off_action") {
+        settingsFor(scope).motion_off_action = null;
+      }
       if (rerenderFields.has(field) || el.tagName === "SELECT") panel._render();
     })
   );
@@ -1474,11 +1749,38 @@ function bindSingleRoomModeEvents(panel, p) {
       panel._render();
     })
   );
-  r.querySelectorAll("[data-mr-own]").forEach((el) =>
-    el.addEventListener("change", () => {
-      const rs = settingsFor(el.dataset.mrOwn);
-      rs.use_defaults = !el.checked;
-      if (el.checked) rs.behavior = { ...p.room_defaults };
+  r.querySelectorAll("[data-mrcat]").forEach((el) =>
+    el.addEventListener("click", () => {
+      const [rid, field, val] = el.dataset.mrcat.split("|");
+      const rs = settingsFor(rid);
+      ensureOwnFlags(rs);
+      rs.behavior = { ...p.room_defaults, ...(rs.behavior || {}) };
+      const useGlobal = val === "1";
+      if (!useGlobal && rs[field] !== false) {
+        for (const key of CATEGORY_FIELDS[field] || []) {
+          rs.behavior[key] = p.room_defaults[key];
+        }
+        if (field === "use_global_motion" && rs.motion_off_action) {
+          rs.behavior.motion_off_action = rs.motion_off_action;
+          rs.motion_off_action = null;
+        }
+      }
+      rs[field] = useGlobal;
+      syncUseDefaults(rs);
+      panel._render();
+    })
+  );
+  r.querySelectorAll("[data-mr-enable-motion]").forEach((el) =>
+    el.addEventListener("click", () => {
+      const rs = settingsFor(el.dataset.mrEnableMotion);
+      ensureOwnFlags(rs);
+      rs.behavior = { ...p.room_defaults, ...(rs.behavior || {}) };
+      for (const key of CATEGORY_FIELDS.use_global_motion) {
+        rs.behavior[key] = p.room_defaults[key];
+      }
+      rs.behavior.motion_enabled = true;
+      rs.use_global_motion = false;
+      syncUseDefaults(rs);
       panel._render();
     })
   );
