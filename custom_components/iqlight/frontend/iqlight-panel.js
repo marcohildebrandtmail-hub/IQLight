@@ -1,4 +1,4 @@
-/* IQLight 0.5.0 · native ES module sidebar panel · zero build step */
+/* IQLight 0.5.1 · native ES module sidebar panel · zero build step */
 import {
   PRESET_COLORS,
   PRESET_ICONS,
@@ -10,8 +10,8 @@ import {
   itemSwatchColor,
   percentToBrightness,
   profileStatsText,
-} from "./iqlight-utils.js?v=0.5.0";
-import { bindModeRooms, bindRoomsTab, renderModeRooms, renderRoomsTab } from "./iqlight-rooms.js?v=0.5.0";
+} from "./iqlight-utils.js?v=0.5.1";
+import { bindModeRooms, bindRoomsTab, renderModeRooms, renderRoomsTab } from "./iqlight-rooms.js?v=0.5.1";
 
 const PANEL_CSS = `
 :host {
@@ -39,6 +39,23 @@ const PANEL_CSS = `
   display: flex;
   align-items: center;
   gap: 10px;
+}
+.menu-btn {
+  width: 40px;
+  height: 40px;
+  margin-left: -8px;
+  border: none;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--primary-text-color, #111827);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex: 0 0 auto;
+}
+.menu-btn:hover {
+  background: rgba(127, 127, 127, 0.15);
 }
 .brand-icon {
   width: 38px;
@@ -526,10 +543,31 @@ class IQLightPanel extends HTMLElement {
 
   set hass(hass) {
     const first = !this._hass && hass;
+    const sidebarBefore = this._hass?.dockedSidebar;
     this._hass = hass;
     if (first) {
       this._connect();
+    } else if (this._state && hass?.dockedSidebar !== sidebarBefore) {
+      this._renderUnlessTyping();
     }
+  }
+
+  // HA sets `narrow` on panels (phone / Android app). Then the HA sidebar is
+  // hidden and the panel must offer its own menu button to open it.
+  set narrow(value) {
+    const changed = Boolean(value) !== Boolean(this._narrow);
+    this._narrow = Boolean(value);
+    if (changed && this._state) {
+      this._renderUnlessTyping();
+    }
+  }
+
+  get narrow() {
+    return Boolean(this._narrow);
+  }
+
+  _showMenuButton() {
+    return this.narrow || this._hass?.dockedSidebar === "always_hidden";
   }
 
   connectedCallback() {
@@ -1305,6 +1343,11 @@ class IQLightPanel extends HTMLElement {
       <div class="wrap">
         <div class="topbar">
           <div class="brand">
+            ${
+              this._showMenuButton()
+                ? `<button class="menu-btn" id="btn-ha-menu" title="Home Assistant Menü" aria-label="Home Assistant Menü"><ha-icon icon="mdi:menu"></ha-icon></button>`
+                : ""
+            }
             <div class="brand-icon"><ha-icon icon="mdi:lightbulb-group"></ha-icon></div>
             <div>
               <h1>IQLight</h1>
@@ -1380,6 +1423,9 @@ class IQLightPanel extends HTMLElement {
       })
     );
 
+    r.getElementById("btn-ha-menu")?.addEventListener("click", () =>
+      this.dispatchEvent(new Event("hass-toggle-menu", { bubbles: true, composed: true }))
+    );
     r.getElementById("btn-master-toggle")?.addEventListener("click", () =>
       this._setEnabled(this._state?.enabled === false)
     );
