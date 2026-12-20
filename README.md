@@ -4,6 +4,13 @@ Lokale Home-Assistant-Integration für **Lichtprofile, Live-Snapshots und Automa
 
 > **Wichtig:** IQLight greift nach der Installation **nicht** in bestehende Home-Assistant-Automatisierungen ein. Alles läuft vollständig lokal und opt-in.
 
+## Stufenloser Tagesverlauf nach Sonnenstand (v0.17.0)
+
+- Die Phase **Tag** folgt jetzt der Sonnenhöhe (aus Breiten-/Längengrad von Home Assistant): mittags der Höchstwert (100 %, 4600 K), zum Horizont hin der Horizontwert (80 %, 3100 K). Mittags wird immer der Höchstwert erreicht, im Winter wie im Sommer. Jede Phase kann „Fest“ oder „Nach Sonnenstand“ sein.
+- Feste Phasen gleiten weich bis zur nächsten Phase (z. B. 21:00 genau zwischen Abend und Spätabend). Die Nacht hält ihren Wert und springt um 06:00 auf Morgens; je Phase abschaltbar.
+- Per Bewegung eingeschaltete Lichter werden alle 5 Minuten nachgeführt (einstellbar), aber nur bei spürbarer Änderung (ab 2 % oder 50 K).
+- Der Reiter „Tagesverlauf“ zeigt die exakten Werte von jetzt und die Sonnenhöhe.
+
 ## Tagesverlauf „Natürliches Licht“ (v0.16.0)
 
 IQLight führt Helligkeit und Farbtemperatur selbst über den Tag, für jede Lampe mit Kelvin (Hue, Kombi-Leuchten, WLED, Dimmer). Der Hue-Szene muss niemand mehr hinterherlaufen.

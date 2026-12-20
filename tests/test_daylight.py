@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import unittest
+from datetime import UTC
 
 from tests._ha_stub import load_submodule
 from tests.test_rooms import Harness, _config_with_room
@@ -81,6 +82,46 @@ class PlanTests(unittest.TestCase):
         self.assertEqual(len(data.daylight.phases), 6)
 
 
+class CurveTests(unittest.TestCase):
+    def test_solar_elevation_berlin(self) -> None:
+        from datetime import datetime
+
+        winter = daylight.max_solar_elevation(52.52, 13.40, datetime(2026, 12, 21, tzinfo=UTC))
+        summer = daylight.max_solar_elevation(52.52, 13.40, datetime(2026, 6, 21, tzinfo=UTC))
+        self.assertAlmostEqual(winter, 14.0, delta=1.0)
+        self.assertAlmostEqual(summer, 61.0, delta=1.0)
+        night = daylight.solar_elevation(52.52, 13.40, datetime(2026, 12, 21, 23, tzinfo=UTC))
+        self.assertLess(night, 0)
+        self.assertEqual(daylight.sun_factor(-3, winter), 0.0)
+        self.assertEqual(daylight.sun_factor(winter, winter), 1.0)
+
+    def test_sun_phase_follows_sun_height(self) -> None:
+        tag = daylight.DaylightPlan().phase("tag")
+        self.assertEqual(tag.source, "sun")
+        self.assertEqual(daylight.phase_light_values(tag, None, 100, 1.0), (100, 4600))
+        self.assertEqual(daylight.phase_light_values(tag, None, 100, 0.0), (80, 3100))
+        bri, kelvin = daylight.phase_light_values(tag, None, 100, 0.5)
+        self.assertEqual(bri, 90)
+        self.assertTrue(3100 < kelvin < 4600)
+
+    def test_glide_between_fixed_phases_and_night_holds(self) -> None:
+        plan = daylight.DaylightPlan()
+        sunrise, sunset = _hm("08:20"), _hm("16:07")
+        # Abend 20:00 (35 %, 2900 K) → Spätabend 22:00 (20 %, 2700 K): halfway at 21:00.
+        m = plan.moment(_hm("21:00"), sunrise, sunset)
+        self.assertEqual((m.phase.id, round(m.fraction, 2)), ("abend", 0.5))
+        bri, kelvin = daylight.moment_light_values(m)
+        self.assertEqual(bri, 28)
+        self.assertTrue(2700 < kelvin < 2900)
+        night = plan.moment(_hm("03:00"), sunrise, sunset)
+        self.assertEqual(daylight.moment_light_values(night), (10, 2700))
+        # Older saved plans: night keeps holding, the day follows the sun.
+        old = daylight.DaylightPlan.from_dict(
+            {"phases": [{"id": "tag", "name": "Tag"}, {"id": "nacht", "name": "Nacht"}]}
+        )
+        self.assertEqual((old.phases[0].source, old.phases[1].glide), ("sun", False))
+
+
 class MixTests(unittest.TestCase):
     def test_max_mix_middle_drives_both_channels_fully(self) -> None:
         w, c = combined.cct_to_channels(230, 4600, 2700, 6500, mix_mode="max")
@@ -108,8 +149,11 @@ class MixTests(unittest.TestCase):
         self.assertEqual(bad.mix_mode, "max")
 
 
-def _phase(pid: str = "tag"):
-    return daylight.DaylightPlan().phase(pid)
+def _phase(pid: str = "tag", sun: float | None = 1.0, fraction: float = 0.0):
+    plan = daylight.DaylightPlan()
+    ph = plan.phase(pid)
+    nxt = plan.phases[(plan.phases.index(ph) + 1) % len(plan.phases)]
+    return daylight.DayMoment(ph, nxt, fraction, sun_factor=sun)
 
 
 class EngineTests(unittest.IsolatedAsyncioTestCase):
@@ -202,6 +246,19 @@ class EngineTests(unittest.IsolatedAsyncioTestCase):
         h.clock.t += 10
         await h.engine.async_phase_changed()
         self.assertEqual(self._light_calls(h), [])
+
+    async def test_curve_nudges_only_noticeable_changes(self) -> None:
+        h, _room = self._harness("abend")
+        h.phase = _phase("abend", fraction=0.0)
+        await h.change("binary_sensor.kueche_bewegung", "on")
+        h.hass.services.calls.clear()
+        h.phase = _phase("abend", fraction=0.05)  # 35 → 34 %: too small
+        await h.engine.async_phase_changed()
+        self.assertEqual(self._light_calls(h), [])
+        h.phase = _phase("abend", fraction=0.5)
+        await h.engine.async_phase_changed()
+        call = self._light_calls(h)[-1]
+        self.assertEqual(call["brightness"], round(28 * 255 / 100))
 
     async def test_without_daylight_motion_is_unchanged(self) -> None:
         h, _room = self._harness()

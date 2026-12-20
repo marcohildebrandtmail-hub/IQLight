@@ -90,3 +90,11 @@ test("Tagesverlauf tab renders schedule, active phase and helpers", async () => 
   assert.match(html, /data-dlp-test="abend"/);
   assert.match(html, /id="btn-dl-save" disabled/);
 });
+
+test("planPhaseValues follows the sun for sun phases", async () => {
+  const { planPhaseValues } = await import("../../custom_components/iqlight/frontend/iqlight-rooms.js");
+  const sun = { source: "sun", brightness_pct: 100, kelvin: 4600, horizon_brightness_pct: 80, horizon_kelvin: 3100 };
+  assert.deepEqual(planPhaseValues(sun, 1), { bri: 100, kelvin: 4600 });
+  assert.deepEqual(planPhaseValues(sun, 0), { bri: 80, kelvin: 3100 });
+  assert.equal(planPhaseValues(sun, 0.5).bri, 90);
+});
