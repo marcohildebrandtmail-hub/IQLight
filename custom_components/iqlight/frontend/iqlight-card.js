@@ -1,5 +1,5 @@
-/* IQLight 0.8.0 · custom Lovelace card · zero dependencies */
-import { escapeHtml } from "./iqlight-utils.js?v=0.8.0";
+/* IQLight 0.8.1 · custom Lovelace card · zero dependencies */
+import { escapeHtml } from "./iqlight-utils.js?v=0.8.1";
 
 const CARD_CSS = `
 ha-card { padding: 14px; }
@@ -200,6 +200,9 @@ class IQLightCard extends HTMLElement {
     }
 
     const enabled = st.enabled !== false;
+    const rooms = st.rooms || [];
+    const activeRoomCount = rooms.filter((rm) => Boolean(st.room_status?.[rm.id]?.room_switch)).length;
+    const partialActive = !enabled && activeRoomCount > 0;
     this.shadowRoot.innerHTML = `
       <style>${CARD_CSS}</style>
       <ha-card>
@@ -213,8 +216,8 @@ class IQLightCard extends HTMLElement {
               <ha-icon icon="${enabled ? "mdi:power" : "mdi:power-off"}" style="--mdc-icon-size:14px;"></ha-icon>
               ${enabled ? "AN" : "AUS"}
             </button>
-            <span class="badge ${!enabled ? "off" : st.automations_locked ? "lock" : "open"}">
-              ${!enabled ? "Pausiert" : st.automations_locked ? "Automatik gesperrt" : "Automatik aktiv"}
+            <span class="badge ${partialActive ? "lock" : !enabled ? "off" : st.automations_locked ? "lock" : "open"}">
+              ${partialActive ? `${activeRoomCount}/${rooms.length} Räume aktiv` : !enabled ? "Pausiert" : st.automations_locked ? "Automatik gesperrt" : "Automatik aktiv"}
             </span>
           </div>
         </div>

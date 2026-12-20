@@ -1,4 +1,4 @@
-/* IQLight 0.8.0 · native ES module sidebar panel · zero build step */
+/* IQLight 0.8.1 · native ES module sidebar panel · zero build step */
 import {
   PRESET_COLORS,
   PRESET_ICONS,
@@ -10,11 +10,11 @@ import {
   itemSwatchColor,
   percentToBrightness,
   profileStatsText,
-} from "./iqlight-utils.js?v=0.8.0";
-import { bindModeRooms, bindRoomsTab, renderModeRooms, renderRoomsTab } from "./iqlight-rooms.js?v=0.8.0";
+} from "./iqlight-utils.js?v=0.8.1";
+import { bindModeRooms, bindRoomsTab, renderModeRooms, renderRoomsTab } from "./iqlight-rooms.js?v=0.8.1";
 
-const FRONTEND_VERSION = "0.8.0";
-const PANEL_TAG = "iqlight-panel-0-8-0";
+const FRONTEND_VERSION = "0.8.1";
+const PANEL_TAG = "iqlight-panel-0-8-1";
 
 const PANEL_CSS = `
 :host {
@@ -554,6 +554,46 @@ details.room-box[open] > summary { margin-bottom: 10px; }
   gap: 8px;
   flex-wrap: wrap;
 }
+.subpanel-toggle {
+  appearance: none;
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 7px 10px;
+  border-radius: 8px;
+  border: 1px dashed var(--divider-color, rgba(128, 128, 128, 0.35));
+  background: rgba(128, 128, 128, 0.06);
+  color: var(--primary-text-color, #f3f4f6);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  text-align: left;
+}
+.subpanel-toggle:hover { background: rgba(128, 128, 128, 0.14); }
+.warn-hint {
+  font-size: 12px;
+  color: #f59e0b;
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: rgba(245, 158, 11, 0.12);
+  border: 1px solid rgba(245, 158, 11, 0.32);
+  margin-bottom: 6px;
+}
+.sub-card.muted {
+  opacity: 0.78;
+  padding: 9px 12px;
+}
+.drawer-footer {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--divider-color, rgba(255, 255, 255, 0.09));
+}
 `;
 
 class IQLightPanel extends HTMLElement {
@@ -582,8 +622,11 @@ class IQLightPanel extends HTMLElement {
 
     // Editor tab state
     this._editProfile = null;
+    this._editProfileDirty = false;
+    this._editAdvancedOpen = false;
     this._addEntityId = "";
     this._openModeRooms = new Set();
+    this._openSubPanels = new Set();
     this._showAllBlockers = false;
 
     // Rooms tab state
@@ -592,6 +635,15 @@ class IQLightPanel extends HTMLElement {
     this._roomRulesId = null;
     this._roomRulesModeId = null;
     this._roomRulesDraft = null;
+    this._roomRulesDirty = false;
+    this._roomsGlobalOpen = false;
+    this._roomsGlobalModeId = null;
+    this._roomsGlobalDraft = null;
+    this._roomsGlobalDirty = false;
+
+    // Banner / settings state
+    this._masterRoomsOpen = false;
+    this._settingsDraft = null;
     this._deferredRender = false;
   }
 
@@ -828,9 +880,48 @@ class IQLightPanel extends HTMLElement {
       },
       rooms: {},
     };
+    this._editProfileDirty = false;
     this._tab = "editor";
     this._scrollTo = ".tabs";
     this._render();
+  }
+
+  _confirmDiscard(targetTab = null) {
+    const leavingRooms =
+      this._tab === "rooms" &&
+      targetTab !== "rooms" &&
+      (this._roomRulesDirty || this._roomsGlobalDirty);
+    const leavingEditor =
+      this._tab === "editor" && targetTab !== "editor" && this._editProfileDirty;
+    if (targetTab === null) {
+      if (!this._editProfileDirty && !this._roomRulesDirty && !this._roomsGlobalDirty) return true;
+      return window.confirm("Du hast ungespeicherte Änderungen. Wirklich verwerfen?");
+    }
+    if (!leavingRooms && !leavingEditor) return true;
+    if (!window.confirm("Du hast ungespeicherte Änderungen. Wirklich verwerfen?")) return false;
+    if (leavingRooms) {
+      this._roomRulesDirty = false;
+      this._roomRulesDraft = null;
+      this._roomRulesId = null;
+      this._roomsGlobalDirty = false;
+      this._roomsGlobalOpen = false;
+      this._roomsGlobalDraft = null;
+    }
+    if (leavingEditor) {
+      this._editProfileDirty = false;
+      const saved = this._editProfile?.id
+        ? (this._state?.profiles || []).find((x) => x.id === this._editProfile.id)
+        : null;
+      this._editProfile = saved ? JSON.parse(JSON.stringify(saved)) : null;
+    }
+    return true;
+  }
+
+  _markEditDirty() {
+    this._editProfileDirty = true;
+    this.shadowRoot?.querySelectorAll('[data-dirty-badge="ed"]').forEach((el) => {
+      el.style.display = "";
+    });
   }
 
   _showToast(message, isErr = false) {
@@ -929,6 +1020,7 @@ class IQLightPanel extends HTMLElement {
       });
       this._state = res.state;
       this._editProfile = JSON.parse(JSON.stringify(res.profile));
+      this._editProfileDirty = false;
       this._tab = "editor";
       this._scrollTo = ".tabs";
       this._showToast(`Modus „${res.profile.name}“ erstellt`);
@@ -947,7 +1039,10 @@ class IQLightPanel extends HTMLElement {
         profile_id: profileId,
       });
       this._state = res.state;
-      if (this._editProfile?.id === profileId) this._editProfile = null;
+      if (this._editProfile?.id === profileId) {
+        this._editProfile = null;
+        this._editProfileDirty = false;
+      }
       this._showToast(`Modus „${prof.name}“ gelöscht`);
     } catch (err) {
       this._showToast(`Löschen fehlgeschlagen: ${err?.message || err}`, true);
@@ -958,6 +1053,7 @@ class IQLightPanel extends HTMLElement {
     const prof = this._state?.profiles?.find((p) => p.id === profileId);
     if (!prof) return;
     this._editProfile = JSON.parse(JSON.stringify(prof));
+    this._editProfileDirty = false;
     this._tab = "editor";
     this._scrollTo = ".tabs";
     this._render();
@@ -972,6 +1068,7 @@ class IQLightPanel extends HTMLElement {
       });
       this._state = res.state;
       this._editProfile = JSON.parse(JSON.stringify(res.profile));
+      this._editProfileDirty = false;
       this._showToast(`Modus „${res.profile.name}“ gespeichert`);
     } catch (err) {
       this._showToast(`Speichern fehlgeschlagen: ${err?.message || err}`, true);
@@ -1035,6 +1132,7 @@ class IQLightPanel extends HTMLElement {
         settings: formData,
       });
       this._state = res.state;
+      this._settingsDraft = JSON.parse(JSON.stringify(res.state?.settings || {}));
       this._showToast("Einstellungen gespeichert");
     } catch (err) {
       this._showToast(`Fehler: ${err?.message || err}`, true);
@@ -1231,8 +1329,9 @@ class IQLightPanel extends HTMLElement {
       <div class="section">
         <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-bottom:12px;">
           <h2 style="margin:0;">${p.id ? "Modus bearbeiten" : "Neuer Modus"}: ${escapeHtml(p.name)}</h2>
-          <div style="display:flex;gap:8px;">
+          <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
             <button class="btn btn-primary" id="btn-edit-save"><ha-icon icon="mdi:content-save"></ha-icon> Speichern</button>
+            <span class="badge badge-lock" data-dirty-badge="ed" style="${this._editProfileDirty ? "" : "display:none;"}">Ungespeichert</span>
             <button class="btn" id="btn-edit-back">Zurück</button>
           </div>
         </div>
@@ -1348,7 +1447,7 @@ class IQLightPanel extends HTMLElement {
       </div>`
       }
 
-      <details class="room-box section" style="margin-top:14px;">
+      <details id="ed-advanced" class="room-box section" style="margin-top:14px;" ${this._editAdvancedOpen ? "open" : ""}>
         <summary>
           <ha-icon icon="mdi:cog-outline" style="--mdc-icon-size:18px;"></ha-icon>
           <b>Erweiterte Optionen &amp; alte HA-Automationen</b>
@@ -1425,11 +1524,20 @@ class IQLightPanel extends HTMLElement {
           </div>
         </div>
       </details>
+
+      <div class="section drawer-footer" style="margin-top:14px;">
+        <button type="button" class="btn btn-primary" data-edit-save="1"><ha-icon icon="mdi:content-save"></ha-icon> Speichern</button>
+        <span class="badge badge-lock" data-dirty-badge="ed" style="${this._editProfileDirty ? "" : "display:none;"}">Ungespeichert</span>
+        <button type="button" class="btn" data-edit-back="1">Zurück</button>
+      </div>
     `;
   }
 
   _renderSettingsTab() {
-    const s = this._state?.settings || {};
+    if (!this._settingsDraft) {
+      this._settingsDraft = JSON.parse(JSON.stringify(this._state?.settings || {}));
+    }
+    const s = this._settingsDraft;
     const blockers = this._catalog?.blockers || [];
     const selectedBlockers = new Set(s.global_sync_blockers || []);
 
@@ -1501,6 +1609,24 @@ class IQLightPanel extends HTMLElement {
     }
 
     const enabled = st.enabled !== false;
+    const rooms = st.rooms || [];
+    const activeRoomCount = rooms.filter((rm) => Boolean(st.room_status?.[rm.id]?.room_switch)).length;
+    const partialActive = !enabled && activeRoomCount > 0;
+    const bannerAccent = enabled
+      ? st.active_profile_color || "#10b981"
+      : partialActive
+        ? "#f59e0b"
+        : "#ef4444";
+    const bannerIcon = enabled
+      ? st.active_profile_icon || "mdi:brightness-auto"
+      : partialActive
+        ? "mdi:home-lightning-bolt-outline"
+        : "mdi:power-off";
+    const bannerTitle = enabled
+      ? `Aktiv: ${escapeHtml(st.active_profile_name)}`
+      : partialActive
+        ? `Teilbetrieb: ${activeRoomCount} von ${rooms.length} Räumen aktiv (${escapeHtml(st.active_profile_name)})`
+        : `Pausiert (gewählt: ${escapeHtml(st.active_profile_name)})`;
     const bodyHtml =
       this._tab === "profiles"
         ? this._renderProfilesTab()
@@ -1538,19 +1664,30 @@ class IQLightPanel extends HTMLElement {
           enabled
             ? ""
             : `<div class="master-off-banner">
-                <div><b>Hauptschalter ist AUS</b> – IQLight steuert nur Räume, deren <b>Raumschalter</b> AN ist (Bewegungsmelder, Lichtschalter und Fenster). Modi wechseln geht erst wieder mit Hauptschalter AN. So kannst du während des Umbaus Raum für Raum umstellen.</div>
-                <button class="btn btn-primary" id="btn-master-enable"><ha-icon icon="mdi:power"></ha-icon> Alles einschalten</button>
-                ${this._renderRoomSwitches()}
+                <div>${
+                  activeRoomCount > 0
+                    ? `<b>Hauptschalter ist AUS</b> – Teilbetrieb: <b>${activeRoomCount} von ${rooms.length}</b> Räumen per Raumschalter aktiv.`
+                    : `<b>Hauptschalter ist AUS</b> – IQLight pausiert in allen Räumen. Aktiviere einzelne Räume zum Testen oder schalte alles ein.`
+                }</div>
+                <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+                  <button class="btn btn-primary" id="btn-master-enable"><ha-icon icon="mdi:power"></ha-icon> Alles einschalten</button>
+                  ${
+                    rooms.length
+                      ? `<button type="button" class="btn" id="btn-master-rooms-toggle">Raumschalter (${activeRoomCount}/${rooms.length}) ${this._masterRoomsOpen ? "▴" : "▾"}</button>`
+                      : ""
+                  }
+                </div>
+                ${this._masterRoomsOpen ? this._renderRoomSwitches() : ""}
               </div>`
         }
 
-        <div class="status-banner" style="--accent:${escapeHtml(enabled ? st.active_profile_color || "#10b981" : "#ef4444")}">
+        <div class="status-banner" style="--accent:${escapeHtml(bannerAccent)}">
           <div class="status-main">
-            <div class="pill-icon" style="background:${escapeHtml(enabled ? st.active_profile_color || "#10b981" : "#6b7280")}">
-              <ha-icon icon="${escapeHtml(enabled ? st.active_profile_icon || "mdi:brightness-auto" : "mdi:power-off")}"></ha-icon>
+            <div class="pill-icon" style="background:${escapeHtml(enabled ? st.active_profile_color || "#10b981" : partialActive ? "#f59e0b" : "#6b7280")}">
+              <ha-icon icon="${escapeHtml(bannerIcon)}"></ha-icon>
             </div>
             <div>
-              <div class="status-title">${enabled ? `Aktiv: ${escapeHtml(st.active_profile_name)}` : `Pausiert (gewählt: ${escapeHtml(st.active_profile_name)})`}</div>
+              <div class="status-title">${bannerTitle}</div>
               <div class="status-sub">Zuletzt geschaltet: ${formatTimestamp(st.last_applied_at)}</div>
             </div>
           </div>
@@ -1599,7 +1736,13 @@ class IQLightPanel extends HTMLElement {
     const r = this.shadowRoot;
     r.querySelectorAll("[data-tab]").forEach((el) =>
       el.addEventListener("click", () => {
-        this._tab = el.dataset.tab;
+        const nextTab = el.dataset.tab;
+        if (nextTab === this._tab) return;
+        if (!this._confirmDiscard(nextTab)) return;
+        if (nextTab === "settings") {
+          this._settingsDraft = JSON.parse(JSON.stringify(this._state?.settings || {}));
+        }
+        this._tab = nextTab;
         this._scrollTo = ".tabs";
         this._render();
       })
@@ -1609,6 +1752,10 @@ class IQLightPanel extends HTMLElement {
       this._setEnabled(this._state?.enabled === false)
     );
     r.getElementById("btn-master-enable")?.addEventListener("click", () => this._setEnabled(true));
+    r.getElementById("btn-master-rooms-toggle")?.addEventListener("click", () => {
+      this._masterRoomsOpen = !this._masterRoomsOpen;
+      this._render();
+    });
     r.querySelectorAll("[data-room-switch]").forEach((el) =>
       el.addEventListener("click", () =>
         this._setRoomEnabled(el.dataset.roomSwitch, el.dataset.on !== "1")
@@ -1673,36 +1820,48 @@ class IQLightPanel extends HTMLElement {
 
     // Editor tab bindings
     if (this._editProfile && this._tab === "editor") {
+      r.getElementById("ed-advanced")?.addEventListener("toggle", (e) => {
+        this._editAdvancedOpen = e.target.open;
+      });
       r.getElementById("ed-name")?.addEventListener("input", (e) => {
         this._editProfile.name = e.target.value;
+        this._markEditDirty();
       });
       r.getElementById("ed-desc")?.addEventListener("input", (e) => {
         this._editProfile.description = e.target.value;
+        this._markEditDirty();
       });
       r.getElementById("ed-icon")?.addEventListener("change", (e) => {
         this._editProfile.icon = e.target.value;
+        this._markEditDirty();
       });
       r.querySelectorAll("[data-ed-color]").forEach((el) =>
         el.addEventListener("click", () => {
           this._editProfile.color = el.dataset.edColor;
+          this._editProfileDirty = true;
           this._render();
         })
       );
-      bindModeRooms(this);
+      bindModeRooms(this, { onDirty: () => this._markEditDirty() });
       r.getElementById("ed-trans")?.addEventListener("input", (e) => {
         this._editProfile.transition = Number(e.target.value || 0);
+        this._markEditDirty();
       });
       r.getElementById("ed-repeat")?.addEventListener("input", (e) => {
         this._editProfile.repeat_count = Math.max(1, Math.min(3, Number(e.target.value || 1)));
+        this._markEditDirty();
       });
       r.getElementById("ed-reset")?.addEventListener("change", (e) => {
         this._editProfile.auto_reset_entity = e.target.value || null;
+        this._markEditDirty();
       });
       r.getElementById("ed-reset-state")?.addEventListener("input", (e) => {
         this._editProfile.auto_reset_state = e.target.value.trim() || "on";
+        this._markEditDirty();
       });
       r.getElementById("ed-lock")?.addEventListener("change", (e) => {
         this._editProfile.lock_automations = e.target.checked;
+        this._editProfileDirty = true;
         this._render();
       });
       const toggleIn = (key, value) => {
@@ -1710,6 +1869,7 @@ class IQLightPanel extends HTMLElement {
         if (set.has(value)) set.delete(value);
         else set.add(value);
         this._editProfile[key] = Array.from(set);
+        this._editProfileDirty = true;
         this._render();
       };
       r.querySelectorAll("[data-ed-area]").forEach((el) =>
@@ -1722,11 +1882,20 @@ class IQLightPanel extends HTMLElement {
         this._showAllBlockers = !this._showAllBlockers;
         this._render();
       });
-      r.getElementById("btn-edit-save")?.addEventListener("click", () => this._saveEditor());
-      r.getElementById("btn-edit-back")?.addEventListener("click", () => {
+      const backFromEditor = () => {
+        if (!this._confirmDiscard("profiles")) return;
         this._tab = "profiles";
+        this._scrollTo = ".tabs";
         this._render();
-      });
+      };
+      r.getElementById("btn-edit-save")?.addEventListener("click", () => this._saveEditor());
+      r.querySelectorAll("[data-edit-save]").forEach((el) =>
+        el.addEventListener("click", () => this._saveEditor())
+      );
+      r.getElementById("btn-edit-back")?.addEventListener("click", backFromEditor);
+      r.querySelectorAll("[data-edit-back]").forEach((el) =>
+        el.addEventListener("click", backFromEditor)
+      );
       r.getElementById("btn-ed-add")?.addEventListener("click", () => {
         const sel = r.getElementById("ed-add-select");
         const eid = sel?.value;
@@ -1739,6 +1908,7 @@ class IQLightPanel extends HTMLElement {
           if (meta?.options?.length) newItem.option = meta.options[0];
         }
         this._editProfile.items.push(newItem);
+        this._editProfileDirty = true;
         this._render();
       });
       r.querySelectorAll("[data-ed-toggle]").forEach((el) =>
@@ -1747,17 +1917,23 @@ class IQLightPanel extends HTMLElement {
           const item = this._editProfile.items[i];
           if (item) {
             item.state = item.state === "on" ? "off" : "on";
+            this._editProfileDirty = true;
             this._render();
           }
         })
       );
-      r.querySelectorAll("[data-ed-bri]").forEach((el) =>
-        el.addEventListener("change", () => {
+      r.querySelectorAll("[data-ed-bri]").forEach((el) => {
+        const updateBri = () => {
           const i = Number(el.dataset.edBri);
           const item = this._editProfile.items[i];
-          if (item) item.brightness = percentToBrightness(el.value);
-        })
-      );
+          if (item) {
+            item.brightness = percentToBrightness(el.value);
+            this._markEditDirty();
+          }
+        };
+        el.addEventListener("input", updateBri);
+        el.addEventListener("change", updateBri);
+      });
       r.querySelectorAll("[data-ed-color-item]").forEach((el) =>
         el.addEventListener("change", () => {
           const i = Number(el.dataset.edColorItem);
@@ -1768,12 +1944,13 @@ class IQLightPanel extends HTMLElement {
             for (const k of ["color_temp_kelvin", "hs_color", "xy_color", "rgbw_color", "rgbww_color"]) {
               delete item[k];
             }
+            this._editProfileDirty = true;
             this._render();
           }
         })
       );
-      r.querySelectorAll("[data-ed-kelvin]").forEach((el) =>
-        el.addEventListener("change", () => {
+      r.querySelectorAll("[data-ed-kelvin]").forEach((el) => {
+        const applyKelvin = (shouldRerender) => {
           const i = Number(el.dataset.edKelvin);
           const item = this._editProfile.items[i];
           if (!item) return;
@@ -1784,9 +1961,12 @@ class IQLightPanel extends HTMLElement {
               delete item[k];
             }
           }
-          this._render();
-        })
-      );
+          this._markEditDirty();
+          if (shouldRerender) this._render();
+        };
+        el.addEventListener("input", () => applyKelvin(false));
+        el.addEventListener("change", () => applyKelvin(true));
+      });
       r.querySelectorAll("[data-ed-kpreset]").forEach((el) =>
         el.addEventListener("click", () => {
           const [iText, kText] = el.dataset.edKpreset.split("|");
@@ -1796,6 +1976,7 @@ class IQLightPanel extends HTMLElement {
           for (const k of ["rgb_color", "hs_color", "xy_color", "rgbw_color", "rgbww_color"]) {
             delete item[k];
           }
+          this._editProfileDirty = true;
           this._render();
         })
       );
@@ -1803,13 +1984,17 @@ class IQLightPanel extends HTMLElement {
         el.addEventListener("change", () => {
           const i = Number(el.dataset.edOpt);
           const item = this._editProfile.items[i];
-          if (item) item.option = el.value;
+          if (item) {
+            item.option = el.value;
+            this._markEditDirty();
+          }
         })
       );
       r.querySelectorAll("[data-ed-del]").forEach((el) =>
         el.addEventListener("click", () => {
           const i = Number(el.dataset.edDel);
           this._editProfile.items.splice(i, 1);
+          this._editProfileDirty = true;
           this._render();
         })
       );
@@ -1817,7 +2002,19 @@ class IQLightPanel extends HTMLElement {
 
     // Settings tab bindings
     if (this._tab === "settings") {
-      const s = this._state.settings;
+      if (!this._settingsDraft) {
+        this._settingsDraft = JSON.parse(JSON.stringify(this._state?.settings || {}));
+      }
+      const s = this._settingsDraft;
+      r.getElementById("set-trans")?.addEventListener("input", (e) => {
+        s.default_transition = Number(e.target.value || 0);
+      });
+      r.getElementById("set-reset")?.addEventListener("change", (e) => {
+        s.default_auto_reset_entity = e.target.value || null;
+      });
+      r.getElementById("set-backup")?.addEventListener("change", (e) => {
+        s.auto_backup_before_activate = e.target.checked;
+      });
       r.getElementById("set-sync-en")?.addEventListener("change", (e) => {
         s.sync_blockers_enabled = e.target.checked;
         this._render();

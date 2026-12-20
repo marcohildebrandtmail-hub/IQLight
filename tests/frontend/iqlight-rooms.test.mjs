@@ -6,6 +6,11 @@ import {
   emptyRoomSettings,
   fillRoomFromArea,
   filterSlotOptions,
+  hasActiveSensorOverride,
+  hasActiveSwitchOverride,
+  hasActiveWindowOverride,
+  renderGlobalDefaultsForm,
+  renderSingleRoomModeBody,
   slotOptions,
 } from "../../custom_components/iqlight/frontend/iqlight-rooms.js";
 
@@ -198,4 +203,189 @@ test("behaviorSummary formats motion_off_action variants", () => {
     behaviorSummary({ motion_enabled: true, motion_off_minutes: 5, motion_off_action: "keep", switch_action: "ignore" }),
     "Bewegung an (bleibt an) · Schalter: Nichts tun"
   );
+});
+
+test("override detection helpers ignore empty defaults and detect active overrides", () => {
+  assert.equal(hasActiveSensorOverride(null, {}), false);
+  assert.equal(hasActiveSensorOverride({ enabled: true, scene: null }, {}), false);
+  assert.equal(
+    hasActiveSensorOverride({ enabled: true, scene: "scene.a" }, { motion_scene: "scene.a" }),
+    false
+  );
+  assert.equal(
+    hasActiveSensorOverride({ enabled: true, scene: "scene.b" }, { motion_scene: "scene.a" }),
+    true
+  );
+  assert.equal(hasActiveSensorOverride({ enabled: false }, {}), true);
+  assert.equal(hasActiveSensorOverride({ enabled: true, off_minutes: 2 }, {}), true);
+  assert.equal(hasActiveSensorOverride({ enabled: true, off_action: "keep" }, {}), true);
+  assert.equal(hasActiveSensorOverride({ enabled: true, off_scene: "scene.dim" }, {}), true);
+  assert.equal(hasActiveSensorOverride({ enabled: true, max_lux: 50 }, {}), true);
+  assert.equal(hasActiveSensorOverride({ enabled: true, only_when_dark: true }, {}), true);
+
+  assert.equal(hasActiveSwitchOverride(null), false);
+  assert.equal(hasActiveSwitchOverride({ enabled: true, action: null, scene: null }), false);
+  assert.equal(hasActiveSwitchOverride({ enabled: false }), true);
+  assert.equal(hasActiveSwitchOverride({ enabled: true, action: "scene" }), true);
+  assert.equal(hasActiveSwitchOverride({ enabled: true, scene: "scene.bright" }), true);
+  assert.equal(hasActiveSwitchOverride({ enabled: true, brightness_pct: 80 }), true);
+  assert.equal(hasActiveSwitchOverride({ enabled: true, pause_minutes: 5 }), true);
+
+  assert.equal(hasActiveWindowOverride(null), false);
+  assert.equal(hasActiveWindowOverride({ action: null }), false);
+  assert.equal(hasActiveWindowOverride({ action: "lights_off" }), true);
+});
+
+test("renderSingleRoomModeBody hides motion controls and brightness card when room has no motion sensor", () => {
+  const room = {
+    id: "esszimmer",
+    name: "Esszimmer",
+    area_id: "wz",
+    lights: ["light.ess"],
+    power_switches: [],
+    switches: [],
+    motion_sensors: [],
+    windows: [],
+    lux_sensor: null,
+  };
+  const profile = {
+    id: "normal",
+    name: "Natürliches Licht",
+    room_defaults: { motion_enabled: true, motion_off_minutes: 5, switch_action: "bright" },
+    rooms: {},
+  };
+  const html = renderSingleRoomModeBody(profile, room, { scenes: [] });
+  assert.match(html, /Keiner im Raum/);
+  assert.match(html, /Diesem Raum sind keine Bewegungsmelder zugeordnet/);
+  assert.match(html, /Diesem Raum sind keine Lichtschalter oder Taster zugeordnet/);
+  assert.match(html, /Diesem Raum sind keine Fenster- oder Türkontakte zugeordnet/);
+  assert.doesNotMatch(html, /Helligkeit/);
+  assert.doesNotMatch(html, /data-mrcat="esszimmer\|use_global_motion/);
+});
+
+test("renderSingleRoomModeBody cleans up single sensor, global motion, single switch, and single window", () => {
+  const room = {
+    id: "sophie",
+    name: "Sophie",
+    area_id: "sophie",
+    lights: ["light.sophie"],
+    power_switches: [],
+    switches: ["event.sw1"],
+    motion_sensors: ["binary_sensor.m1"],
+    windows: ["binary_sensor.w1"],
+    lux_sensor: null,
+  };
+  const cat = {
+    motion: [{ entity_id: "binary_sensor.m1", name: "Melder Sophie" }],
+    buttons: [{ entity_id: "event.sw1", name: "Taster Sophie" }],
+    windows: [{ entity_id: "binary_sensor.w1", name: "Fenster Sophie" }],
+    scenes: [{ entity_id: "scene.sophie_nat", name: "Sophie Natürliches Licht", area_id: "sophie" }],
+  };
+  const profile = {
+    id: "normal",
+    name: "Natürliches Licht",
+    room_defaults: {
+      motion_enabled: true,
+      motion_off_minutes: 5,
+      motion_off_action: "off",
+      motion_max_lux: 500,
+      switch_action: "bright",
+      window_action: "normal",
+    },
+    rooms: {
+      sophie: {
+        ...emptyRoomSettings(),
+        use_global_motion: true,
+        use_global_brightness: true,
+        use_global_switch: true,
+        use_global_window: true,
+        motion_scene: "scene.sophie_nat",
+      },
+    },
+  };
+  const html = renderSingleRoomModeBody(profile, room, cat);
+  assert.doesNotMatch(html, /Keine Bew\.: Standard/);
+  assert.doesNotMatch(html, /data-mro="sophie\|binary_sensor\.m1\|enabled"/);
+  assert.doesNotMatch(html, /data-mr="sophie\|motion_off_action"/);
+  assert.doesNotMatch(html, /data-mrsw="sophie\|event\.sw1\|enabled"/);
+  assert.doesNotMatch(html, /data-mrw="sophie\|binary_sensor\.w1\|action"/);
+  assert.match(html, /Bewegungsmelder: <b>Melder Sophie<\/b>/);
+  assert.match(html, /Schalter: <b>Taster Sophie<\/b>/);
+  assert.match(html, /Kontakt: <b>Fenster Sophie<\/b>/);
+  assert.match(html, /Kein Helligkeitssensor zugeordnet/);
+  assert.doesNotMatch(html, /sun\.sun/);
+});
+
+test("renderSingleRoomModeBody shows accurate badge and reset for single-switch override and collapses multi-switch ignore", () => {
+  const cat = {
+    buttons: [
+      { entity_id: "event.wc_sw", name: "WC Taster" },
+      { entity_id: "event.k1", name: "Taste 1" },
+      { entity_id: "event.k2", name: "Taste 2" },
+    ],
+    scenes: [{ entity_id: "scene.wc_hell", name: "WC Hell" }],
+  };
+  const wcRoom = {
+    id: "gaste_wc",
+    name: "Gäste WC",
+    lights: ["light.wc"],
+    power_switches: [],
+    switches: ["event.wc_sw"],
+    motion_sensors: ["binary_sensor.wc_m"],
+    windows: [],
+  };
+  const wcProfile = {
+    id: "normal",
+    name: "Natürliches Licht",
+    room_defaults: { motion_enabled: true, switch_action: "bright" },
+    rooms: {
+      gaste_wc: {
+        ...emptyRoomSettings(),
+        use_global_switch: true,
+        switch_overrides: {
+          "event.wc_sw": { enabled: true, action: "scene", scene: "scene.wc_hell" },
+        },
+      },
+    },
+  };
+  const wcHtml = renderSingleRoomModeBody(wcProfile, wcRoom, cat);
+  assert.match(wcHtml, /Szene schalten/);
+  assert.match(wcHtml, /eigene Regel/);
+  assert.match(wcHtml, /data-mrsw-reset="gaste_wc\|event\.wc_sw"/);
+
+  const partyRoom = {
+    id: "kuche",
+    name: "Küche",
+    lights: ["light.k"],
+    power_switches: [],
+    switches: ["event.k1", "event.k2"],
+    motion_sensors: [],
+    windows: [],
+  };
+  const partyProfile = {
+    id: "besuch_abends",
+    name: "Besuch abends",
+    room_defaults: { motion_enabled: false, switch_action: "ignore" },
+    rooms: {},
+  };
+  const partyHtml = renderSingleRoomModeBody(partyProfile, partyRoom, cat);
+  assert.match(partyHtml, /Einzelne Schalter trotzdem freigeben \(2\)/);
+  assert.doesNotMatch(partyHtml, /data-mrsw="kuche\|event\.k1\|enabled"/);
+});
+
+test("renderGlobalDefaultsForm hides switch pause minutes when motion is disabled", () => {
+  const offHtml = renderGlobalDefaultsForm(
+    { motion_enabled: false, switch_action: "bright", switch_pause_minutes: 10 },
+    { lux: [] }
+  );
+  assert.doesNotMatch(offHtml, /Bewegungsmelder danach pausieren/);
+  assert.doesNotMatch(offHtml, /sun\.sun/);
+  assert.match(offHtml, /Sonnenuntergang bis Sonnenaufgang/);
+
+  const onHtml = renderGlobalDefaultsForm(
+    { motion_enabled: true, switch_action: "bright", switch_pause_minutes: 10, motion_max_lux: 500 },
+    { lux: [] }
+  );
+  assert.match(onHtml, /Bewegungsmelder danach pausieren/);
+  assert.match(onHtml, /Ohne globalen Sensor wird je Raum dessen eigener Raum-Sensor genutzt/);
 });
