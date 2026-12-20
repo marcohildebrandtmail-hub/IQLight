@@ -13,6 +13,19 @@ from .models import ExecutionResult, GlobalSettings, LightProfile, ProfileItem
 _LOGGER = logging.getLogger(__name__)
 
 
+def _set_transition(data: dict[str, Any], item: ProfileItem, default_transition: float) -> None:
+    """Add the fade time to a light call.
+
+    An explicit item transition is always sent, 0 included ("ohne Fade"): if it
+    were left out, dimmers like Shelly would use their own configured fade.
+    The general default is only sent when it is greater than 0.
+    """
+    if item.transition is not None:
+        data["transition"] = max(0.0, float(item.transition))
+    elif default_transition > 0:
+        data["transition"] = default_transition
+
+
 async def apply_item(
     hass: HomeAssistant,
     item: ProfileItem,
@@ -56,9 +69,7 @@ async def apply_item(
         if dom == "light":
             if item.state == "off":
                 data: dict[str, Any] = {"entity_id": eid}
-                trans = item.transition if item.transition is not None else default_transition
-                if trans > 0:
-                    data["transition"] = trans
+                _set_transition(data, item, default_transition)
                 await hass.services.async_call("light", "turn_off", data, blocking=True)
                 return True, None
 
@@ -79,9 +90,7 @@ async def apply_item(
                 data["hs_color"] = list(item.hs_color)
             if item.effect is not None:
                 data["effect"] = item.effect
-            trans = item.transition if item.transition is not None else default_transition
-            if trans > 0:
-                data["transition"] = trans
+            _set_transition(data, item, default_transition)
             await hass.services.async_call("light", "turn_on", data, blocking=True)
             return True, None
 
