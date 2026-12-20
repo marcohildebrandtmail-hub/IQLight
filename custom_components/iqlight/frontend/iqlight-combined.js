@@ -1,9 +1,9 @@
-/* IQLight 0.15.0 · combined CCT lights tab · zero dependencies */
+/* IQLight 0.16.0 · combined CCT lights tab · zero dependencies */
 import {
   brightnessToPercent,
   escapeHtml,
   itemSwatchColor,
-} from "./iqlight-utils.js?v=0.15.0";
+} from "./iqlight-utils.js?v=0.16.0";
 
 const CAL_TEST_KELVINS = [2700, 3500, 4000, 5000, 6500];
 
@@ -153,6 +153,13 @@ function renderEditorCard(panel) {
         <label class="field">Max. Kelvin (Kaltweiß)
           <input type="number" id="cl-max-k" min="2000" max="10000" step="100" value="${ed.max_kelvin ?? 6500}" />
         </label>
+        <label class="field">Kanal-Mischung
+          <select id="cl-mix">
+            <option value="max" ${(ed.mix_mode || "max") === "max" ? "selected" : ""}>Volle Helligkeit (Mitte: beide Kanäle voll)</option>
+            <option value="constant" ${ed.mix_mode === "constant" ? "selected" : ""}>Konstante Leistung (Mitte: beide Kanäle halb)</option>
+          </select>
+          <span class="item-meta">Volle Helligkeit: 90 % bei 4600 K = 90 % Warm + 90 % Kalt</span>
+        </label>
         <label class="field">Farbtemperatur-Korrektur (<span id="cl-k-off-val">${formatOffset(ed.kelvin_offset || 0)}</span>)
           <input type="range" class="cal-range" id="cl-k-off" min="-1500" max="1500" step="50" value="${ed.kelvin_offset ?? 0}" />
           <span class="item-meta">− wärmer · + kälter</span>
@@ -277,7 +284,7 @@ export function renderCombinedTab(panel) {
                     <div class="item-meta">
                       <b>Warm:</b> ${escapeHtml(lightName(cat, cl.warm_entity_id))}<br />
                       <b>Kalt:</b> ${escapeHtml(lightName(cat, cl.cold_entity_id))}<br />
-                      <b>Bereich:</b> ${cl.min_kelvin}–${cl.max_kelvin} K
+                      <b>Bereich:</b> ${cl.min_kelvin}–${cl.max_kelvin} K · ${cl.mix_mode === "constant" ? "konstante Leistung" : "volle Helligkeit"}
                     </div>
                     <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding-top:4px;border-top:1px solid var(--divider-color, rgba(255,255,255,0.08));">
                       <button type="button" class="btn btn-sm" data-cl-toggle="${escapeHtml(eid)}" data-on="${live.isOn ? "1" : "0"}">${live.isOn ? "Aus" : "An"}</button>
@@ -682,6 +689,9 @@ export function bindCombinedTab(panel) {
   });
   r.getElementById("cl-max-k")?.addEventListener("input", (e) => {
     ed.max_kelvin = Number(e.target.value || 6500);
+  });
+  r.getElementById("cl-mix")?.addEventListener("change", (e) => {
+    ed.mix_mode = e.target.value === "constant" ? "constant" : "max";
   });
   r.getElementById("cl-k-off")?.addEventListener("input", (e) => {
     ed.kelvin_offset = Math.round(Number(e.target.value || 0));

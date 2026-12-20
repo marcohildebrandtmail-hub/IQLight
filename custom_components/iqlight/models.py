@@ -15,6 +15,7 @@ from .const import (
     SEED_VERSION,
     SUPPORTED_ITEM_DOMAINS,
 )
+from .daylight import DaylightPlan
 from .room_models import ModeRoomSettings, Room, RoomBehavior
 
 _ID_RE = re.compile(r"[^a-z0-9_]+")
@@ -248,6 +249,7 @@ class LightProfile:
                 if settings.motion_time_from
                 else (d.motion_time_to if g_motion else None)
             ),
+            motion_daylight=d.motion_daylight if g_motion else b.motion_daylight,
             switch_action=d.switch_action if g_switch else b.switch_action,
             switch_brightness_pct=d.switch_brightness_pct if g_switch else b.switch_brightness_pct,
             switch_pause_minutes=d.switch_pause_minutes if g_switch else b.switch_pause_minutes,
@@ -608,6 +610,7 @@ class Configuration:
     rooms: dict[str, Room] = field(default_factory=dict)
     combined_lights: dict[str, CombinedLight] = field(default_factory=dict)
     light_calibrations: dict[str, LightCalibration] = field(default_factory=dict)
+    daylight: DaylightPlan = field(default_factory=DaylightPlan)
     seed_version: int = 0
 
     def ensure_seeded(self) -> None:
@@ -675,6 +678,7 @@ class Configuration:
                 for eid, cal in self.light_calibrations.items()
                 if not cal.is_identity()
             },
+            "daylight": self.daylight.to_dict(),
             "seed_version": self.seed_version,
         }
 
@@ -731,6 +735,7 @@ class Configuration:
             rooms=rooms,
             combined_lights=combined_lights,
             light_calibrations=light_calibrations,
+            daylight=DaylightPlan.from_dict(raw.get("daylight")),
             seed_version=seed_version,
         )
         cfg.ensure_builtins()

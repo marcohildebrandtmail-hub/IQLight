@@ -21,6 +21,8 @@ import re
 from dataclasses import dataclass, field, replace
 from typing import Any
 
+from .daylight import DaylightRoomPhase
+
 _ID_RE = re.compile(r"[^a-z0-9_]+")
 _COLOR_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
 _HHMM_RE = re.compile(r"^([01]\d|2[0-3]):([0-5]\d)$")
@@ -296,6 +298,7 @@ class RoomBehavior:
     motion_only_when_dark: bool = False
     motion_time_from: str | None = None
     motion_time_to: str | None = None
+    motion_daylight: bool = False  # lights follow the global Tagesverlauf on motion
     switch_action: str = "bright"
     switch_brightness_pct: int = 100
     switch_pause_minutes: float = 10.0  # motion paused after a switch press
@@ -312,6 +315,7 @@ class RoomBehavior:
             "motion_only_when_dark": self.motion_only_when_dark,
             "motion_time_from": self.motion_time_from,
             "motion_time_to": self.motion_time_to,
+            "motion_daylight": self.motion_daylight,
             "switch_action": self.switch_action,
             "switch_brightness_pct": self.switch_brightness_pct,
             "switch_pause_minutes": self.switch_pause_minutes,
@@ -373,6 +377,7 @@ class RoomBehavior:
             ),
             motion_time_from=time_from,
             motion_time_to=time_to,
+            motion_daylight=bool(raw.get("motion_daylight", base.motion_daylight)),
             switch_action=_choice(raw.get("switch_action"), SWITCH_ACTIONS, base.switch_action),
             switch_brightness_pct=max(1, min(100, bri)),
             switch_pause_minutes=_float(
@@ -392,6 +397,7 @@ MOTION_CATEGORY_FIELDS = (
     "motion_off_action",
     "motion_time_from",
     "motion_time_to",
+    "motion_daylight",
 )
 SWITCH_CATEGORY_FIELDS = (
     "switch_action",
@@ -535,6 +541,9 @@ class ModeRoomSettings:
     sensor_overrides: dict[str, SensorOverride] = field(default_factory=dict)
     switch_overrides: dict[str, SwitchOverride] = field(default_factory=dict)
     window_overrides: dict[str, WindowOverride] = field(default_factory=dict)
+    # Tagesverlauf tweaks (room level, independent of Global/Eigene like the time window).
+    daylight_scale: int = 100  # % of the plan brightness
+    daylight_phases: dict[str, DaylightRoomPhase] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         if self.use_global_motion is None:
@@ -572,6 +581,10 @@ class ModeRoomSettings:
             "sensor_overrides": {k: v.to_dict() for k, v in self.sensor_overrides.items()},
             "switch_overrides": {k: v.to_dict() for k, v in self.switch_overrides.items()},
             "window_overrides": {k: v.to_dict() for k, v in self.window_overrides.items()},
+            "daylight_scale": self.daylight_scale,
+            "daylight_phases": {
+                k: v.to_dict() for k, v in self.daylight_phases.items() if not v.is_empty()
+            },
         }
 
     @classmethod
@@ -596,6 +609,13 @@ class ModeRoomSettings:
             for eid, val in raw_win.items():
                 if isinstance(eid, str) and _domain(eid) in WINDOW_DOMAINS:
                     win_overrides[eid.strip()] = WindowOverride.from_dict(val)
+        daylight_phases: dict[str, DaylightRoomPhase] = {}
+        raw_day = raw.get("daylight_phases")
+        if isinstance(raw_day, dict):
+            for pid, val in raw_day.items():
+                phase = DaylightRoomPhase.from_dict(val)
+                if isinstance(pid, str) and pid.strip() and not phase.is_empty():
+                    daylight_phases[pid.strip()] = phase
         items = raw.get("items")
         legacy_default = bool(raw.get("use_defaults", True))
         use_global_motion = (
@@ -683,6 +703,8 @@ class ModeRoomSettings:
             sensor_overrides=overrides,
             switch_overrides=sw_overrides,
             window_overrides=win_overrides,
+            daylight_scale=int(_optional_int(raw.get("daylight_scale"), 10, 200) or 100),
+            daylight_phases=daylight_phases,
         )
 
 

@@ -4,7 +4,9 @@ Multi-channel controllers like Shelly Plus RGBW PM expose separate brightness-on
 ``light.*`` entities for warm white and cold white LED strips. This module provides:
 
 - the persisted ``CombinedLight`` model,
-- pure constant-power CCT mixing math (``cct_to_channels`` / ``channels_to_cct``),
+- pure CCT mixing math (``cct_to_channels`` / ``channels_to_cct``) in two modes:
+  ``max`` (default: like dual-white CCT controllers, 4600 K at 90 % = 90 % warm + 90 % cold)
+  and ``constant`` (constant power: warm + cold = brightness),
 - automatic pairing heuristics for common German/English warm/cold naming patterns
   plus adjacent-channel fallback on the same controller.
 """
@@ -32,6 +34,8 @@ _MIN_KELVIN_HI = 6500
 _MAX_KELVIN_LO = 2000
 _MAX_KELVIN_HI = 10000
 
+MIX_MODES = ("max", "constant")
+DEFAULT_MIX_MODE = "max"
 _NON_CCT_COLOR_MODES = frozenset({"rgb", "rgbw", "rgbww", "hs", "xy", "color_temp"})
 _GENERIC_BASES = frozenset({"light", "licht", "kanal", "channel", "led", "lamp", "lampe", "strip"})
 
@@ -134,6 +138,7 @@ class CombinedLight:
     area_id: str | None = None
     kelvin_offset: int = 0
     brightness_scale: int = 100
+    mix_mode: str = DEFAULT_MIX_MODE
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -146,6 +151,7 @@ class CombinedLight:
             "area_id": self.area_id,
             "kelvin_offset": self.kelvin_offset,
             "brightness_scale": self.brightness_scale,
+            "mix_mode": self.mix_mode,
         }
 
     @classmethod
@@ -172,6 +178,9 @@ class CombinedLight:
         area_raw = raw.get("area_id")
         area_id = area_raw.strip() or None if isinstance(area_raw, str) else None
         cid = _slug(str(raw.get("id", "")).strip() or name, fallback="kombi")
+        mix_mode = str(raw.get("mix_mode") or DEFAULT_MIX_MODE).strip().lower()
+        if mix_mode not in MIX_MODES:
+            mix_mode = DEFAULT_MIX_MODE
         kelvin_offset = _clamp_int(
             raw.get("kelvin_offset"), 0, MIN_KELVIN_OFFSET, MAX_KELVIN_OFFSET
         )
@@ -188,6 +197,7 @@ class CombinedLight:
             area_id=area_id,
             kelvin_offset=kelvin_offset,
             brightness_scale=brightness_scale,
+            mix_mode=mix_mode,
         )
 
 
@@ -198,8 +208,14 @@ def cct_to_channels(
     max_kelvin: int = DEFAULT_MAX_KELVIN,
     kelvin_offset: int = 0,
     brightness_scale: int = 100,
+    mix_mode: str = "constant",
 ) -> tuple[int, int]:
-    """Convert target (brightness 0..255, kelvin) into constant-power (warm, cold) PWM values."""
+    """Convert target (brightness 0..255, kelvin) into (warm, cold) channel brightness.
+
+    ``constant``: warm + cold = brightness (half of each channel in the middle).
+    ``max``: the stronger channel always carries the full brightness, the other one
+    fades in towards the middle (4600 K at 90 % → 90 % warm + 90 % cold).
+    """
     bri_in = max(0, min(255, int(round(brightness))))
     if bri_in <= 0:
         return 0, 0
@@ -208,8 +224,12 @@ def cct_to_channels(
     shifted_k = max(min_kelvin, min(max_kelvin, float(kelvin) + float(kelvin_offset)))
     span = max(1, max_kelvin - min_kelvin)
     ratio = max(0.0, min(1.0, (shifted_k - min_kelvin) / span))
-    warm = int(round(bri * (1.0 - ratio)))
-    cold = int(round(bri * ratio))
+    if mix_mode == "max":
+        warm = int(round(bri * min(1.0, 2.0 * (1.0 - ratio))))
+        cold = int(round(bri * min(1.0, 2.0 * ratio)))
+    else:
+        warm = int(round(bri * (1.0 - ratio)))
+        cold = int(round(bri * ratio))
     if warm == 0 and cold == 0:
         if ratio <= 0.5:
             warm = 1
@@ -227,6 +247,7 @@ def channels_to_cct(
     max_kelvin: int = DEFAULT_MAX_KELVIN,
     kelvin_offset: int = 0,
     brightness_scale: int = 100,
+    mix_mode: str = "constant",
 ) -> tuple[bool, int | None, int | None]:
     """Infer (is_on, brightness 1..255, kelvin) from live warm/cold dimmer states."""
     w = max(0, int(round(warm_bri)) if warm_bri is not None else 255) if warm_on else 0
@@ -234,12 +255,17 @@ def channels_to_cct(
     total = w + c
     if total <= 0:
         return False, None, None
-    ratio = c / total
+    if mix_mode == "max":
+        level = max(w, c)
+        ratio = c / (2.0 * w) if w >= c else 1.0 - w / (2.0 * c)
+    else:
+        level = total
+        ratio = c / total
     raw_kelvin = min_kelvin + ratio * (max_kelvin - min_kelvin)
     kelvin = int(round(raw_kelvin - float(kelvin_offset)))
     kelvin = max(min_kelvin, min(max_kelvin, kelvin))
     scale = max(MIN_BRIGHTNESS_SCALE, min(MAX_BRIGHTNESS_SCALE, brightness_scale)) / 100.0
-    bri = int(round(total / scale))
+    bri = int(round(level / scale))
     return True, max(1, min(255, bri)), kelvin
 
 
