@@ -85,7 +85,9 @@ test("Tagesverlauf tab renders schedule, active phase and helpers", async () => 
   const html = renderDaylightTab(panel);
   assert.match(html, /Jetzt: Tag/);
   assert.match(html, /danach Abend ab 20:00/);
-  assert.match(html, /heute ab 20:00/);
+  assert.match(html, /heute 09:00 – 20:00 Uhr/);
+  assert.match(html, /heute 20:00 – 09:00 Uhr · Start: Sonnenuntergang \+ 34 min/);
+  assert.doesNotMatch(html, /Start: 09:00/);
   assert.match(html, /Räume mit Tagesverlauf im aktiven Modus: HWR/);
   assert.match(html, /data-dlp-test="abend"/);
   assert.match(html, /id="btn-dl-save" disabled/);
