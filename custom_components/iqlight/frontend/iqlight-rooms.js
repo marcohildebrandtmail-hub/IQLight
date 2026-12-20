@@ -1,4 +1,4 @@
-/* IQLight 0.18.2 · rooms tab and per-mode room rules · zero dependencies */
+/* IQLight 0.19.0 · rooms tab and per-mode room rules · zero dependencies */
 import {
   LIGHT_KIND_META,
   brightnessToPercent,
@@ -8,8 +8,8 @@ import {
   itemSwatchColor,
   percentToBrightness,
   roomKindMeta,
-} from "./iqlight-utils.js?v=0.18.2";
-import { formatCalibrationBadge } from "./iqlight-combined.js?v=0.18.2";
+} from "./iqlight-utils.js?v=0.19.0";
+import { formatCalibrationBadge } from "./iqlight-combined.js?v=0.19.0";
 
 const ROOM_CAL_KELVINS = [2700, 3500, 4000, 5000, 6500];
 
@@ -373,7 +373,7 @@ export function filterSlotOptions(
     if (onlyArea && areaId && e.area_id !== areaId) return false;
     if (slot === "lights" && kind && kind !== "all" && inferKindKey(e) !== kind) return false;
     if (q) {
-      const hay = `${e.name || ""} ${e.entity_id || ""}`.toLowerCase();
+      const hay = `${e.name || ""} ${e.entity_id || ""} ${e.integration || ""} ${e.platform || ""}`.toLowerCase();
       if (!hay.includes(q)) return false;
     }
     return true;
@@ -682,7 +682,8 @@ function buildSlotSelectOptionsHtml(cat, slotKey, areaId, selected, filter) {
       const prefix =
         slotKey === "lights" ? `[${roomKindMeta(e).label}] ` : "";
       const areaMark = areaId && e.area_id === areaId ? "★ " : "";
-      return `<option value="${escapeHtml(e.entity_id)}">${areaMark}${escapeHtml(prefix + e.name)} (${escapeHtml(e.entity_id)})</option>`;
+      const via = e.integration ? ` · ${e.integration}` : "";
+      return `<option value="${escapeHtml(e.entity_id)}">${areaMark}${escapeHtml(prefix + e.name + via)} (${escapeHtml(e.entity_id)})</option>`;
     })
     .join("");
   return head + body;
@@ -1166,7 +1167,11 @@ function renderRoomEditor(panel) {
                                 ? kindTagHtml({ entity_id: eid, kind: "power_switch" }, cat)
                                 : ""
                           }
-                            <span>${escapeHtml(nameOf(cat, eid))}</span>
+                            <span>${escapeHtml(nameOf(cat, eid))}${
+                              findEntry(cat, eid)?.integration
+                                ? ` <small class="device-integration">${escapeHtml(findEntry(cat, eid).integration)}</small>`
+                                : ""
+                            }</span>
                             <button class="device-remove" aria-label="${escapeHtml(nameOf(cat, eid))} entfernen" data-room-rm="${slot.key}|${escapeHtml(eid)}">
                               <ha-icon icon="mdi:close"></ha-icon>
                             </button>
@@ -1194,7 +1199,7 @@ function renderRoomEditor(panel) {
             <div class="device-picker">
               <label class="search">
                 <ha-icon icon="mdi:magnify"></ha-icon>
-                <input type="search" data-room-search="${slot.key}" value="${escapeHtml(filter.query)}" aria-label="${slot.label} durchsuchen" placeholder="Name oder Entität suchen" />
+                <input type="search" data-room-search="${slot.key}" value="${escapeHtml(filter.query)}" aria-label="${slot.label} durchsuchen" placeholder="Name, Entität oder Integration suchen" />
               </label>
               <select data-room-add-sel="${slot.key}" aria-label="${slot.label} auswählen">
                 ${buildSlotSelectOptionsHtml(cat, slot.key, room.area_id, selected, filter)}

@@ -267,6 +267,7 @@ class TestEngineAndSnapshot(unittest.TestCase):
             "light.matter_bulb": _RegEntry("kueche", platform="matter"),
             "light.ha_grp": _RegEntry("kueche", platform="group"),
             "select.wled_strip_voreinstellung": _RegEntry("kueche", platform="wled"),
+            "binary_sensor.fensterkontakt_alle": _RegEntry("kueche", platform="zwave_js"),
         }
         hass._ent_reg = types.SimpleNamespace(async_get=lambda k: reg.get(k))
 
@@ -290,6 +291,12 @@ class TestEngineAndSnapshot(unittest.TestCase):
         self.assertTrue(btn_map["event.backup_auto"].get("secondary"))
         self.assertFalse(btn_map["event.hue_wall_switch_1"].get("secondary"))
         self.assertEqual(cat["scenes"][0]["group_name"], "Küche")
+        windows = {w["entity_id"]: w for w in cat["windows"]}
+        self.assertEqual(windows["binary_sensor.fensterkontakt_alle"]["platform"], "zwave_js")
+        # Without a loaded integration the platform is prettified as fallback.
+        self.assertEqual(windows["binary_sensor.fensterkontakt_alle"]["integration"], "Zwave Js")
+        integrations = {x["entity_id"]: x["integration"] for x in cat["lights"]}
+        self.assertEqual(integrations["light.hue_one"], "Hue")
 
 
 if __name__ == "__main__":
