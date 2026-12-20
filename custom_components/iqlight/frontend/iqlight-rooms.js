@@ -1,4 +1,4 @@
-/* IQLight 0.9.2 · rooms tab and per-mode room rules · zero dependencies */
+/* IQLight 0.9.3 · rooms tab and per-mode room rules · zero dependencies */
 import {
   LIGHT_KIND_META,
   brightnessToPercent,
@@ -8,7 +8,7 @@ import {
   itemSwatchColor,
   percentToBrightness,
   roomKindMeta,
-} from "./iqlight-utils.js?v=0.9.2";
+} from "./iqlight-utils.js?v=0.9.3";
 
 export const SWITCH_ACTIONS = [
   ["ignore", "Nichts tun (Schalter gesperrt)"],
@@ -1036,8 +1036,10 @@ export function bindRoomsTab(panel) {
       panel._roomRulesDraft = JSON.parse(JSON.stringify(prof));
       panel._roomRulesDirty = false;
       panel._rrCopy = null;
-      // The rules open right below the card; keep the card where the finger was.
+      // The rules open right below the card; keep the card where the finger was,
+      // then smoothly glide the drawer up under the sticky header.
       panel._keepInPlace = roomCardSelector(rid);
+      panel._scrollTo = { selector: "#room-rules", behavior: "smooth", force: true };
       panel._render();
     })
   );
@@ -1190,7 +1192,11 @@ export function bindRoomsTab(panel) {
   if (panel._roomRulesId && panel._roomRulesDraft) {
     const closeRoomRules = () => {
       if (!confirmDiscardIfDirty(panel, "_roomRulesDirty")) return;
-      panel._scrollTo = roomCardSelector(panel._roomRulesId);
+      panel._scrollTo = {
+        selector: roomCardSelector(panel._roomRulesId),
+        behavior: "smooth",
+        force: false,
+      };
       panel._roomRulesId = null;
       panel._roomRulesDraft = null;
       panel._roomRulesDirty = false;

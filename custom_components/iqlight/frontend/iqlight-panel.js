@@ -1,4 +1,4 @@
-/* IQLight 0.9.2 · native ES module sidebar panel · zero build step */
+/* IQLight 0.9.3 · native ES module sidebar panel · zero build step */
 import {
   PRESET_COLORS,
   PRESET_ICONS,
@@ -10,11 +10,11 @@ import {
   itemSwatchColor,
   percentToBrightness,
   profileStatsText,
-} from "./iqlight-utils.js?v=0.9.2";
-import { bindModeRooms, bindRoomsTab, renderModeRooms, renderRoomsTab } from "./iqlight-rooms.js?v=0.9.2";
+} from "./iqlight-utils.js?v=0.9.3";
+import { bindModeRooms, bindRoomsTab, renderModeRooms, renderRoomsTab } from "./iqlight-rooms.js?v=0.9.3";
 
-const FRONTEND_VERSION = "0.9.2";
-const PANEL_TAG = "iqlight-panel-0-9-2";
+const FRONTEND_VERSION = "0.9.3";
+const PANEL_TAG = "iqlight-panel-0-9-3";
 
 const PANEL_CSS = `
 :host {
@@ -1762,16 +1762,29 @@ class IQLightPanel extends HTMLElement {
   // would land somewhere in the middle of new content – especially on phones.
   // Scroll the element that was just opened into view instead.
   _applyPendingScroll() {
-    const selector = this._scrollTo;
-    if (!selector) return;
+    const req = this._scrollTo;
+    if (!req) return;
     this._scrollTo = null;
+    const { selector, behavior = "instant", force = false } =
+      typeof req === "string" ? { selector: req } : req;
+    if (!selector) return;
     requestAnimationFrame(() => {
       const el = this.shadowRoot.querySelector(selector);
       if (!el) return;
-      // Leave the page alone when the target is already near the top of the screen.
-      const top = el.getBoundingClientRect().top;
-      if (top >= 0 && top <= window.innerHeight * 0.4) return;
-      el.scrollIntoView({ block: "start", behavior: "instant" });
+      const navRect = this.shadowRoot.getElementById("iq-nav")?.getBoundingClientRect();
+      const headerBottom = navRect && navRect.bottom > 0 ? navRect.bottom : 58;
+      const desiredTop = headerBottom + 10;
+      const elTop = el.getBoundingClientRect().top;
+      const delta = elTop - desiredTop;
+      if (!force && elTop >= headerBottom && elTop <= window.innerHeight * 0.4) return;
+      if (Math.abs(delta) < 8) return;
+      const sp = this._scrollParent(el);
+      const target = Math.max(0, sp.scrollTop + delta);
+      if (sp === document.scrollingElement || sp === document.documentElement) {
+        window.scrollTo({ top: target, behavior });
+      } else {
+        sp.scrollTo({ top: target, behavior });
+      }
     });
   }
 
