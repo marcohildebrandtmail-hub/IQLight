@@ -4,7 +4,17 @@ Lokale Home-Assistant-Integration für **Lichtprofile, Live-Snapshots und Automa
 
 > **Wichtig:** IQLight greift nach der Installation **nicht** in bestehende Home-Assistant-Automatisierungen ein. Alles läuft vollständig lokal und opt-in.
 
-## Funktionen (v0.6.0)
+## Funktionen (v0.7.0)
+
+### Smart Delivery (ohne blinde Wartezeiten)
+
+Statt starrer `delay`-Timer schaltet IQLight **event-gesteuert**:
+
+- **Sofort schalten (0 ms):** Alles, was bereits erreichbar ist, reagiert sofort – Vorschalt-Schalter gehen parallel an, ohne andere Lampen auszubremsen.
+- **Event-Nachlieferung:** Geräte, die noch `unavailable`/`unknown` sind (z. B. WLED/Shelly nach Kaltstart), werden im Event-Bus beobachtet und **sofort** in dem Moment nachgeliefert, in dem sie online kommen.
+- **Kein Geisterlicht (Last Write Wins):** Ein neuer Befehl, Aus-Schalten, Bewegungsende oder Moduswechsel verwirft offene Nachlieferungen sofort.
+- **Soll/Ist-Prüfung & sanftes Aufwecken:** Springt ein frisch gebootetes Gerät kurz auf seinen Einschalt-Standard zurück, korrigiert IQLight gezielt nur dieses Gerät. Bleibt ein Gerät hinter einem Vorschalt-Schalter offline, stößt IQLight `homeassistant.update_entity` an.
+- **Sauberer Abbruch & Live-Status:** Dauerhaft nicht erreichbare Geräte werden nach 60 s übersprungen; solange ein Raum wartet, zeigt die Raum-Karte das Live-Badge *„Warte auf X Gerät(e)“*.
 
 ### Vorschalt-Schalter (Strom vor Licht)
 

@@ -14,6 +14,7 @@ from homeassistant.helpers.event import async_track_state_change_event
 from homeassistant.util import dt as dt_util
 
 from .const import FREE_DESIGN_PROFILE_ID, NORMAL_PROFILE_ID, VERSION
+from .delivery import AsyncStateCallback, SmartDelivery
 from .engine import apply_items, sync_external_blockers
 from .models import (
     Configuration,
@@ -48,15 +49,38 @@ class IQLightRuntime:
         # Serialises profile switches so two quick clicks cannot interleave and leave
         # lights and the stored active profile out of sync.
         self._apply_lock = asyncio.Lock()
+        self.delivery = SmartDelivery(
+            hass,
+            track_state=self._track_delivery_states,
+            on_change=self.publish,
+        )
         self.rooms = RoomEngine(
             hass,
             lambda: self.config,
             lambda: self.active_profile,
             # Motion time windows follow the HA time zone, not the container's (often UTC).
             now_hm=lambda: dt_util.now().strftime("%H:%M"),
+            delivery=self.delivery,
             on_change=self.publish,
         )
         self._room_unsub: CALLBACK_TYPE | None = None
+
+    def _track_delivery_states(
+        self, entity_ids: list[str], async_cb: AsyncStateCallback
+    ) -> CALLBACK_TYPE:
+        @callback
+        def _on_event(event: Event) -> None:
+            if self.stopped:
+                return
+            self.hass.async_create_task(
+                async_cb(
+                    event.data.get("entity_id", ""),
+                    event.data.get("old_state"),
+                    event.data.get("new_state"),
+                )
+            )
+
+        return async_track_state_change_event(self.hass, entity_ids, _on_event)
 
     @property
     def config(self) -> Configuration:
@@ -140,6 +164,7 @@ class IQLightRuntime:
         if self._room_unsub is not None:
             self._room_unsub()
             self._room_unsub = None
+        self.delivery.stop()
         self.rooms.stop()
         self._listeners.clear()
 
@@ -356,12 +381,11 @@ class IQLightRuntime:
         use_transition = (
             transition if transition is not None else profile.transition
         )
-        result = await apply_items(
-            self.hass,
-            profile.id,
+        self.delivery.cancel_all()
+        result = await self.delivery.deliver_items(
+            "profile",
             profile.items,
             transition=use_transition,
-            switch_settle_seconds=profile.switch_settle_seconds,
         )
         result.errors.extend(blocker_errors)
 
@@ -441,12 +465,11 @@ class IQLightRuntime:
         blocker_errors = await sync_external_blockers(
             self.hass, target_profile, self.config.settings
         )
-        result = await apply_items(
-            self.hass,
-            target_id,
+        self.delivery.cancel_all()
+        result = await self.delivery.deliver_items(
+            "profile",
             undo.items,
             transition=self.config.settings.default_transition,
-            switch_settle_seconds=1.0,
         )
         result.errors.extend(blocker_errors)
         self.last_result = result
@@ -657,6 +680,7 @@ class IQLightRuntime:
     async def delete_room(self, room_id: str) -> None:
         self.get_room(room_id)
         del self.config.rooms[room_id]
+        self.delivery.cancel_scope(room_id, notify=False)
         self.config.settings.enabled_rooms = [
             r for r in self.config.settings.enabled_rooms if r != room_id
         ]

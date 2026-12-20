@@ -15,7 +15,7 @@ from typing import Any
 
 from homeassistant.core import HomeAssistant
 
-from .engine import apply_items
+from .delivery import SmartDelivery, is_available
 from .models import Configuration, ExecutionResult, LightProfile, ProfileItem
 from .room_models import ModeRoomSettings, Room, RoomBehavior, SensorOverride
 
@@ -97,7 +97,7 @@ class RoomEngine:
         now: Callable[[], float] = time.time,
         now_hm: Callable[[], str] | None = None,
         call_later: CallLater | None = None,
-        sleep: Callable[[float], Coroutine[Any, Any, None]] = asyncio.sleep,
+        delivery: SmartDelivery | None = None,
         on_change: Callable[[], None] | None = None,
     ) -> None:
         self.hass = hass
@@ -106,8 +106,14 @@ class RoomEngine:
         self._now = now
         self._now_hm = now_hm or (lambda: time.strftime("%H:%M", time.localtime(self._now())))
         self._call_later = call_later or self._default_call_later
-        self._sleep = sleep
         self._on_change = on_change or (lambda: None)
+        self.delivery = delivery or SmartDelivery(
+            hass,
+            now=self._now,
+            call_later=self._call_later,
+            on_change=self._on_change,
+        )
+        self.delivery.add_note_listener(self.record_delivery_note)
         self.states: dict[str, RoomRuntimeState] = {}
 
     # ------------------------------------------------------------------ helpers
@@ -126,6 +132,12 @@ class RoomEngine:
         rs.last_event_at = self._now()
         _LOGGER.debug("IQLight %s: %s", room.name, text)
         self._on_change()
+
+    def record_delivery_note(self, scope: str, text: str) -> None:
+        """Store Smart Delivery status notes on the matching room card."""
+        room = self._get_config().rooms.get(scope)
+        if room is not None:
+            self._note(room, text)
 
     def master_enabled(self) -> bool:
         return bool(self._get_config().settings.enabled)
@@ -228,49 +240,90 @@ class RoomEngine:
     async def _lights(
         self, room: Room, on: bool, brightness_pct: int | None = None
     ) -> tuple[int, list[str]]:
+        # Always cancel pending ON/scene/verify work for this room (last write wins).
+        self.delivery.cancel_scope(room.id, notify=False)
         lights = [e for e in room.lights if e.startswith("light.")]
         switches = [e for e in room.lights if e.startswith("switch.")]
         service = "turn_on" if on else "turn_off"
         applied = 0
         errors: list[str] = []
-        if lights:
-            data: dict[str, Any] = {"entity_id": lights}
-            if on and brightness_pct is not None:
+        power_switched_on = False
+
+        if not on:
+            if lights:
+                err = await self._call("light", service, {"entity_id": lights})
+                if err:
+                    errors.append(err)
+                else:
+                    applied += len(lights)
+            if switches:
+                err = await self._call("switch", service, {"entity_id": switches})
+                if err:
+                    errors.append(err)
+                else:
+                    applied += len(switches)
+            return applied, errors
+
+        sw_applied, sw_errors, power_switched_on = await self.delivery.turn_on_power_switches(
+            room.power_switches
+        )
+        applied += sw_applied
+        errors.extend(sw_errors)
+
+        bri_255 = (
+            max(1, min(255, int(round(brightness_pct * 255 / 100))))
+            if brightness_pct is not None
+            else None
+        )
+        online_lights: list[str] = []
+        online_switches: list[str] = []
+        offline_items: list[ProfileItem] = []
+        verify_items: list[ProfileItem] = []
+
+        for eid in lights:
+            st = self.hass.states.get(eid)
+            item = ProfileItem(entity_id=eid, state="on", brightness=bri_255)
+            if st is not None and not is_available(st):
+                offline_items.append(item)
+            else:
+                online_lights.append(eid)
+                if power_switched_on:
+                    verify_items.append(item)
+
+        for eid in switches:
+            st = self.hass.states.get(eid)
+            item = ProfileItem(entity_id=eid, state="on")
+            if st is not None and not is_available(st):
+                offline_items.append(item)
+            else:
+                online_switches.append(eid)
+                if power_switched_on:
+                    verify_items.append(item)
+
+        if online_lights:
+            data: dict[str, Any] = {"entity_id": online_lights}
+            if brightness_pct is not None:
                 data["brightness_pct"] = brightness_pct
             err = await self._call("light", service, data)
             if err:
                 errors.append(err)
             else:
-                applied += len(lights)
-        if switches:
-            err = await self._call("switch", service, {"entity_id": switches})
+                applied += len(online_lights)
+        if online_switches:
+            err = await self._call("switch", service, {"entity_id": online_switches})
             if err:
                 errors.append(err)
             else:
-                applied += len(switches)
-        return applied, errors
+                applied += len(online_switches)
 
-    async def _ensure_power_switches_on(
-        self,
-        room: Room,
-        *,
-        skip: set[str] | None = None,
-        settle_seconds: float = 1.0,
-    ) -> tuple[int, list[str]]:
-        """Ensure upstream power relays/plugs are ON before switching lights or scenes."""
-        off_switches = [
-            eid
-            for eid in room.power_switches
-            if (not skip or eid not in skip) and not self._is_on(eid)
-        ]
-        if not off_switches:
-            return 0, []
-        err = await self._call("switch", "turn_on", {"entity_id": off_switches})
-        if err:
-            return 0, [err]
-        if settle_seconds > 0:
-            await self._sleep(settle_seconds)
-        return len(off_switches), []
+        self.delivery.queue_room_items(
+            room.id,
+            offline_items,
+            verify_items=verify_items,
+            power_switched_on=power_switched_on,
+            transition=0.0,
+        )
+        return applied, errors
 
     def _effective_motion_off(
         self,
@@ -295,9 +348,14 @@ class RoomEngine:
             action = "off"
         return action, off_scene
 
-    async def _scene(self, scene: str) -> tuple[int, list[str]]:
-        err = await self._call("scene", "turn_on", {"entity_id": scene})
-        return (0, [err]) if err else (1, [])
+    async def _scene(self, room: Room, scene: str) -> tuple[int, list[str]]:
+        res = await self.delivery.deliver_scene(
+            room.id,
+            scene,
+            watch_candidates=room.lights,
+            power_switches=room.power_switches,
+        )
+        return res.applied, res.errors
 
     async def _apply_mode_light(
         self, room: Room, settings: ModeRoomSettings, transition: float
@@ -310,34 +368,26 @@ class RoomEngine:
             res.errors.extend(errors)
             return "Licht aus", res
         if settings.on_activate == "scene" and settings.activate_scene:
-            sw_applied, sw_errors = await self._ensure_power_switches_on(room)
-            res.applied += sw_applied
-            res.errors.extend(sw_errors)
-            applied, errors = await self._scene(settings.activate_scene)
-            res.applied += applied
-            res.errors.extend(errors)
+            res = await self.delivery.deliver_scene(
+                room.id,
+                settings.activate_scene,
+                watch_candidates=room.lights,
+                power_switches=room.power_switches,
+            )
             return f"Szene {settings.activate_scene}", res
         if settings.on_activate == "items" and settings.items:
             items = [ProfileItem.from_dict(i) for i in settings.items]
-            sw_applied = 0
-            sw_errors: list[str] = []
-            if any(
+            need_power = any(
                 i.domain in ("scene", "select", "input_select")
                 or (i.domain == "light" and i.state == "on")
                 for i in items
-            ):
-                sw_applied, sw_errors = await self._ensure_power_switches_on(
-                    room, skip={i.entity_id for i in items}
-                )
-            res = await apply_items(
-                self.hass,
-                f"room:{room.id}",
-                items,
-                transition=transition,
-                switch_settle_seconds=1.0,
             )
-            res.applied += sw_applied
-            res.errors = [*sw_errors, *res.errors]
+            res = await self.delivery.deliver_items(
+                room.id,
+                items,
+                power_switches=room.power_switches if need_power else None,
+                transition=transition,
+            )
             return "Lichtstimmung gesetzt", res
         return None, res
 
@@ -379,6 +429,7 @@ class RoomEngine:
             rs = self._rs(room.id)
             self._cancel_off(rs)
             self._cancel_pause(rs)
+            self.delivery.cancel_scope(room.id, notify=False)
             rs.paused_until = None
             rs.auto_on = False
             rs.switch_on = False
@@ -509,11 +560,6 @@ class RoomEngine:
             return
 
         scene = (override.scene if override and override.scene else None) or settings.motion_scene
-        await self._ensure_power_switches_on(room)
-        if scene:
-            await self._scene(scene)
-        else:
-            await self._lights(room, on=True)
         rs.auto_on = True
         rs.switch_on = False
         rs.mode_on = False
@@ -521,6 +567,10 @@ class RoomEngine:
         rs.active_off_action = eff_off_action
         rs.active_off_scene = eff_off_scene
         self._note(room, f"Bewegung → {'Szene ' + scene if scene else 'Licht an'}")
+        if scene:
+            await self._scene(room, scene)
+        else:
+            await self._lights(room, on=True)
 
     def _motion_criteria_reason(
         self, room: Room, behavior: RoomBehavior, override: SensorOverride | None
@@ -600,16 +650,16 @@ class RoomEngine:
                 self._on_change()
                 return
             if off_action == "scene" and off_scene:
-                await self._ensure_power_switches_on(room)
-                await self._scene(off_scene)
                 self._note(room, f"Keine Bewegung mehr → Szene {off_scene}")
+                await self._scene(room, off_scene)
             elif off_action == "restore":
                 settings = mode.room_settings(room.id)
                 done, _res = await self._apply_mode_light(room, settings, 1.0)
                 rs.mode_on = settings.on_activate in ("scene", "items")
-                self._note(
-                    room, f"Keine Bewegung mehr → Modus-Licht ({done or 'nichts hinterlegt'})"
-                )
+                if not self.delivery.pending_for_scope(room.id):
+                    self._note(
+                        room, f"Keine Bewegung mehr → Modus-Licht ({done or 'nichts hinterlegt'})"
+                    )
             else:
                 await self._lights(room, on=False)
                 self._note(room, "Keine Bewegung mehr → Licht aus")
@@ -656,7 +706,8 @@ class RoomEngine:
         self._cancel_off(rs)
         if action == "restore":
             done, _res = await self._apply_mode_light(room, settings, 1.0)
-            self._note(room, f"Lichtschalter → {done or 'nichts hinterlegt'} ({mode.name})")
+            if not self.delivery.pending_for_scope(room.id):
+                self._note(room, f"Lichtschalter → {done or 'nichts hinterlegt'} ({mode.name})")
         elif action == "off":
             await self._lights(room, on=False)
             rs.switch_on = False
@@ -667,25 +718,22 @@ class RoomEngine:
                 rs.switch_on = False
                 self._note(room, "Lichtschalter → aus")
             else:
-                await self._ensure_power_switches_on(room)
-                await self._lights(room, on=True, brightness_pct=bri_pct)
                 rs.switch_on = True
                 self._note(room, "Lichtschalter → an")
+                await self._lights(room, on=True, brightness_pct=bri_pct)
         else:  # bright / scene: first press on, second press off
             if rs.switch_on and self.lights_on(room):
                 await self._lights(room, on=False)
                 rs.switch_on = False
                 self._note(room, "Lichtschalter → aus")
             elif action == "scene" and sw_scene:
-                await self._ensure_power_switches_on(room)
-                await self._scene(sw_scene)
                 rs.switch_on = True
                 self._note(room, f"Lichtschalter → Szene {sw_scene}")
+                await self._scene(room, sw_scene)
             else:
-                await self._ensure_power_switches_on(room)
-                await self._lights(room, on=True, brightness_pct=bri_pct)
                 rs.switch_on = True
                 self._note(room, f"Lichtschalter → hell ({bri_pct} %)")
+                await self._lights(room, on=True, brightness_pct=bri_pct)
         rs.auto_on = False
         rs.mode_on = action == "restore" and settings.on_activate in ("scene", "items")
         rs.active_off_minutes = None
@@ -752,12 +800,14 @@ class RoomEngine:
         self._note(room, note)
 
     def stop(self) -> None:
+        self.delivery.stop()
         for rs in self.states.values():
             self._cancel_off(rs)
             self._cancel_pause(rs)
 
     def reset_room(self, room_id: str) -> None:
         """Cancel one room's timers and forget its runtime light ownership flags."""
+        self.delivery.cancel_scope(room_id, notify=False)
         rs = self.states.get(room_id)
         if rs is None:
             return
@@ -818,6 +868,7 @@ class RoomEngine:
             "motion": self.motion_active(room, mode),
             "windows_open": self.windows_open(room),
             "auto_on": rs.auto_on,
+            "pending_entities": self.delivery.pending_for_scope(room.id),
             "last_event": rs.last_event,
             "last_event_at": rs.last_event_at,
         }

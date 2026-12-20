@@ -92,10 +92,6 @@ def _config_with_room(**room_extra: Any):
     return cfg, room
 
 
-async def _noop_sleep(_delay: float) -> None:
-    return None
-
-
 class Harness:
     def __init__(self, cfg, mode_id: str = "normal") -> None:
         self.cfg = cfg
@@ -108,7 +104,6 @@ class Harness:
             lambda: self.cfg.profiles[self.mode_id],
             now=self.clock.now,
             call_later=self.clock.call_later,
-            sleep=_noop_sleep,
         )
         for eid in (
             "light.kueche",
@@ -123,6 +118,7 @@ class Harness:
     async def change(self, eid: str, state: str) -> None:
         old, new = self.hass.states.set(eid, state)
         await self.engine.async_handle_state_change(eid, old, new)
+        await self.engine.delivery.async_handle_state_change(eid, old, new)
 
     def services(self) -> list[tuple[str, str]]:
         return [(d, s) for d, s, _ in self.hass.services.calls]
@@ -1069,6 +1065,57 @@ class EngineTests(unittest.TestCase):
             h.hass.services.calls.clear()
             await h.change("binary_sensor.kueche_bewegung", "off")
             await h.clock.advance(60 * 60)
+            self.assertEqual(h.hass.services.calls, [])
+
+        run(go())
+
+    def test_smart_delivery_end_to_end_motion_and_cancel(self) -> None:
+        cfg, room = _config_with_room(
+            lights=["light.wled_boot"],
+            power_switches=["switch.plug_wled"],
+        )
+        h = Harness(cfg)
+        h.hass.states.set("switch.plug_wled", "off")
+        h.hass.states.set("light.wled_boot", "unavailable")
+
+        async def go():
+            # Motion flips power switch immediately and waits for unavailable light.
+            await h.change("binary_sensor.kueche_bewegung", "on")
+            self.assertEqual(
+                h.hass.services.calls,
+                [("switch", "turn_on", {"entity_id": ["switch.plug_wled"]})],
+            )
+            self.assertEqual(
+                h.engine.room_status(room)["pending_entities"], ["light.wled_boot"]
+            )
+            h.hass.services.calls.clear()
+
+            # Light boots online -> delivered immediately, pending clears.
+            await h.change("light.wled_boot", "off")
+            self.assertEqual(
+                h.hass.services.calls,
+                [("light", "turn_on", {"entity_id": "light.wled_boot"})],
+            )
+            self.assertEqual(h.engine.room_status(room)["pending_entities"], [])
+            h.hass.services.calls.clear()
+
+            # Next cycle: light goes unavailable, motion clears & times out before boot.
+            h.hass.states.set("light.wled_boot", "unavailable")
+            await h.change("binary_sensor.kueche_bewegung", "off")
+            await h.change("binary_sensor.kueche_bewegung", "on")
+            self.assertEqual(
+                h.engine.room_status(room)["pending_entities"], ["light.wled_boot"]
+            )
+            h.hass.services.calls.clear()
+
+            # Motion clears and times out -> turns off (cancelling pending ON).
+            await h.change("binary_sensor.kueche_bewegung", "off")
+            await h.clock.advance(5 * 60 + 1)
+            self.assertEqual(h.engine.room_status(room)["pending_entities"], [])
+            h.hass.services.calls.clear()
+
+            # Light comes online after timeout -> stays off (no ghost light).
+            await h.change("light.wled_boot", "off")
             self.assertEqual(h.hass.services.calls, [])
 
         run(go())

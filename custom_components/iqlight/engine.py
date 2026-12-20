@@ -13,7 +13,7 @@ from .models import ExecutionResult, GlobalSettings, LightProfile, ProfileItem
 _LOGGER = logging.getLogger(__name__)
 
 
-async def _apply_item(
+async def apply_item(
     hass: HomeAssistant,
     item: ProfileItem,
     default_transition: float,
@@ -115,7 +115,7 @@ async def apply_items(
         if not batch:
             return
         outcomes = await asyncio.gather(
-            *(_apply_item(hass, item, transition) for item in batch),
+            *(apply_item(hass, item, transition) for item in batch),
             return_exceptions=False,
         )
         for applied, err in outcomes:

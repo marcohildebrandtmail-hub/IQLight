@@ -1,4 +1,4 @@
-/* IQLight 0.6.0 · rooms tab and per-mode room rules · zero dependencies */
+/* IQLight 0.7.0 · rooms tab and per-mode room rules · zero dependencies */
 import {
   LIGHT_KIND_META,
   brightnessToPercent,
@@ -8,7 +8,7 @@ import {
   itemSwatchColor,
   percentToBrightness,
   roomKindMeta,
-} from "./iqlight-utils.js?v=0.6.0";
+} from "./iqlight-utils.js?v=0.7.0";
 
 export const SWITCH_ACTIONS = [
   ["ignore", "Nichts tun (Schalter gesperrt)"],
@@ -499,6 +499,11 @@ export function renderRoomsTab(panel) {
                     : ""
                 }
                 <span class="badge ${meta.cls}"><ha-icon icon="${meta.icon}" style="--mdc-icon-size:14px;"></ha-icon> ${meta.label}${pausedText}</span>
+                ${
+                  (s.pending_entities || []).length
+                    ? `<span class="badge badge-info" title="${escapeHtml(s.pending_entities.join(", "))}"><ha-icon icon="mdi:progress-clock" style="--mdc-icon-size:14px;"></ha-icon> Warte auf ${s.pending_entities.length} ${s.pending_entities.length === 1 ? "Gerät" : "Geräte"}</span>`
+                    : ""
+                }
               </div>
             </div>
             ${roomKindSummaryBadges(room, cat)}
