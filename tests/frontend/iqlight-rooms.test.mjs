@@ -19,6 +19,7 @@ import {
   renderDimBeforeOff,
   renderModeTargets,
   renderTargets,
+  renderRoomAutomations,
   renderSingleRoomModeBody,
   slotOptions,
 } from "../../custom_components/iqlight/frontend/iqlight-rooms.js";
@@ -674,4 +675,20 @@ test("WLED device has its own preset control alongside Hue and relay actions", (
   assert.match(html, /WLED · Fitnessraum/);
   assert.match(html, /data-mrsw="fitness\|event.left\|wled_preset\|wled_device.strip"/);
   assert.match(html, /value="Sport" selected/);
+});
+
+test("Sonder-Automatisierungen je Raum und Modus", () => {
+  const panel = { _state: { profiles: [{ id: "normal", name: "Natürliches Licht" }, { id: "party", name: "Party" }] } };
+  const cat = { automations: [
+    { entity_id: "automation.wandregal", name: "Wandregal", state: "on" },
+    { entity_id: "automation.treppe", name: "Treppe", state: "off" },
+  ] };
+  const empty = renderRoomAutomations({ id: "flur" }, cat, panel);
+  assert.match(empty, /Noch keine Automatisierung/);
+  assert.match(empty, /<option value="automation.treppe">Treppe<\/option>/);
+  const html = renderRoomAutomations({ id: "flur", automations: { "automation.wandregal": ["party"] } }, cat, panel);
+  assert.match(html, /data-ra="automation.wandregal\|party"\s+aria-pressed="true"/);
+  assert.match(html, /data-ra="automation.wandregal\|normal"\s+aria-pressed="false"/);
+  assert.match(html, /an in: Party/);
+  assert.doesNotMatch(html, /<option value="automation.wandregal">/);
 });
