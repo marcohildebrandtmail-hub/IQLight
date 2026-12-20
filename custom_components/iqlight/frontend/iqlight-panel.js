@@ -1,4 +1,4 @@
-/* IQLight 0.9.0 · native ES module sidebar panel · zero build step */
+/* IQLight 0.9.1 · native ES module sidebar panel · zero build step */
 import {
   PRESET_COLORS,
   PRESET_ICONS,
@@ -10,15 +10,16 @@ import {
   itemSwatchColor,
   percentToBrightness,
   profileStatsText,
-} from "./iqlight-utils.js?v=0.9.0";
-import { bindModeRooms, bindRoomsTab, renderModeRooms, renderRoomsTab } from "./iqlight-rooms.js?v=0.9.0";
+} from "./iqlight-utils.js?v=0.9.1";
+import { bindModeRooms, bindRoomsTab, renderModeRooms, renderRoomsTab } from "./iqlight-rooms.js?v=0.9.1";
 
-const FRONTEND_VERSION = "0.9.0";
-const PANEL_TAG = "iqlight-panel-0-9-0";
+const FRONTEND_VERSION = "0.9.1";
+const PANEL_TAG = "iqlight-panel-0-9-1";
 
 const PANEL_CSS = `
 :host {
   display: block;
+  overflow-anchor: none;
   min-height: 100vh;
   background: var(--primary-background-color, #111827);
   color: var(--primary-text-color, #f3f4f6);
@@ -1745,7 +1746,15 @@ class IQLightPanel extends HTMLElement {
     if (!el) return;
     const delta = el.getBoundingClientRect().top - oldTop;
     if (Math.abs(delta) < 1) return;
-    this._scrollParent(el).scrollTop += delta;
+    // "instant": HA/WebView may set smooth scrolling, which made the
+    // correction glide visibly for seconds.
+    const sp = this._scrollParent(el);
+    const target = sp.scrollTop + delta;
+    if (sp === document.scrollingElement || sp === document.documentElement) {
+      window.scrollTo({ top: target, behavior: "instant" });
+    } else {
+      sp.scrollTo({ top: target, behavior: "instant" });
+    }
   }
 
   // The panel is re-rendered from scratch, so the browser keeps the old scroll
@@ -1762,7 +1771,7 @@ class IQLightPanel extends HTMLElement {
       // Leave the page alone when the target is already near the top of the screen.
       const top = el.getBoundingClientRect().top;
       if (top >= 0 && top <= window.innerHeight * 0.4) return;
-      el.scrollIntoView({ block: "start" });
+      el.scrollIntoView({ block: "start", behavior: "instant" });
     });
   }
 

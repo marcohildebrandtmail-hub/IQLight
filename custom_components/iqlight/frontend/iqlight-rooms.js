@@ -1,4 +1,4 @@
-/* IQLight 0.9.0 · rooms tab and per-mode room rules · zero dependencies */
+/* IQLight 0.9.1 · rooms tab and per-mode room rules · zero dependencies */
 import {
   LIGHT_KIND_META,
   brightnessToPercent,
@@ -8,7 +8,7 @@ import {
   itemSwatchColor,
   percentToBrightness,
   roomKindMeta,
-} from "./iqlight-utils.js?v=0.9.0";
+} from "./iqlight-utils.js?v=0.9.1";
 
 export const SWITCH_ACTIONS = [
   ["ignore", "Nichts tun (Schalter gesperrt)"],
@@ -635,7 +635,9 @@ export function renderRoomsTab(panel) {
 
   const editor = panel._editRoom ? renderRoomEditor(panel) : "";
   const rulesDrawer = panel._roomRulesId ? renderRoomRulesDrawer(panel) : "";
-  const globalCard = !panel._roomRulesId && !panel._editRoom ? renderRoomsGlobalCard(panel) : "";
+  // Keep the global card while rules are open: removing content above the
+  // list would shift the tapped room card (the "jumping" on phones).
+  const globalCard = !panel._editRoom ? renderRoomsGlobalCard(panel) : "";
   const unusedAreas = (cat.areas || []).filter((a) => !rooms.some((r) => r.area_id === a.area_id));
 
   return `
