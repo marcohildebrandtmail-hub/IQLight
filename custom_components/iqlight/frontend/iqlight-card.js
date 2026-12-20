@@ -1,6 +1,6 @@
-/* IQLight 0.19.0 · custom Lovelace card · zero dependencies */
-import { escapeHtml } from "./iqlight-utils.js?v=0.19.0";
-import { DESIGN_CSS, LOGO, masterSwitch } from "./iqlight-design.js?v=0.19.0";
+/* IQLight 0.20.0 · custom Lovelace card · zero dependencies */
+import { escapeHtml } from "./iqlight-utils.js?v=0.20.0";
+import { DESIGN_CSS, LOGO, masterSwitch } from "./iqlight-design.js?v=0.20.0";
 
 const CARD_CSS = `
 ${DESIGN_CSS}
@@ -131,7 +131,7 @@ class IQLightCard extends HTMLElement {
   }
 
   async _activate(id) {
-    if (!this._hass || this._state?.enabled === false) return;
+    if (!this._hass || !this._canActivate()) return;
     await this._hass.callWS({ type: "iqlight/profile/activate", profile_id: id });
   }
 
@@ -158,8 +158,13 @@ class IQLightCard extends HTMLElement {
   }
 
   async _undo() {
-    if (!this._hass || this._state?.enabled === false) return;
+    if (!this._hass || !this._canActivate()) return;
     await this._hass.callWS({ type: "iqlight/undo" });
+  }
+
+  _canActivate() {
+    const st = this._state;
+    return Boolean(st) && (st.can_activate ?? st.enabled !== false);
   }
 
   _render() {
@@ -174,6 +179,7 @@ class IQLightCard extends HTMLElement {
     const rooms = st.rooms || [];
     const activeRoomCount = rooms.filter((rm) => Boolean(st.room_status?.[rm.id]?.room_switch)).length;
     const partialActive = !enabled && activeRoomCount > 0;
+    const canActivate = this._canActivate();
     this.shadowRoot.innerHTML = `
       <style>${CARD_CSS}</style>
       <ha-card>
@@ -208,7 +214,7 @@ class IQLightCard extends HTMLElement {
           ${st.profiles
             .map(
               (p) => `
-              <button class="tile ${p.id === st.active_profile_id ? "active" : ""}" style="--accent:${escapeHtml(p.color)}" data-id="${escapeHtml(p.id)}" aria-pressed="${p.id === st.active_profile_id}" ${enabled ? "" : "disabled"}>
+              <button class="tile ${p.id === st.active_profile_id ? "active" : ""}" style="--accent:${escapeHtml(p.color)}" data-id="${escapeHtml(p.id)}" aria-pressed="${p.id === st.active_profile_id}" ${canActivate ? "" : "disabled"}>
                 <span class="iq-icon"><ha-icon icon="${escapeHtml(p.icon)}"></ha-icon></span>
                 <span>${escapeHtml(p.name)}</span>
                 ${p.id === st.active_profile_id ? '<ha-icon class="check" icon="mdi:check-circle"></ha-icon>' : ""}
@@ -217,7 +223,7 @@ class IQLightCard extends HTMLElement {
             .join("")}
         </div>
         ${
-          enabled && st.undo_available
+          canActivate && st.undo_available
             ? `<div class="foot"><button id="undo-btn"><ha-icon icon="mdi:undo"></ha-icon> Vorherigen Zustand wiederherstellen</button></div>`
             : ""
         }

@@ -90,7 +90,7 @@ Mit dem **Hauptschalter** (oben im IQLight-Panel, auf der Lovelace-Karte und als
 Zu jedem Raum gibt es einen **Raumschalter** (im Panel unter dem Hauptschalter-Hinweis und an jeder Raum-Karte, auf der Lovelace-Karte und als `switch.iqlight_raumschalter_<raum>`).
 
 - **Hauptschalter AN:** IQLight steuert alle Räume, die Raumschalter verschwinden (die HA-Entitäten sind dann „nicht verfügbar“).
-- **Hauptschalter AUS:** Jeder Raumschalter wirkt einzeln. Räume mit Raumschalter **AN** reagieren auf Bewegungsmelder, Lichtschalter und Fenster nach dem aktiven Modus, alle anderen bleiben bei deinen alten Automationen. So stellst du Raum für Raum um. Modi wechseln geht nur mit Hauptschalter AN.
+- **Hauptschalter AUS:** Jeder Raumschalter wirkt einzeln. Räume mit Raumschalter **AN** reagieren auf Bewegungsmelder, Lichtschalter und Fenster nach dem aktiven Modus, alle anderen bleiben bei deinen alten Automationen. So stellst du Raum für Raum um. Modi kannst du auch jetzt aktivieren (Teilbetrieb): Sie schalten dann nur Lampen in Räumen mit Raumschalter AN, externe Blocker-Helfer werden dabei nicht angefasst.
 
 ### Modi statt hunderter Automationen
 

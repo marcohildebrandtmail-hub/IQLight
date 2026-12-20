@@ -1,5 +1,5 @@
-/* IQLight 0.19.0 · native ES module sidebar panel · zero build step */
-import { DESIGN_CSS, LOGO, masterSwitch } from "./iqlight-design.js?v=0.19.0";
+/* IQLight 0.20.0 · native ES module sidebar panel · zero build step */
+import { DESIGN_CSS, LOGO, masterSwitch } from "./iqlight-design.js?v=0.20.0";
 import {
   PRESET_COLORS,
   PRESET_ICONS,
@@ -11,19 +11,19 @@ import {
   itemSwatchColor,
   percentToBrightness,
   profileStatsText,
-} from "./iqlight-utils.js?v=0.19.0";
-import { bindCombinedTab, renderCombinedTab } from "./iqlight-combined.js?v=0.19.0";
+} from "./iqlight-utils.js?v=0.20.0";
+import { bindCombinedTab, renderCombinedTab } from "./iqlight-combined.js?v=0.20.0";
 import {
   bindModeRooms,
   bindRoomsTab,
   renderModeRooms,
   renderRoomsTab,
   setDaylightContext,
-} from "./iqlight-rooms.js?v=0.19.0";
-import { bindDaylightTab, renderDaylightTab } from "./iqlight-daylight.js?v=0.19.0";
+} from "./iqlight-rooms.js?v=0.20.0";
+import { bindDaylightTab, renderDaylightTab } from "./iqlight-daylight.js?v=0.20.0";
 
-const FRONTEND_VERSION = "0.19.0";
-const PANEL_TAG = "iqlight-panel-0-19-0";
+const FRONTEND_VERSION = "0.20.0";
+const PANEL_TAG = "iqlight-panel-0-20-0";
 
 const PANEL_CSS = `
 ${DESIGN_CSS}
@@ -1462,6 +1462,8 @@ class IQLightPanel extends HTMLElement {
 
   _renderProfilesTab() {
     const { profiles, active_profile_id: activeId, enabled = true } = this._state;
+    // Partial mode: master off, but modes still act in rooms with their room switch on.
+    const canActivate = this._state.can_activate ?? enabled;
     return `
       <div class="page-head">
         <h2>Lichtmodi</h2>
@@ -1477,7 +1479,7 @@ class IQLightPanel extends HTMLElement {
           const motion = p.room_defaults?.motion_enabled;
           const id = escapeHtml(p.id);
           const name = escapeHtml(p.name);
-          const action = selected && enabled ? "Erneut anwenden" : "Aktivieren";
+          const action = selected && canActivate ? "Erneut anwenden" : "Aktivieren";
           return `
             <article class="card mode-card ${selected ? "active-card" : ""}" style="--accent:${escapeHtml(p.color)}">
               <div class="card-head">
@@ -1486,7 +1488,7 @@ class IQLightPanel extends HTMLElement {
                   <div>
                     <div class="card-name">${name}</div>
                     <div class="item-meta">
-                      ${selected ? `<span class="mode-selected">${enabled ? "Aktiv" : "Gewählt"}</span> · ` : ""}${escapeHtml(profileStatsText(p))}
+                      ${selected ? `<span class="mode-selected">${canActivate ? "Aktiv" : "Gewählt"}</span> · ` : ""}${escapeHtml(profileStatsText(p))}
                     </div>
                   </div>
                 </div>
@@ -1505,8 +1507,8 @@ class IQLightPanel extends HTMLElement {
                   <ha-icon icon="mdi:motion-sensor${motion ? "" : "-off"}"></ha-icon> Bewegung ${motion ? "an" : "aus"}
                 </span>
                 <button class="btn ${selected ? "btn-primary" : ""}" data-act="activate" data-id="${id}"
-                  aria-pressed="${selected}" aria-label="${name} – ${action}" ${enabled ? "" : 'disabled title="Hauptschalter ist aus"'}>
-                  <ha-icon icon="mdi:${selected && enabled ? "refresh" : "power"}"></ha-icon> ${action}
+                  aria-pressed="${selected}" aria-label="${name} – ${action}" ${canActivate ? (enabled ? "" : 'title="Teilbetrieb: wirkt nur in Räumen mit Raumschalter AN"') : 'disabled title="Hauptschalter und alle Raumschalter sind aus"'}>
+                  <ha-icon icon="mdi:${selected && canActivate ? "refresh" : "power"}"></ha-icon> ${action}
                 </button>
               </div>
             </article>`;
@@ -2015,6 +2017,8 @@ class IQLightPanel extends HTMLElement {
                 Raumschalter · ${activeRoomCount}/${rooms.length} aktiv
                 <ha-icon icon="mdi:chevron-${this._masterRoomsOpen ? "up" : "down"}"></ha-icon>
               </button>` : ""}
+              ${partialActive && st.undo_available ? '<button class="btn" id="btn-undo"><ha-icon icon="mdi:undo"></ha-icon> Rückgängig</button>' : ""}
+              ${partialActive && st.active_profile_id !== "normal" ? `<button class="btn" id="btn-normal"><ha-icon icon="mdi:white-balance-sunny"></ha-icon> Zurück zu ${escapeHtml(st.profiles.find((x) => x.id === "normal")?.name || "Normal")}</button>` : ""}
               <button class="btn" id="btn-master-enable"><ha-icon icon="mdi:power"></ha-icon> IQLight einschalten</button>
             </div>
             ${this._masterRoomsOpen ? this._renderRoomSwitches() : ""}` :
