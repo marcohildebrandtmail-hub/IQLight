@@ -92,6 +92,10 @@ def _config_with_room(**room_extra: Any):
     return cfg, room
 
 
+async def _noop_sleep(_delay: float) -> None:
+    return None
+
+
 class Harness:
     def __init__(self, cfg, mode_id: str = "normal") -> None:
         self.cfg = cfg
@@ -104,6 +108,7 @@ class Harness:
             lambda: self.cfg.profiles[self.mode_id],
             now=self.clock.now,
             call_later=self.clock.call_later,
+            sleep=_noop_sleep,
         )
         for eid in (
             "light.kueche",
@@ -759,6 +764,312 @@ class EngineTests(unittest.TestCase):
             await h.change("binary_sensor.flur", "off")
             await h.change("binary_sensor.flur", "on")
             self.assertEqual(h.hass.states.get("light.flur").state, "on")
+
+        run(go())
+
+    def test_power_switches_and_motion_off_models_roundtrip(self) -> None:
+        room = room_models.Room.from_dict(
+            {
+                "name": "Terrasse",
+                "lights": ["light.pergola", "switch.pergola", "select.wled"],
+                "power_switches": ["switch.pergola", "light.not_a_switch"],
+            }
+        )
+        # Upstream power switch is stripped from lights and non-switches rejected.
+        self.assertEqual(room.power_switches, ["switch.pergola"])
+        self.assertEqual(room.lights, ["light.pergola", "select.wled"])
+        self.assertEqual(room_models.Room.from_dict(room.to_dict()), room)
+
+        prof = models.LightProfile.from_dict(
+            {
+                "name": "Alltag",
+                "room_defaults": {"motion_off_action": "scene"},
+                "rooms": {
+                    "terrasse": {
+                        "motion_scene": "scene.hell",
+                        "motion_off_action": "scene",
+                        "motion_off_scene": "scene.gedimmt",
+                        "sensor_overrides": {
+                            "binary_sensor.m": {
+                                "enabled": True,
+                                "off_action": "restore",
+                                "off_scene": "scene.nacht",
+                            }
+                        },
+                    }
+                },
+            }
+        )
+        self.assertEqual(prof.room_defaults.motion_off_action, "scene")
+        rs = prof.rooms["terrasse"]
+        self.assertEqual(rs.motion_off_action, "scene")
+        self.assertEqual(rs.motion_off_scene, "scene.gedimmt")
+        ov = rs.sensor_overrides["binary_sensor.m"]
+        self.assertEqual(ov.off_action, "restore")
+        self.assertEqual(ov.off_scene, "scene.nacht")
+        self.assertEqual(models.LightProfile.from_dict(prof.to_dict()).to_dict(), prof.to_dict())
+
+    def test_power_switches_turn_on_before_lights_and_never_turn_off(self) -> None:
+        cfg, room = _config_with_room(
+            lights=["light.pergola_licht"],
+            power_switches=["switch.pergola"],
+        )
+        cfg.profiles["normal"].rooms[room.id] = room_models.ModeRoomSettings(
+            on_activate="scene",
+            activate_scene="scene.terrasse_start",
+            motion_scene="scene.terrasse_hell",
+        )
+        h = Harness(cfg)
+        h.hass.states.set("light.pergola_licht", "off")
+        h.hass.states.set("switch.pergola", "off")
+
+        async def go():
+            # lights_on() ignores power switches.
+            h.hass.states.set("switch.pergola", "on")
+            self.assertFalse(h.engine.lights_on(room))
+            h.hass.states.set("switch.pergola", "off")
+
+            # Motion turns power switch ON before scene.
+            await h.change("binary_sensor.kueche_bewegung", "on")
+            self.assertEqual(
+                h.hass.services.calls[:2],
+                [
+                    ("switch", "turn_on", {"entity_id": ["switch.pergola"]}),
+                    ("scene", "turn_on", {"entity_id": "scene.terrasse_hell"}),
+                ],
+            )
+            h.hass.services.calls.clear()
+
+            # Motion timeout turns off ONLY light.pergola_licht, never switch.pergola.
+            h.hass.states.set("light.pergola_licht", "on")
+            await h.change("binary_sensor.kueche_bewegung", "off")
+            await h.clock.advance(5 * 60 + 1)
+            self.assertEqual(
+                h.hass.services.calls,
+                [("light", "turn_off", {"entity_id": ["light.pergola_licht"]})],
+            )
+            self.assertEqual(h.hass.states.get("switch.pergola").state, "on")
+            h.hass.services.calls.clear()
+
+            # Already ON power switch triggers zero extra switch.turn_on calls.
+            await h.change("binary_sensor.kueche_bewegung", "on")
+            self.assertEqual(
+                h.hass.services.calls,
+                [("scene", "turn_on", {"entity_id": "scene.terrasse_hell"})],
+            )
+            h.hass.services.calls.clear()
+
+            # Window lights_off never touches power_switches.
+            cfg.profiles["normal"].room_defaults.window_action = "lights_off"
+            h.hass.states.set("light.pergola_licht", "on")
+            await h.change("binary_sensor.kueche_fenster", "on")
+            self.assertEqual(
+                h.hass.services.calls,
+                [("light", "turn_off", {"entity_id": ["light.pergola_licht"]})],
+            )
+            h.hass.services.calls.clear()
+
+            # Wall switch ON turns power switch ON first when off.
+            h.hass.states.set("switch.pergola", "off")
+            h.clock.t += 10
+            await h.change("event.kueche_taster", "2026-12-19T10:01:00")
+            self.assertEqual(
+                h.hass.services.calls[0],
+                ("switch", "turn_on", {"entity_id": ["switch.pergola"]}),
+            )
+            # Wall switch OFF (second press) never turns power switch off.
+            h.hass.services.calls.clear()
+            h.clock.t += 10
+            await h.change("event.kueche_taster", "2026-12-19T10:02:00")
+            self.assertEqual(
+                h.hass.services.calls,
+                [("light", "turn_off", {"entity_id": ["light.pergola_licht"]})],
+            )
+            h.hass.services.calls.clear()
+
+            # Mode activation with scene turns power switch ON first.
+            h.hass.states.set("switch.pergola", "off")
+            await h.engine.async_mode_activated(cfg.profiles["normal"], transition=0.0)
+            self.assertEqual(
+                h.hass.services.calls,
+                [
+                    ("switch", "turn_on", {"entity_id": ["switch.pergola"]}),
+                    ("scene", "turn_on", {"entity_id": "scene.terrasse_start"}),
+                ],
+            )
+            h.hass.services.calls.clear()
+
+            # Mode activation with items skips power switch if it is already in items,
+            # and turns it on first when it is absent from items.
+            h.hass.states.set("switch.pergola", "off")
+            cfg.profiles["normal"].rooms[room.id] = room_models.ModeRoomSettings(
+                on_activate="items",
+                items=[{"entity_id": "light.pergola_licht", "state": "on", "brightness": 120}],
+            )
+            await h.engine.async_mode_activated(cfg.profiles["normal"], transition=0.0)
+            self.assertEqual(
+                h.hass.services.calls[0],
+                ("switch", "turn_on", {"entity_id": ["switch.pergola"]}),
+            )
+            h.hass.services.calls.clear()
+
+            # Mode activation off never turns off power switches.
+            cfg.profiles["normal"].rooms[room.id] = room_models.ModeRoomSettings(on_activate="off")
+            await h.engine.async_mode_activated(cfg.profiles["normal"], transition=0.0)
+            self.assertEqual(
+                h.hass.services.calls,
+                [("light", "turn_off", {"entity_id": ["light.pergola_licht"]})],
+            )
+
+        run(go())
+
+    def test_motion_scene_a_to_scene_b_even_when_already_on(self) -> None:
+        cfg, room = _config_with_room()
+        cfg.profiles["normal"].rooms[room.id] = room_models.ModeRoomSettings(
+            use_defaults=False,
+            behavior=room_models.RoomBehavior(
+                motion_enabled=True,
+                motion_off_minutes=3.0,
+                motion_off_action="scene",
+                switch_action="bright",
+                switch_pause_minutes=10.0,
+            ),
+            motion_scene="scene.haus_vorne_hell",
+            motion_off_scene="scene.haus_vorne_gedimmt",
+        )
+        h = Harness(cfg)
+        h.hass.states.set("light.kueche", "on")  # Base scene B already shining.
+
+        async def go():
+            # Motion while already ON fires scene A.
+            await h.change("binary_sensor.kueche_bewegung", "on")
+            self.assertEqual(
+                h.hass.services.calls,
+                [("scene", "turn_on", {"entity_id": "scene.haus_vorne_hell"})],
+            )
+            h.hass.services.calls.clear()
+
+            # Second motion while auto_on is active does not re-fire scene A.
+            await h.change("binary_sensor.kueche_bewegung_2", "on")
+            self.assertEqual(h.hass.services.calls, [])
+            await h.change("binary_sensor.kueche_bewegung_2", "off")
+
+            # Motion clears -> timeout returns to scene B (not light.turn_off).
+            await h.change("binary_sensor.kueche_bewegung", "off")
+            await h.clock.advance(3 * 60 + 1)
+            self.assertEqual(
+                h.hass.services.calls,
+                [("scene", "turn_on", {"entity_id": "scene.haus_vorne_gedimmt"})],
+            )
+            h.hass.services.calls.clear()
+
+            # Subsequent motion while already in scene B fires scene A again.
+            await h.change("binary_sensor.kueche_bewegung", "on")
+            self.assertEqual(
+                h.hass.services.calls,
+                [("scene", "turn_on", {"entity_id": "scene.haus_vorne_hell"})],
+            )
+            h.hass.services.calls.clear()
+
+            # Wall switch pauses motion and prevents overwrite until pause ends.
+            await h.change("event.kueche_taster", "2026-12-19T10:05:00")
+            h.hass.services.calls.clear()
+            await h.change("binary_sensor.kueche_bewegung", "off")
+            await h.change("binary_sensor.kueche_bewegung", "on")
+            self.assertEqual(h.hass.services.calls, [])
+
+            # After pause ends, resume hands light back and timeout drops to scene B.
+            await h.change("binary_sensor.kueche_bewegung", "off")
+            await h.clock.advance(10 * 60 + 1)
+            await h.clock.advance(3 * 60 + 1)
+            self.assertEqual(
+                h.hass.services.calls,
+                [("scene", "turn_on", {"entity_id": "scene.haus_vorne_gedimmt"})],
+            )
+
+        run(go())
+
+    def test_motion_off_restore_keep_and_sensor_override(self) -> None:
+        cfg, room = _config_with_room()
+        cfg.profiles["normal"].rooms[room.id] = room_models.ModeRoomSettings(
+            use_defaults=False,
+            behavior=room_models.RoomBehavior(
+                motion_enabled=True,
+                motion_off_minutes=2.0,
+                motion_off_action="restore",
+            ),
+            on_activate="items",
+            items=[{"entity_id": "light.kueche", "state": "on", "brightness": 80}],
+            motion_scene="scene.boost",
+            sensor_overrides={
+                "binary_sensor.kueche_bewegung_2": room_models.SensorOverride(
+                    enabled=True,
+                    scene="scene.alt_boost",
+                    off_action="scene",
+                    off_scene="scene.alt_rest",
+                )
+            },
+        )
+        h = Harness(cfg)
+
+        async def go():
+            # Mode activation sets items and mode_on=True.
+            await h.engine.async_mode_activated(cfg.profiles["normal"], transition=0.0)
+            self.assertTrue(h.engine.states[room.id].mode_on)
+            h.hass.services.calls.clear()
+
+            # Primary sensor triggers boost despite mode_on, timeout restores mode items.
+            await h.change("binary_sensor.kueche_bewegung", "on")
+            self.assertEqual(
+                h.hass.services.calls,
+                [("scene", "turn_on", {"entity_id": "scene.boost"})],
+            )
+            h.hass.services.calls.clear()
+            await h.change("binary_sensor.kueche_bewegung", "off")
+            await h.clock.advance(2 * 60 + 1)
+            self.assertEqual(
+                h.hass.services.calls,
+                [
+                    (
+                        "light",
+                        "turn_on",
+                        {"entity_id": "light.kueche", "brightness": 80, "transition": 1.0},
+                    )
+                ],
+            )
+            self.assertTrue(h.engine.states[room.id].mode_on)
+            h.hass.services.calls.clear()
+
+            # Secondary sensor override uses its own off_action="scene" + off_scene.
+            await h.change("binary_sensor.kueche_bewegung_2", "on")
+            self.assertEqual(
+                h.hass.services.calls,
+                [("scene", "turn_on", {"entity_id": "scene.alt_boost"})],
+            )
+            h.hass.services.calls.clear()
+            await h.change("binary_sensor.kueche_bewegung_2", "off")
+            await h.clock.advance(2 * 60 + 1)
+            self.assertEqual(
+                h.hass.services.calls,
+                [("scene", "turn_on", {"entity_id": "scene.alt_rest"})],
+            )
+            h.hass.services.calls.clear()
+
+            # motion_off_action="keep" never turns light off after timeout.
+            cfg.profiles["normal"].rooms[room.id] = room_models.ModeRoomSettings(
+                use_defaults=False,
+                behavior=room_models.RoomBehavior(
+                    motion_enabled=True,
+                    motion_off_minutes=2.0,
+                    motion_off_action="keep",
+                ),
+            )
+            h.hass.states.set("light.kueche", "off")
+            await h.change("binary_sensor.kueche_bewegung", "on")
+            h.hass.services.calls.clear()
+            await h.change("binary_sensor.kueche_bewegung", "off")
+            await h.clock.advance(60 * 60)
+            self.assertEqual(h.hass.services.calls, [])
 
         run(go())
 

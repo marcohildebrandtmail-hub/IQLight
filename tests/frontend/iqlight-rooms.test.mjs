@@ -119,6 +119,38 @@ test("emptyRoomSettings copies mode defaults", () => {
   assert.equal(rs.use_defaults, true);
   assert.equal(rs.behavior.motion_enabled, false);
   assert.equal(rs.on_activate, "keep");
+  assert.equal(rs.motion_off_action, null);
+  assert.equal(rs.motion_off_scene, null);
   assert.deepEqual(rs.switch_overrides, {});
   assert.deepEqual(rs.window_overrides, {});
+});
+
+test("slotOptions for power_switches excludes iqlight switches and sorts area first", () => {
+  const mixed = {
+    switches: [
+      { entity_id: "switch.flur_relais", name: "Flur Relais", area_id: "flur", platform: "shelly" },
+      { entity_id: "switch.iqlight_hauptschalter", name: "IQLight Hauptschalter", area_id: "kueche", platform: "iqlight" },
+      { entity_id: "switch.kueche_trafo", name: "Küche Trafo", area_id: "kueche", platform: "shelly" },
+    ],
+  };
+  const opts = slotOptions(mixed, "power_switches", "kueche");
+  assert.deepEqual(
+    opts.map((e) => e.entity_id),
+    ["switch.kueche_trafo", "switch.flur_relais"]
+  );
+});
+
+test("behaviorSummary formats motion_off_action variants", () => {
+  assert.equal(
+    behaviorSummary({ motion_enabled: true, motion_off_minutes: 3, motion_off_action: "scene", switch_action: "ignore" }),
+    "Bewegung an (Szene nach 3 min) · Schalter: Nichts tun"
+  );
+  assert.equal(
+    behaviorSummary({ motion_enabled: true, motion_off_minutes: 2, motion_off_action: "restore", switch_action: "ignore" }),
+    "Bewegung an (Modus-Licht nach 2 min) · Schalter: Nichts tun"
+  );
+  assert.equal(
+    behaviorSummary({ motion_enabled: true, motion_off_minutes: 5, motion_off_action: "keep", switch_action: "ignore" }),
+    "Bewegung an (bleibt an) · Schalter: Nichts tun"
+  );
 });

@@ -1,4 +1,4 @@
-/* IQLight 0.5.3 · rooms tab and per-mode room rules · zero dependencies */
+/* IQLight 0.6.0 · rooms tab and per-mode room rules · zero dependencies */
 import {
   LIGHT_KIND_META,
   brightnessToPercent,
@@ -8,7 +8,7 @@ import {
   itemSwatchColor,
   percentToBrightness,
   roomKindMeta,
-} from "./iqlight-utils.js?v=0.5.3";
+} from "./iqlight-utils.js?v=0.6.0";
 
 export const SWITCH_ACTIONS = [
   ["ignore", "Nichts tun (Schalter gesperrt)"],
@@ -31,6 +31,13 @@ export const ACTIVATE_ACTIONS = [
   ["off", "Licht ausschalten"],
   ["scene", "Szene aktivieren"],
   ["items", "Feste Lichtstimmung"],
+];
+
+export const MOTION_OFF_ACTIONS = [
+  ["off", "Lichter ausschalten"],
+  ["scene", "Szene aktivieren"],
+  ["restore", "Modus-Licht wiederherstellen"],
+  ["keep", "An lassen (nichts ändern)"],
 ];
 
 export const ROOM_ICONS = [
@@ -74,24 +81,35 @@ export const ROOM_SLOTS = [
   {
     key: "lights",
     label: "Lichter & Presets",
+    shortLabel: "Lichter",
     hint: "Hue-Gruppen, Hue, WLED (+ Presets), Shelly, Matter, andere Lampen",
     icon: "mdi:lightbulb-outline",
   },
   {
+    key: "power_switches",
+    label: "Vorschalt-Schalter (Strom vor Licht)",
+    shortLabel: "Vorschalt",
+    hint: "Relais / Steckdosen vor Lampen oder LED-Controllern – werden beim Einschalten aktiviert, aber bei Licht-Aus nie abgeschaltet",
+    icon: "mdi:power-plug-outline",
+  },
+  {
     key: "switches",
     label: "Lichtschalter / Taster",
+    shortLabel: "Lichtschalter",
     hint: "Hue-Dimmer, Taster, Shelly-Inputs, Homematic, Zigbee …",
     icon: "mdi:light-switch",
   },
   {
     key: "motion_sensors",
     label: "Bewegungsmelder",
+    shortLabel: "Bewegungsmelder",
     hint: "Bewegung, Präsenz, Belegung, Gruppen",
     icon: "mdi:motion-sensor",
   },
   {
     key: "windows",
     label: "Fenster / Türen",
+    shortLabel: "Fenster",
     hint: "Kontakte, die das Verhalten ändern können",
     icon: "mdi:window-open-variant",
   },
@@ -100,6 +118,7 @@ export const ROOM_SLOTS = [
 export const DEFAULT_BEHAVIOR = {
   motion_enabled: true,
   motion_off_minutes: 5,
+  motion_off_action: "off",
   motion_max_lux: null,
   motion_only_when_dark: false,
   motion_time_from: null,
@@ -165,6 +184,10 @@ export function slotOptions(catalog, slot, areaId) {
   if (slot === "lights") {
     const wledPresets = (cat.presets || []).filter(isWledPresetEntry);
     list = [...(cat.lights || []), ...wledPresets, ...(cat.switches || [])];
+  } else if (slot === "power_switches") {
+    list = (cat.switches || []).filter(
+      (e) => e.platform !== "iqlight" && !(e.entity_id || "").startsWith("switch.iqlight_")
+    );
   } else if (slot === "switches") list = cat.buttons || [];
   else if (slot === "motion_sensors") list = cat.motion || [];
   else if (slot === "windows") list = cat.windows || [];
@@ -255,6 +278,8 @@ export function emptyRoomSettings(defaults) {
     activate_scene: null,
     items: [],
     motion_scene: null,
+    motion_off_action: null,
+    motion_off_scene: null,
     switch_scene: null,
     sensor_overrides: {},
     switch_overrides: {},
@@ -267,9 +292,14 @@ export function behaviorSummary(behavior) {
   const b = { ...DEFAULT_BEHAVIOR, ...(behavior || {}) };
   const parts = [];
   if (b.motion_enabled) {
-    const extras = [
-      b.motion_off_minutes > 0 ? `aus nach ${b.motion_off_minutes} min` : "bleibt an",
-    ];
+    const offAction = b.motion_off_action || "off";
+    let offLabel;
+    if (offAction === "keep") offLabel = "bleibt an";
+    else if (b.motion_off_minutes <= 0) offLabel = "bleibt an";
+    else if (offAction === "scene") offLabel = `Szene nach ${b.motion_off_minutes} min`;
+    else if (offAction === "restore") offLabel = `Modus-Licht nach ${b.motion_off_minutes} min`;
+    else offLabel = `aus nach ${b.motion_off_minutes} min`;
+    const extras = [offLabel];
     if (b.motion_only_when_dark) extras.push("nur dunkel");
     if (b.motion_time_from && b.motion_time_to) {
       extras.push(`${b.motion_time_from}–${b.motion_time_to}`);
@@ -315,6 +345,11 @@ function roomKindSummaryBadges(room, catalog) {
     const entry = findEntry(catalog, eid) || { entity_id: eid };
     const meta = roomKindMeta(entry);
     counts.set(meta.label, { color: meta.color, count: (counts.get(meta.label)?.count || 0) + 1 });
+  }
+  const powerCount = (room.power_switches || []).length;
+  if (powerCount > 0) {
+    const pm = LIGHT_KIND_META.power_switch;
+    counts.set(pm.label, { color: pm.color, count: powerCount });
   }
   if (!counts.size) return "";
   return `<div class="chips" style="margin-top:4px;">${Array.from(counts.entries())
@@ -472,7 +507,7 @@ export function renderRoomsTab(panel) {
                 (slot) => `
                 <div class="room-slot">
                   <ha-icon icon="${slot.icon}" style="--mdc-icon-size:16px;"></ha-icon>
-                  <span>${slot.key === "lights" ? "Lichter" : slot.label.split(" /")[0]}</span>
+                  <span>${slot.shortLabel || (slot.key === "lights" ? "Lichter" : slot.label.split(" /")[0])}</span>
                   <b>${(room[slot.key] || []).length}</b>
                 </div>`
               ).join("")}
@@ -568,7 +603,13 @@ function renderRoomEditor(panel) {
                   ? selected
                       .map(
                         (eid) =>
-                          `<span class="chip selected" title="${escapeHtml(eid)}" style="display:inline-flex;align-items:center;gap:4px;">${slot.key === "lights" ? kindTagHtml(eid, cat) : ""}${escapeHtml(nameOf(cat, eid))} <button class="chip-x" data-room-rm="${slot.key}|${escapeHtml(eid)}">×</button></span>`
+                          `<span class="chip selected" title="${escapeHtml(eid)}" style="display:inline-flex;align-items:center;gap:4px;">${
+                            slot.key === "lights"
+                              ? kindTagHtml(eid, cat)
+                              : slot.key === "power_switches"
+                                ? kindTagHtml({ entity_id: eid, kind: "power_switch" }, cat)
+                                : ""
+                          }${escapeHtml(nameOf(cat, eid))} <button class="chip-x" data-room-rm="${slot.key}|${escapeHtml(eid)}">×</button></span>`
                       )
                       .join("")
                   : `<span class="item-meta">Noch nichts zugeordnet</span>`
@@ -661,6 +702,7 @@ export function bindRoomsTab(panel) {
       icon: "mdi:sofa-outline",
       color: guessRoomColor(idx),
       lights: [],
+      power_switches: [],
       switches: [],
       motion_sensors: [],
       windows: [],
@@ -680,6 +722,7 @@ export function bindRoomsTab(panel) {
           icon: guessRoomIcon(area.name),
           color: guessRoomColor(rooms.length + created),
           lights: [],
+          power_switches: [],
           switches: [],
           motion_sensors: [],
           windows: [],
@@ -866,7 +909,13 @@ export function bindRoomsTab(panel) {
       const slot = el.dataset.roomAdd;
       const sel = r.querySelector(`[data-room-add-sel="${slot}"]`);
       if (!sel?.value) return;
-      room[slot] = [...(room[slot] || []), sel.value];
+      const eid = sel.value;
+      room[slot] = [...(room[slot] || []), eid];
+      if (slot === "power_switches") {
+        room.lights = (room.lights || []).filter((x) => x !== eid);
+      } else if (slot === "lights") {
+        room.power_switches = (room.power_switches || []).filter((x) => x !== eid);
+      }
       panel._render();
     })
   );
@@ -900,14 +949,28 @@ export function bindRoomsTab(panel) {
 
 function behaviorForm(scope, b, hasLux) {
   const motion = b.motion_enabled;
+  const offAction = b.motion_off_action || "off";
+  const offMinutesLabel =
+    offAction === "scene"
+      ? "Szene wechseln nach … Min. ohne Bewegung (0 = nicht)"
+      : offAction === "restore"
+        ? "Modus-Licht zurück nach … Min. ohne Bewegung (0 = nicht)"
+        : "Licht aus nach … Minuten ohne Bewegung (0 = bleibt an)";
   return `
     <label class="check-row"><input type="checkbox" data-rb="${escapeHtml(scope)}|motion_enabled" ${motion ? "checked" : ""} /> Bewegungsmelder schalten das Licht</label>
     <div class="form-grid compact">
       ${
         motion
-          ? `<label class="field">Licht aus nach … Minuten ohne Bewegung (0 = bleibt an)
-              <input type="number" min="0" max="720" step="0.5" value="${b.motion_off_minutes}" data-rb="${escapeHtml(scope)}|motion_off_minutes" />
+          ? `<label class="field">Bei keiner Bewegung
+              <select data-rb="${escapeHtml(scope)}|motion_off_action">${options(MOTION_OFF_ACTIONS, offAction)}</select>
             </label>
+            ${
+              offAction !== "keep"
+                ? `<label class="field">${offMinutesLabel}
+                    <input type="number" min="0" max="720" step="0.5" value="${b.motion_off_minutes}" data-rb="${escapeHtml(scope)}|motion_off_minutes" />
+                  </label>`
+                : ""
+            }
             <label class="field">Zeitfenster von (optional)
               <input type="time" value="${escapeHtml(b.motion_time_from || "")}" data-rb="${escapeHtml(scope)}|motion_time_from" />
             </label>
@@ -955,8 +1018,33 @@ function renderSingleRoomModeBody(profile, room, cat) {
   const defaults = { ...DEFAULT_BEHAVIOR, ...(profile.room_defaults || {}) };
   const rs = { ...emptyRoomSettings(defaults), ...((profile.rooms || {})[room.id] || {}) };
   const b = rs.use_defaults ? defaults : { ...DEFAULT_BEHAVIOR, ...rs.behavior };
+  const effOffAction = rs.motion_off_action || b.motion_off_action || "off";
+  const defaultOffLabel = (
+    MOTION_OFF_ACTIONS.find(([k]) => k === (b.motion_off_action || "off"))?.[1] ||
+    "Lichter ausschalten"
+  );
+  const flowOn = rs.motion_scene ? nameOf(cat, rs.motion_scene) : "Lichter an";
+  const flowOff =
+    effOffAction === "keep"
+      ? "An lassen"
+      : effOffAction === "scene"
+        ? rs.motion_off_scene
+          ? nameOf(cat, rs.motion_off_scene)
+          : "Szene wählen (Fallback: Aus)"
+        : effOffAction === "restore"
+          ? "Modus-Licht"
+          : "Lichter aus";
+  const powerList = room.power_switches || [];
 
   return `
+    ${
+      powerList.length
+        ? `<div class="power-note">
+            ${kindTagHtml({ entity_id: powerList[0], kind: "power_switch" }, cat)}
+            <span><b>Bleibt bei Licht-Aus an:</b> ${powerList.map((eid) => escapeHtml(nameOf(cat, eid))).join(", ")}</span>
+          </div>`
+        : ""
+    }
     <div class="sub-card">
       <div class="sub-card-title">
         <ha-icon icon="mdi:lightbulb-on-outline" style="--mdc-icon-size:17px;"></ha-icon>
@@ -990,10 +1078,28 @@ function renderSingleRoomModeBody(profile, room, cat) {
       </div>
       ${
         b.motion_enabled
-          ? `<div class="form-grid compact">
-              <label class="field">Standard-Szene bei Bewegung
-                ${sceneSelect(`data-mr="${escapeHtml(room.id)}|motion_scene"`, cat, room, rs.motion_scene, "Keine Szene – Lichter einfach an")}
+          ? `<div class="motion-flow">
+              <span>Bewegung: <b>${escapeHtml(flowOn)}</b></span>
+              <span class="arrow">→</span>
+              <span>Keine Bewegung${effOffAction !== "keep" && b.motion_off_minutes > 0 ? ` (${b.motion_off_minutes} min)` : ""}: <b>${escapeHtml(flowOff)}</b></span>
+            </div>
+            <div class="form-grid compact">
+              <label class="field">Bei Bewegung
+                ${sceneSelect(`data-mr="${escapeHtml(room.id)}|motion_scene"`, cat, room, rs.motion_scene, "Lichter einfach einschalten")}
               </label>
+              <label class="field">Bei keiner Bewegung
+                <select data-mr="${escapeHtml(room.id)}|motion_off_action">
+                  <option value="" ${!rs.motion_off_action ? "selected" : ""}>Standard (${escapeHtml(defaultOffLabel)})</option>
+                  ${options(MOTION_OFF_ACTIONS, rs.motion_off_action)}
+                </select>
+              </label>
+              ${
+                effOffAction === "scene"
+                  ? `<label class="field">Szene bei keiner Bewegung
+                      ${sceneSelect(`data-mr="${escapeHtml(room.id)}|motion_off_scene"`, cat, room, rs.motion_off_scene, "Szene wählen…")}
+                    </label>`
+                  : ""
+              }
             </div>
             ${
               room.motion_sensors.length
@@ -1001,7 +1107,8 @@ function renderSingleRoomModeBody(profile, room, cat) {
                     <div class="item-meta" style="margin-bottom:6px;">Einzeln pro Bewegungsmelder einstellbar (leer = Raum-Standard):</div>
                     ${room.motion_sensors
                       .map((eid) => {
-                        const ov = rs.sensor_overrides?.[eid] || { enabled: true, scene: null, off_minutes: null, max_lux: null, only_when_dark: null };
+                        const ov = rs.sensor_overrides?.[eid] || { enabled: true, scene: null, off_minutes: null, off_action: null, off_scene: null, max_lux: null, only_when_dark: null };
+                        const effOvOffAction = ov.off_action || effOffAction;
                         const darkVal = ov.only_when_dark === true ? "true" : ov.only_when_dark === false ? "false" : "";
                         return `
                         <div class="override-row">
@@ -1012,7 +1119,16 @@ function renderSingleRoomModeBody(profile, room, cat) {
                           ${
                             ov.enabled !== false
                               ? `<div class="override-fields">
-                                  ${sceneSelect(`data-mro="${escapeHtml(room.id)}|${escapeHtml(eid)}|scene"`, cat, room, ov.scene, "Raum-Szene")}
+                                  ${sceneSelect(`data-mro="${escapeHtml(room.id)}|${escapeHtml(eid)}|scene"`, cat, room, ov.scene, "Bei Bew.: Raum-Szene")}
+                                  <select title="Aktion bei keiner Bewegung" style="min-width:155px;" data-mro="${escapeHtml(room.id)}|${escapeHtml(eid)}|off_action">
+                                    <option value="" ${!ov.off_action ? "selected" : ""}>Keine Bew.: Standard</option>
+                                    ${options(MOTION_OFF_ACTIONS, ov.off_action)}
+                                  </select>
+                                  ${
+                                    effOvOffAction === "scene"
+                                      ? sceneSelect(`data-mro="${escapeHtml(room.id)}|${escapeHtml(eid)}|off_scene"`, cat, room, ov.off_scene, "Aus-Szene: Raum-Standard")
+                                      : ""
+                                  }
                                   <input type="number" min="0" max="720" step="0.5" value="${ov.off_minutes ?? ""}" placeholder="Aus (min)" title="Eigene Nachlaufzeit (Minuten)" style="width:96px;" data-mro="${escapeHtml(room.id)}|${escapeHtml(eid)}|off_minutes" />
                                   ${
                                     room.lux_sensor
@@ -1314,7 +1430,9 @@ function renderRoomItems(room, rs, cat) {
 
 function parseBehaviorValue(field, el) {
   if (field === "motion_enabled" || field === "motion_only_when_dark") return el.checked;
-  if (field === "switch_action" || field === "window_action") return el.value;
+  if (field === "switch_action" || field === "window_action" || field === "motion_off_action") {
+    return el.value;
+  }
   if (field === "motion_time_from" || field === "motion_time_to") return el.value || null;
   if (field === "motion_max_lux") return el.value === "" ? null : Number(el.value);
   return Number(el.value || 0);
@@ -1334,7 +1452,7 @@ function bindSingleRoomModeEvents(panel, p) {
     if (!p.rooms[rid]) p.rooms[rid] = emptyRoomSettings(p.room_defaults);
     return p.rooms[rid];
   };
-  const rerenderFields = new Set(["motion_enabled", "switch_action"]);
+  const rerenderFields = new Set(["motion_enabled", "motion_off_action", "switch_action"]);
 
   r.querySelectorAll("[data-rb]").forEach((el) =>
     el.addEventListener("change", () => {
@@ -1368,6 +1486,8 @@ function bindSingleRoomModeEvents(panel, p) {
         enabled: true,
         scene: null,
         off_minutes: null,
+        off_action: null,
+        off_scene: null,
         max_lux: null,
         only_when_dark: null,
       };
@@ -1375,9 +1495,13 @@ function bindSingleRoomModeEvents(panel, p) {
         ov.enabled = el.checked;
         rs.sensor_overrides[eid] = ov;
         panel._render();
-      } else if (field === "scene") {
-        ov.scene = el.value || null;
+      } else if (field === "scene" || field === "off_scene") {
+        ov[field] = el.value || null;
         rs.sensor_overrides[eid] = ov;
+      } else if (field === "off_action") {
+        ov.off_action = el.value || null;
+        rs.sensor_overrides[eid] = ov;
+        panel._render();
       } else if (field === "off_minutes" || field === "max_lux") {
         ov[field] = el.value === "" ? null : Number(el.value);
         rs.sensor_overrides[eid] = ov;

@@ -1,4 +1,4 @@
-/* IQLight 0.5.3 · native ES module sidebar panel · zero build step */
+/* IQLight 0.6.0 · native ES module sidebar panel · zero build step */
 import {
   PRESET_COLORS,
   PRESET_ICONS,
@@ -10,8 +10,8 @@ import {
   itemSwatchColor,
   percentToBrightness,
   profileStatsText,
-} from "./iqlight-utils.js?v=0.5.3";
-import { bindModeRooms, bindRoomsTab, renderModeRooms, renderRoomsTab } from "./iqlight-rooms.js?v=0.5.3";
+} from "./iqlight-utils.js?v=0.6.0";
+import { bindModeRooms, bindRoomsTab, renderModeRooms, renderRoomsTab } from "./iqlight-rooms.js?v=0.6.0";
 
 const PANEL_CSS = `
 :host {
@@ -488,6 +488,32 @@ details.room-box[open] > summary { margin-bottom: 10px; }
 }
 .room-switch.on { background: rgba(16,185,129,0.2); color: #10b981; border-color: rgba(16,185,129,0.45); }
 .room-switch.off { background: rgba(107,114,128,0.18); color: var(--secondary-text-color, #9ca3af); border-color: rgba(107,114,128,0.4); }
+.motion-flow {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: rgba(59, 130, 246, 0.08);
+  border: 1px solid rgba(59, 130, 246, 0.22);
+  font-size: 12px;
+  margin-bottom: 10px;
+}
+.motion-flow b { font-weight: 700; }
+.motion-flow .arrow { color: var(--primary-color, #3b82f6); font-weight: 700; }
+.power-note {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  padding: 6px 10px;
+  border-radius: 9px;
+  background: rgba(249, 115, 22, 0.1);
+  border: 1px solid rgba(249, 115, 22, 0.28);
+  font-size: 12px;
+  margin-bottom: 10px;
+}
 `;
 
 class IQLightPanel extends HTMLElement {

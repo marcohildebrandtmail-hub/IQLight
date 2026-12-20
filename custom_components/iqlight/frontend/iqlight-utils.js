@@ -1,4 +1,4 @@
-/* IQLight 0.5.3 · pure frontend utilities · zero dependencies */
+/* IQLight 0.6.0 · pure frontend utilities · zero dependencies */
 
 export const PRESET_ICONS = [
   "mdi:lightbulb-group",
@@ -139,6 +139,7 @@ export const LIGHT_KIND_META = {
   matter: { label: "Matter", color: "#8b5cf6" },
   group: { label: "Gruppe", color: "#6366f1" },
   switch: { label: "Schalter", color: "#64748b" },
+  power_switch: { label: "Vorschalt", color: "#f97316" },
   scene_select: { label: "Szene", color: "#a855f7" },
   other: { label: "Lampe", color: "#9ca3af" },
 };
@@ -163,7 +164,9 @@ export function countConfiguredRooms(profile) {
   for (const rs of Object.values(rooms)) {
     if (!rs || typeof rs !== "object") continue;
     const hasAction = rs.on_activate && rs.on_activate !== "keep";
-    const hasScene = Boolean(rs.motion_scene || rs.switch_scene);
+    const hasScene = Boolean(
+      rs.motion_scene || rs.motion_off_scene || rs.motion_off_action || rs.switch_scene
+    );
     const hasItems = Array.isArray(rs.items) && rs.items.length > 0;
     const hasCustomBehavior = rs.use_defaults === false;
     const hasOverrides =

@@ -4,7 +4,20 @@ Lokale Home-Assistant-Integration für **Lichtprofile, Live-Snapshots und Automa
 
 > **Wichtig:** IQLight greift nach der Installation **nicht** in bestehende Home-Assistant-Automatisierungen ein. Alles läuft vollständig lokal und opt-in.
 
-## Funktionen (v0.5.0)
+## Funktionen (v0.6.0)
+
+### Vorschalt-Schalter (Strom vor Licht)
+
+Viele Lampen oder LED-Controller hängen hinter einem Relais oder einer schaltbaren Steckdose (z. B. `switch.pergola`). Dafür gibt es im Raum-Editor den eigenen Slot **Vorschalt-Schalter**: Sie werden beim Einschalten von Licht, Szene oder Modus automatisch **vorher** eingeschaltet, bleiben aber bei „Licht aus“ (Bewegungsende, Schalter-Aus, Fenster oder Modus „Aus“) immer **an**.
+
+### Bei Bewegung → Bei keiner Bewegung (z. B. Szene A → Szene B)
+
+In jedem Modus und Raum (und optional pro einzelnem Bewegungsmelder) kannst du jetzt getrennt festlegen, was **bei Bewegung** passiert und was **bei keiner Bewegung** folgt:
+
+- **Lichter ausschalten** (klassisches An → Aus)
+- **Szene aktivieren** (z. B. `Haus Vorne`: `Hell` → `Gedimmt` – funktioniert auch, wenn die Grundszene schon an ist)
+- **Modus-Licht wiederherstellen** (kurz aufhellen, danach zurück auf die feste Stimmung/Szene des Modus)
+- **An lassen (nichts ändern)**
 
 ### Hauptschalter (An / Aus)
 
@@ -36,6 +49,7 @@ Alle Modi sind frei bearbeitbar, eigene Modi kommen über **„Neuer Modus“** 
 Im Tab **Räume** bekommt jeder Raum einen eigenen farbig markierten Kasten mit:
 
 - **Lichtern & Presets** (Hue-Gruppen, Hue-Einzellampen, WLED inkl. Presets, Shelly, Matter, andere Lampen) – mit Live-Suche, Bereichs- und Geräte-Typ-Filtern
+- **Vorschalt-Schaltern** (Strom-Relais/Steckdosen vor Lampen oder LED-Controllern – werden beim Einschalten aktiviert, beim Ausschalten aber nicht abgeschaltet)
 - **Lichtschaltern / Tastern** (Hue-Dimmer-`event`-Entitäten, Shelly-Inputs, Homematic, Zigbee2MQTT-`*_action`-Sensoren, Taster …)
 - **Bewegungsmeldern** (auch Gruppen ohne `device_class`), **Fenstern / Türen** und optional einem **Helligkeitssensor**
 
@@ -46,7 +60,7 @@ Im Tab **Räume** bekommt jeder Raum einen eigenen farbig markierten Kasten mit:
 ### Pro Modus und Raum einstellbar
 
 - **Beim Aktivieren des Modus:** nichts ändern, Licht aus, Szene aktivieren oder eine feste Lichtstimmung (Helligkeit, RGB-Farbe, Kelvin + W/N/K-Schnelltasten, Effekte, WLED-Presets & Szenen – mit **Live-Test** und 1-Klick-Übernahme des aktuellen Raumlichts)
-- **Bewegungsmelder:** an/aus, Szene bei Bewegung, Licht aus nach X Minuten, **nur bei Dunkelheit** (`sun.sun`), **Zeitfenster** (auch über Mitternacht), nur unter X Lux – und **jeder einzelne Melder** abschaltbar oder mit eigener Szene, Nachlaufzeit, Lux-Grenze und Dunkelheitsregel
+- **Bewegungsmeldern:** an/aus, Szene bei Bewegung, Aktion bei **keiner** Bewegung (aus, Szene B, Modus-Licht wiederherstellen oder an lassen) nach X Minuten, **nur bei Dunkelheit** (`sun.sun`), **Zeitfenster** (auch über Mitternacht), nur unter X Lux – und **jeder einzelne Melder** abschaltbar oder mit eigener Szene, Aus-Aktion/-Szene, Nachlaufzeit, Lux-Grenze und Dunkelheitsregel
 - **Lichtschalter:** nichts tun (gesperrt), an/aus, hell (nochmal = aus), aus, Szene (nochmal = aus) oder Modus-Licht wiederherstellen; danach Bewegungsmelder X Minuten pausieren – **jeder Schalter einzeln** sperr- und konfigurierbar (mit eigenem Debounce pro Taste und korrekter Filterung von Release-/Repeat-Events)
 - **Fenster / Türen offen:** keine Auswirkung, Bewegungsmelder ignorieren, Licht aus oder **Licht aus & Bewegung sperren** – auch **jedes Fenster einzeln** einstellbar
 - Jeder Modus hat **Standardregeln für alle Räume**, einzelne Räume können **eigene Regeln** bekommen; bestehende Modi lassen sich mit **„Duplizieren“** schnell als Vorlage nutzen

@@ -29,6 +29,7 @@ ROOM_COLOR_DEFAULT = "#3b82f6"
 
 # Entity domains allowed per room slot.
 LIGHT_DOMAINS = ("light", "switch", "select", "input_select")
+POWER_SWITCH_DOMAINS = ("switch",)
 SWITCH_DOMAINS = (
     "event",
     "sensor",
@@ -45,6 +46,7 @@ LUX_DOMAINS = ("sensor",)
 SWITCH_ACTIONS = ("ignore", "toggle", "bright", "off", "scene", "restore")
 WINDOW_ACTIONS = ("normal", "block_motion", "lights_off", "lights_off_and_block")
 ACTIVATE_ACTIONS = ("keep", "off", "scene", "items")
+MOTION_OFF_ACTIONS = ("off", "scene", "restore", "keep")
 
 
 def _slug(text: str, fallback: str = "raum") -> str:
@@ -158,6 +160,7 @@ class Room:
     color: str = ROOM_COLOR_DEFAULT
     area_id: str | None = None
     lights: list[str] = field(default_factory=list)
+    power_switches: list[str] = field(default_factory=list)
     switches: list[str] = field(default_factory=list)
     motion_sensors: list[str] = field(default_factory=list)
     windows: list[str] = field(default_factory=list)
@@ -172,6 +175,7 @@ class Room:
             "color": self.color,
             "area_id": self.area_id,
             "lights": list(self.lights),
+            "power_switches": list(self.power_switches),
             "switches": list(self.switches),
             "motion_sensors": list(self.motion_sensors),
             "windows": list(self.windows),
@@ -196,13 +200,20 @@ class Room:
             sort_order = int(raw.get("sort_order", 100))
         except (TypeError, ValueError):
             sort_order = 100
+        power_switches = _entity_list(raw.get("power_switches"), POWER_SWITCH_DOMAINS)
+        lights = [
+            eid
+            for eid in _entity_list(raw.get("lights"), LIGHT_DOMAINS)
+            if eid not in power_switches
+        ]
         return cls(
             id=rid,
             name=name,
             icon=icon,
             color=_room_color(raw.get("color")),
             area_id=area_id,
-            lights=_entity_list(raw.get("lights"), LIGHT_DOMAINS),
+            lights=lights,
+            power_switches=power_switches,
             switches=_entity_list(raw.get("switches"), SWITCH_DOMAINS),
             motion_sensors=_entity_list(raw.get("motion_sensors"), MOTION_DOMAINS),
             windows=_entity_list(raw.get("windows"), WINDOW_DOMAINS),
@@ -217,6 +228,7 @@ class RoomBehavior:
 
     motion_enabled: bool = True
     motion_off_minutes: float = 5.0  # 0 = lights stay on
+    motion_off_action: str = "off"  # off | scene | restore | keep
     motion_max_lux: float | None = None  # only switch on below this illuminance
     motion_only_when_dark: bool = False
     motion_time_from: str | None = None
@@ -230,6 +242,7 @@ class RoomBehavior:
         return {
             "motion_enabled": self.motion_enabled,
             "motion_off_minutes": self.motion_off_minutes,
+            "motion_off_action": self.motion_off_action,
             "motion_max_lux": self.motion_max_lux,
             "motion_only_when_dark": self.motion_only_when_dark,
             "motion_time_from": self.motion_time_from,
@@ -274,6 +287,9 @@ class RoomBehavior:
                 0.0,
                 720.0,
             ),
+            motion_off_action=_choice(
+                raw.get("motion_off_action"), MOTION_OFF_ACTIONS, base.motion_off_action
+            ),
             motion_max_lux=max_lux,
             motion_only_when_dark=bool(
                 raw.get("motion_only_when_dark", base.motion_only_when_dark)
@@ -299,6 +315,8 @@ class SensorOverride:
     enabled: bool = True
     scene: str | None = None
     off_minutes: float | None = None
+    off_action: str | None = None
+    off_scene: str | None = None
     max_lux: float | None = None
     only_when_dark: bool | None = None
 
@@ -307,6 +325,8 @@ class SensorOverride:
             "enabled": self.enabled,
             "scene": self.scene,
             "off_minutes": self.off_minutes,
+            "off_action": self.off_action,
+            "off_scene": self.off_scene,
             "max_lux": self.max_lux,
             "only_when_dark": self.only_when_dark,
         }
@@ -319,6 +339,8 @@ class SensorOverride:
             enabled=bool(raw.get("enabled", True)),
             scene=_optional_entity(raw.get("scene"), ("scene",)),
             off_minutes=_optional_float(raw.get("off_minutes"), 0.0, 720.0),
+            off_action=_optional_choice(raw.get("off_action"), MOTION_OFF_ACTIONS),
+            off_scene=_optional_entity(raw.get("off_scene"), ("scene",)),
             max_lux=_optional_float(raw.get("max_lux"), 0.0, 100000.0),
             only_when_dark=_optional_bool(raw.get("only_when_dark")),
         )
@@ -383,6 +405,8 @@ class ModeRoomSettings:
     # Fixed light settings for this room (ProfileItem dicts, validated in models.py).
     items: list[dict[str, Any]] = field(default_factory=list)
     motion_scene: str | None = None
+    motion_off_action: str | None = None
+    motion_off_scene: str | None = None
     switch_scene: str | None = None
     sensor_overrides: dict[str, SensorOverride] = field(default_factory=dict)
     switch_overrides: dict[str, SwitchOverride] = field(default_factory=dict)
@@ -396,6 +420,8 @@ class ModeRoomSettings:
             "activate_scene": self.activate_scene,
             "items": [dict(i) for i in self.items],
             "motion_scene": self.motion_scene,
+            "motion_off_action": self.motion_off_action,
+            "motion_off_scene": self.motion_off_scene,
             "switch_scene": self.switch_scene,
             "sensor_overrides": {k: v.to_dict() for k, v in self.sensor_overrides.items()},
             "switch_overrides": {k: v.to_dict() for k, v in self.switch_overrides.items()},
@@ -432,6 +458,8 @@ class ModeRoomSettings:
             activate_scene=_optional_entity(raw.get("activate_scene"), ("scene",)),
             items=[i for i in items if isinstance(i, dict)] if isinstance(items, list) else [],
             motion_scene=_optional_entity(raw.get("motion_scene"), ("scene",)),
+            motion_off_action=_optional_choice(raw.get("motion_off_action"), MOTION_OFF_ACTIONS),
+            motion_off_scene=_optional_entity(raw.get("motion_off_scene"), ("scene",)),
             switch_scene=_optional_entity(raw.get("switch_scene"), ("scene",)),
             sensor_overrides=overrides,
             switch_overrides=sw_overrides,
