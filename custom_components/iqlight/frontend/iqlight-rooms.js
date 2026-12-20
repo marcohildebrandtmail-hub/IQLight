@@ -396,6 +396,12 @@ function buildSlotSelectOptionsHtml(cat, slotKey, areaId, selected, filter) {
 
 /* ------------------------------------------------------------------ rooms tab */
 
+// After the editor or rules drawer closes, jump back to the room's card (or
+// the top of the list for a room that has no card yet).
+function roomCardSelector(roomId) {
+  return roomId && /^[\w-]+$/.test(roomId) ? `[data-room-card="${roomId}"]` : "#rooms-list";
+}
+
 export function renderRoomsTab(panel) {
   const st = panel._state;
   const rooms = st.rooms || [];
@@ -410,7 +416,7 @@ export function renderRoomsTab(panel) {
   return `
     ${rulesDrawer}
     ${editor}
-    <div class="section">
+    <div class="section" id="rooms-list">
       <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;">
         <h2 style="margin:0;">Räume (${rooms.length})</h2>
         <div style="display:flex;gap:8px;flex-wrap:wrap;">
@@ -437,7 +443,7 @@ export function renderRoomsTab(panel) {
               ? ` bis ${new Date(s.paused_until * 1000).toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" })}`
               : "";
           return `
-          <div class="card room-card" style="border-left:4px solid ${escapeHtml(color)};--accent:${escapeHtml(color)};">
+          <div class="card room-card" data-room-card="${escapeHtml(room.id)}" style="border-left:4px solid ${escapeHtml(color)};--accent:${escapeHtml(color)};">
             <div class="card-head">
               <div class="card-title-row">
                 <div class="pill-icon" style="background:${s.lights_on ? "#f59e0b" : escapeHtml(color)}">
@@ -501,7 +507,7 @@ function renderRoomEditor(panel) {
   const isNew = !room.id || !(panel._state.rooms || []).some((r) => r.id === room.id);
   const color = room.color || ROOM_COLORS[0];
   return `
-    <div class="section" style="border-left:4px solid ${escapeHtml(color)};">
+    <div class="section" id="room-editor" style="border-left:4px solid ${escapeHtml(color)};">
       <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-bottom:12px;">
         <h2 style="margin:0;">${isNew ? "Neuer Raum" : `Raum bearbeiten: ${escapeHtml(room.name)}`}</h2>
         <div style="display:flex;gap:8px;">
@@ -605,7 +611,7 @@ function renderRoomRulesDrawer(panel) {
   const cat = panel._catalog || {};
   const color = room.color || "#3b82f6";
   return `
-    <div class="section" style="border-left:4px solid ${escapeHtml(color)};">
+    <div class="section" id="room-rules" style="border-left:4px solid ${escapeHtml(color)};">
       <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-bottom:10px;">
         <div style="display:flex;align-items:center;gap:10px;">
           <div class="pill-icon" style="background:${escapeHtml(color)}"><ha-icon icon="${escapeHtml(room.icon)}"></ha-icon></div>
@@ -660,6 +666,7 @@ export function bindRoomsTab(panel) {
       windows: [],
     };
     panel._roomSlotFilters = {};
+    panel._scrollTo = "#room-editor";
     panel._render();
   });
   r.getElementById("btn-room-import")?.addEventListener("click", async () => {
@@ -693,6 +700,7 @@ export function bindRoomsTab(panel) {
       const room = (panel._state.rooms || []).find((x) => x.id === el.dataset.roomEdit);
       panel._editRoom = JSON.parse(JSON.stringify(room));
       panel._roomSlotFilters = {};
+      panel._scrollTo = "#room-editor";
       panel._render();
     })
   );
@@ -707,6 +715,7 @@ export function bindRoomsTab(panel) {
       panel._roomRulesId = rid;
       panel._roomRulesModeId = prof.id;
       panel._roomRulesDraft = JSON.parse(JSON.stringify(prof));
+      panel._scrollTo = "#room-rules";
       panel._render();
     })
   );
@@ -746,6 +755,7 @@ export function bindRoomsTab(panel) {
   // Room-centric mode rules drawer bindings
   if (panel._roomRulesId && panel._roomRulesDraft) {
     r.getElementById("btn-rr-close")?.addEventListener("click", () => {
+      panel._scrollTo = roomCardSelector(panel._roomRulesId);
       panel._roomRulesId = null;
       panel._roomRulesDraft = null;
       panel._render();
@@ -868,6 +878,7 @@ export function bindRoomsTab(panel) {
     })
   );
   r.getElementById("btn-room-cancel")?.addEventListener("click", () => {
+    panel._scrollTo = roomCardSelector(room.id);
     panel._editRoom = null;
     panel._render();
   });
@@ -878,6 +889,7 @@ export function bindRoomsTab(panel) {
     }
     const res = await call({ type: "iqlight/room/save", room }, `Raum „${room.name}“ gespeichert`);
     if (res) {
+      panel._scrollTo = roomCardSelector(res.room?.id || room.id);
       panel._editRoom = null;
       panel._render();
     }
