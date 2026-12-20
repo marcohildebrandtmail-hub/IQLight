@@ -554,6 +554,21 @@ class ModeRoomSettings:
             use_global_window = False
             behavior.window_action = base.window_action
 
+        # Legacy room-level "Keine Bewegung" action: it used to win over the
+        # global value even while the room was on "Global", so changing the global
+        # rule did not reach that room. It now lives in the motion category:
+        # dropped when it matches the global value, otherwise the room keeps it
+        # visibly under "Eigene".
+        legacy_off_action = _optional_choice(raw.get("motion_off_action"), MOTION_OFF_ACTIONS)
+        if legacy_off_action:
+            if not use_global_motion:
+                behavior.motion_off_action = legacy_off_action
+            elif legacy_off_action != base.motion_off_action:
+                use_global_motion = False
+                for key in MOTION_CATEGORY_FIELDS:
+                    setattr(behavior, key, getattr(base, key))
+                behavior.motion_off_action = legacy_off_action
+
         # Time window: stored on room level (independent of Global/Eigene).
         if "motion_time_from" in raw or "motion_time_to" in raw:
             time_from = _optional_hhmm(raw.get("motion_time_from"))
@@ -581,7 +596,7 @@ class ModeRoomSettings:
             activate_scene=_optional_entity(raw.get("activate_scene"), ("scene",)),
             items=[i for i in items if isinstance(i, dict)] if isinstance(items, list) else [],
             motion_scene=_optional_entity(raw.get("motion_scene"), ("scene",)),
-            motion_off_action=_optional_choice(raw.get("motion_off_action"), MOTION_OFF_ACTIONS),
+            motion_off_action=None,
             motion_off_scene=_optional_entity(raw.get("motion_off_scene"), ("scene",)),
             switch_scene=_optional_entity(raw.get("switch_scene"), ("scene",)),
             motion_time_from=time_from,

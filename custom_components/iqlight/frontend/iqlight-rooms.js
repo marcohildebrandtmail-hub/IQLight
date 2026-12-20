@@ -1,4 +1,4 @@
-/* IQLight 0.9.1 · rooms tab and per-mode room rules · zero dependencies */
+/* IQLight 0.9.2 · rooms tab and per-mode room rules · zero dependencies */
 import {
   LIGHT_KIND_META,
   brightnessToPercent,
@@ -8,7 +8,7 @@ import {
   itemSwatchColor,
   percentToBrightness,
   roomKindMeta,
-} from "./iqlight-utils.js?v=0.9.1";
+} from "./iqlight-utils.js?v=0.9.2";
 
 export const SWITCH_ACTIONS = [
   ["ignore", "Nichts tun (Schalter gesperrt)"],
@@ -1633,7 +1633,7 @@ export function renderSingleRoomModeBody(profile, room, cat, openSubPanels = nul
   const gSwitch = categoryFlag(rs, "use_global_switch");
   const gWindow = categoryFlag(rs, "use_global_window");
   const b = effectiveRoomBehavior(defaults, rs);
-  const effOffAction = rs.motion_off_action || b.motion_off_action || "off";
+  const effOffAction = b.motion_off_action || "off";
   const flowOn = rs.motion_scene ? nameOf(cat, rs.motion_scene) : "Lichter an";
   const flowOff =
     effOffAction === "keep"
