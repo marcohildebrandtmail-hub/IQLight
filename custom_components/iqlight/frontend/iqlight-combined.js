@@ -1,9 +1,9 @@
-/* IQLight 0.17.0 · combined CCT lights tab · zero dependencies */
+/* IQLight 0.18.0 · combined CCT lights tab · zero dependencies */
 import {
   brightnessToPercent,
   escapeHtml,
   itemSwatchColor,
-} from "./iqlight-utils.js?v=0.17.0";
+} from "./iqlight-utils.js?v=0.18.0";
 
 const CAL_TEST_KELVINS = [2700, 3500, 4000, 5000, 6500];
 
@@ -272,7 +272,17 @@ export function renderCombinedTab(panel) {
                       <div class="card-title-row">
                         <span class="swatch" style="width:18px;height:18px;background:${live.swatch};"></span>
                         <div>
-                          <div class="card-name">${escapeHtml(cl.name)}</div>
+                          ${
+                            panel._clRename === cl.id
+                              ? `<form class="cl-rename" data-cl-rename-form="${escapeHtml(cl.id)}">
+                                  <input type="text" id="cl-rename-input" value="${escapeHtml(cl.name)}" aria-label="Name der Kombi-Leuchte" maxlength="80" />
+                                  <button type="submit" class="btn btn-sm btn-primary" title="Name speichern"><ha-icon icon="mdi:check"></ha-icon></button>
+                                  <button type="button" class="btn btn-sm" data-cl-rename-cancel title="Abbrechen"><ha-icon icon="mdi:close"></ha-icon></button>
+                                </form>`
+                              : `<div class="card-name cl-name-row">${escapeHtml(cl.name)}
+                                  <button type="button" class="icon-btn cl-rename-btn" data-cl-rename="${escapeHtml(cl.id)}" title="Umbenennen" aria-label="${escapeHtml(cl.name)} umbenennen"><ha-icon icon="mdi:pencil-outline"></ha-icon></button>
+                                </div>`
+                          }
                           <div class="item-meta">${escapeHtml(areaName(cat, cl.area_id))} · <code>${escapeHtml(eid)}</code></div>
                         </div>
                       </div>
@@ -368,6 +378,46 @@ export function bindCombinedTab(panel) {
       return null;
     }
   };
+
+  r.querySelectorAll("[data-cl-rename]").forEach((el) =>
+    el.addEventListener("click", () => {
+      panel._clRename = el.dataset.clRename;
+      panel._render();
+      const input = panel.shadowRoot.getElementById("cl-rename-input");
+      input?.focus();
+      input?.select();
+    })
+  );
+  r.querySelector("[data-cl-rename-cancel]")?.addEventListener("click", () => {
+    panel._clRename = null;
+    panel._render();
+  });
+  r.getElementById("cl-rename-input")?.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") {
+      panel._clRename = null;
+      panel._render();
+    }
+  });
+  r.querySelector("[data-cl-rename-form]")?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const cl = (panel._state?.combined_lights || []).find((x) => x.id === e.currentTarget.dataset.clRenameForm);
+    const name = String(r.getElementById("cl-rename-input")?.value || "").trim();
+    if (!cl) return;
+    if (!name) {
+      panel._showToast("Bitte einen Namen eingeben", true);
+      return;
+    }
+    if (name === cl.name) {
+      panel._clRename = null;
+      panel._render();
+      return;
+    }
+    const res = await call({ type: "iqlight/combined_light/save", light: { ...cl, name }, replace_in_rooms: false }, null);
+    if (res) {
+      panel._clRename = null;
+      panel._showToast(`Umbenannt in „${res.light.name}“`);
+    }
+  });
 
   r.getElementById("cl-replace-top")?.addEventListener("change", (e) => {
     panel._clReplaceInRooms = e.target.checked;

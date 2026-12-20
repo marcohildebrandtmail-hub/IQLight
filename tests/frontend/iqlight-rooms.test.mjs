@@ -499,3 +499,4 @@ test("single switch can get its own colour temperature", () => {
   assert.match(html, /data-mrsw="r\|event\.t1\|kelvin"[^>]*|value="2700"[^>]*data-mrsw="r\|event\.t1\|kelvin"/);
   assert.match(html, /Warmweiß 2700 K/);
 });
+
