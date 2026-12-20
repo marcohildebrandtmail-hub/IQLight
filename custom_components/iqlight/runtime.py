@@ -595,6 +595,8 @@ class IQLightRuntime:
         self.config.profiles[profile.id] = profile
         await self.store.async_save(config=self.config)
         self._refresh_auto_reset_listener()
+        if profile.id == self.active_profile_id:
+            self.rooms.rules_changed()
         self.publish()
         return profile
 
@@ -650,6 +652,8 @@ class IQLightRuntime:
         for prof in updated:
             self.config.profiles[prof.id] = prof
         await self.store.async_save(config=self.config)
+        if self.active_profile_id in targets:
+            self.rooms.rules_changed()
         self.publish()
         return updated
 

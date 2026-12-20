@@ -38,6 +38,8 @@ _IGNORED_EVENT_TYPES = frozenset(
     }
 )
 
+_TIMESTAMP_DOMAINS = frozenset({"event", "button", "input_button"})
+
 CallLater = Callable[[float, Callable[[], Coroutine[Any, Any, None]]], Callable[[], None]]
 
 
@@ -48,9 +50,12 @@ def _state(obj: Any) -> str | None:
 def is_switch_press(entity_id: str, old: Any, new: Any) -> bool:
     """True if a state change of a wall switch / button entity is a real press."""
     old_s, new_s = _state(old), _state(new)
-    if old_s in _INVALID or new_s in _INVALID or old_s == new_s:
-        return False
     domain = entity_id.split(".", 1)[0]
+    # Event / button entities stay "unknown" until their very first press;
+    # that first press is a real one (only "unavailable" means offline).
+    first_press = old_s == "unknown" and domain in _TIMESTAMP_DOMAINS
+    if (old_s in _INVALID and not first_press) or new_s in _INVALID or old_s == new_s:
+        return False
     if domain == "sensor":
         # Zigbee2MQTT style action sensors fall back to "" after each press.
         return new_s not in ("", "None", "none")
@@ -336,7 +341,6 @@ class RoomEngine:
         settings = mode.room_settings(room.id)
         action = (
             (override.off_action if override and override.off_action else None)
-            or settings.motion_off_action
             or behavior.motion_off_action
             or "off"
         )
@@ -494,7 +498,7 @@ class RoomEngine:
                 if new_s == "on" and old_s not in ("on", *_INVALID):
                     await self.async_window_opened(room, entity_id)
                 elif old_s == "on" and new_s != "on":
-                    self._on_change()
+                    await self.async_window_closed(room)
 
     async def async_motion_detected(self, room: Room, sensor: str) -> None:
         if not self.is_enabled(room.id):
@@ -762,6 +766,32 @@ class RoomEngine:
         elif action == "block_motion":
             self._note(room, "Fenster offen → Bewegungsmelder pausiert")
 
+    async def async_window_closed(self, room: Room) -> None:
+        """Window closed while someone is still in the room: switch the light on now.
+
+        Motion sensors stay "on" while people are present, so without this the
+        light would only come on after the sensor clears and triggers again.
+        """
+        if not self.is_enabled(room.id):
+            return
+        mode = self._get_mode()
+        if not self.blocking_windows_open(room, mode):
+            sensor = self._active_motion_sensor(room, mode)
+            if sensor is not None and not self.is_paused(room.id):
+                await self.async_motion_detected(room, sensor)
+                return
+        self._on_change()
+
+    def _active_motion_sensor(self, room: Room, mode: LightProfile) -> str | None:
+        settings = mode.room_settings(room.id)
+        for eid in room.motion_sensors:
+            override = settings.sensor_overrides.get(eid)
+            if override is not None and not override.enabled:
+                continue
+            if self._is_on(eid):
+                return eid
+        return None
+
     # ------------------------------------------------------------- pause/resume
     def pause(self, room: Room, minutes: float) -> None:
         rs = self._rs(room.id)
@@ -799,6 +829,39 @@ class RoomEngine:
             if not self.motion_active(room):
                 self._schedule_off(room, behavior.motion_off_minutes)
         self._note(room, note)
+
+    def rules_changed(self) -> None:
+        """The active mode's rules were edited: running motion timers follow at once.
+
+        A light switched on by motion keeps the off-delay/action it got when it
+        went on. After a change (e.g. in "Globale Vorgaben") the rooms take the
+        new values right away instead of after the next motion.
+        """
+        mode = self._get_mode()
+        for room in self._get_config().ordered_rooms():
+            rs = self.states.get(room.id)
+            if rs is None or not rs.auto_on or not self.is_enabled(room.id):
+                continue
+            behavior = mode.room_behavior(room.id)
+            settings = mode.room_settings(room.id)
+            sensor = self._active_motion_sensor(room, mode)
+            override = settings.sensor_overrides.get(sensor) if sensor else None
+            off_minutes = (
+                override.off_minutes
+                if (override is not None and override.off_minutes is not None)
+                else behavior.motion_off_minutes
+            )
+            off_action, off_scene = self._effective_motion_off(room, mode, override)
+            rs.active_off_minutes = off_minutes
+            rs.active_off_action = off_action
+            rs.active_off_scene = off_scene
+            if rs.off_cancel is None:
+                continue
+            if not behavior.motion_enabled or off_minutes <= 0 or off_action == "keep":
+                self._cancel_off(rs)
+            else:
+                self._schedule_off(room, off_minutes)
+        self._on_change()
 
     def stop(self) -> None:
         self.delivery.stop()

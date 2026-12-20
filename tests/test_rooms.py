@@ -910,7 +910,9 @@ class EngineTests(unittest.TestCase):
         )
         self.assertEqual(prof.room_defaults.motion_off_action, "scene")
         rs = prof.rooms["terrasse"]
-        self.assertEqual(rs.motion_off_action, "scene")
+        # Legacy room-level off action now lives in the motion category.
+        self.assertIsNone(rs.motion_off_action)
+        self.assertEqual(prof.room_behavior("terrasse").motion_off_action, "scene")
         self.assertEqual(rs.motion_off_scene, "scene.gedimmt")
         ov = rs.sensor_overrides["binary_sensor.m"]
         self.assertEqual(ov.off_action, "restore")
@@ -1342,3 +1344,65 @@ class EngineTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class BugfixTests(unittest.TestCase):
+    def test_legacy_room_off_action_does_not_hide_global_change(self) -> None:
+        prof = models.LightProfile.from_dict(
+            {
+                "name": "Alltag",
+                "room_defaults": {"motion_off_action": "off"},
+                "rooms": {
+                    "a": {"motion_off_action": "off"},
+                    "b": {"motion_off_action": "keep"},
+                },
+            }
+        )
+        # Same as global: room stays on Global and follows later global changes.
+        self.assertTrue(prof.rooms["a"].use_global_motion)
+        prof.room_defaults.motion_off_action = "restore"
+        self.assertEqual(prof.room_behavior("a").motion_off_action, "restore")
+        # Different from global: kept, but visibly under "Eigene".
+        self.assertFalse(prof.rooms["b"].use_global_motion)
+        self.assertEqual(prof.room_behavior("b").motion_off_action, "keep")
+
+    def test_window_closed_while_motion_still_on_switches_light(self) -> None:
+        cfg, room = _config_with_room()
+        cfg.profiles["normal"].room_defaults.window_action = "block_motion"
+        h = Harness(cfg)
+
+        async def go():
+            await h.change("binary_sensor.kueche_fenster", "on")
+            await h.change("binary_sensor.kueche_bewegung", "on")
+            self.assertEqual(h.hass.services.calls, [])
+            await h.change("binary_sensor.kueche_fenster", "off")
+            self.assertIn(("light", "turn_on"), h.services())
+            self.assertTrue(h.engine.states[room.id].auto_on)
+
+        run(go())
+
+    def test_first_press_of_new_event_button_counts(self) -> None:
+        old = type("S", (), {"state": "unknown", "attributes": {}})()
+        new = type("S", (), {"state": "2026-12-20T10:00:00", "attributes": {}})()
+        self.assertTrue(room_engine.is_switch_press("event.taster", old, new))
+        self.assertTrue(room_engine.is_switch_press("button.taster", old, new))
+        offline = type("S", (), {"state": "unavailable", "attributes": {}})()
+        self.assertFalse(room_engine.is_switch_press("event.taster", offline, new))
+        self.assertFalse(room_engine.is_switch_press("sensor.aktion", old, new))
+
+    def test_global_change_reaches_running_motion_timer(self) -> None:
+        cfg, room = _config_with_room()
+        mode = cfg.profiles["normal"]
+        mode.room_defaults.motion_off_minutes = 30.0
+        h = Harness(cfg)
+
+        async def go():
+            await h.change("binary_sensor.kueche_bewegung", "on")
+            await h.change("binary_sensor.kueche_bewegung", "off")
+            h.hass.services.calls.clear()
+            mode.room_defaults.motion_off_minutes = 2.0
+            h.engine.rules_changed()
+            await h.clock.advance(3 * 60)
+            self.assertIn(("light", "turn_off"), h.services())
+
+        run(go())
