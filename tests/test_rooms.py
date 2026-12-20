@@ -436,6 +436,32 @@ class ModelTests(unittest.TestCase):
         self.assertNotIn("c", cleared.rooms)
 
 
+    def test_parked_own_values_survive_global_roundtrip(self) -> None:
+        parked_window = {
+            "behavior": {"window_action": "lights_off"},
+            "window_overrides": {"binary_sensor.fenster": {"action": "block_motion"}},
+        }
+        raw = {
+            "use_global_window": True,
+            "use_global_motion": False,
+            "behavior": {"window_action": "normal"},
+            "parked": {
+                "use_global_window": parked_window,
+                # Stale: motion is on "Eigene", so its parked copy is dropped.
+                "use_global_motion": {"behavior": {"motion_off_minutes": 3}},
+                "bogus": {"x": 1},
+            },
+        }
+        rs = room_models.ModeRoomSettings.from_dict(raw)
+        self.assertTrue(rs.use_global_window)
+        self.assertEqual(rs.parked, {"use_global_window": parked_window})
+        again = room_models.ModeRoomSettings.from_dict(rs.to_dict())
+        self.assertEqual(again.parked, {"use_global_window": parked_window})
+        # Parked device rules do not count as live rules, so the category stays Global.
+        self.assertTrue(again.use_global_window)
+        self.assertEqual(again.window_overrides, {})
+
+
 class EngineTests(unittest.TestCase):
     def test_motion_triggers_room_scene_and_turns_off_later(self) -> None:
         cfg, room = _config_with_room()
