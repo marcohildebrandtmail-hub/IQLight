@@ -1,4 +1,4 @@
-/* IQLight 0.5.1 · pure frontend utilities · zero dependencies */
+/* IQLight 0.5.2 · pure frontend utilities · zero dependencies */
 
 export const PRESET_ICONS = [
   "mdi:lightbulb-group",
