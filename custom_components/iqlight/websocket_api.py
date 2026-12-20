@@ -24,6 +24,7 @@ def register(hass: HomeAssistant) -> None:
         ws_get,
         ws_subscribe,
         ws_set_enabled,
+        ws_set_room_enabled,
         ws_catalog,
         ws_preview_capture,
         ws_activate,
@@ -95,6 +96,27 @@ async def ws_set_enabled(
         connection.send_result(msg["id"], {"enabled": rt.enabled, "state": rt.snapshot()})
     except (ValueError, HomeAssistantError) as err:
         connection.send_error(msg["id"], "set_enabled_failed", str(err))
+
+
+@websocket_api.websocket_command(
+    {
+        "type": "iqlight/room/set_enabled",
+        vol.Required("room_id"): str,
+        vol.Required("enabled"): bool,
+    }
+)
+@websocket_api.async_response
+async def ws_set_room_enabled(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict,
+) -> None:
+    try:
+        rt = get_runtime(hass)
+        on = await rt.set_room_enabled(msg["room_id"], bool(msg["enabled"]))
+        connection.send_result(msg["id"], {"enabled": on, "state": rt.snapshot()})
+    except (ValueError, HomeAssistantError) as err:
+        connection.send_error(msg["id"], "set_room_enabled_failed", str(err))
 
 
 @websocket_api.websocket_command({"type": "iqlight/catalog"})

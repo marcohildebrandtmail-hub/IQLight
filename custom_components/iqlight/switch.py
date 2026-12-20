@@ -1,4 +1,4 @@
-"""Switch entities for IQLight master toggle and quick 'Freies Design' toggle."""
+"""Switch entities: IQLight master toggle, per-room switches and 'Freies Design' toggle."""
 
 from __future__ import annotations
 
@@ -6,7 +6,7 @@ from typing import Any
 
 from homeassistant.components.switch import SwitchEntity
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .const import FREE_DESIGN_PROFILE_ID, NORMAL_PROFILE_ID
@@ -20,7 +20,26 @@ async def async_setup_entry(
     async_add_entities: AddEntitiesCallback,
 ) -> None:
     runtime: IQLightRuntime = entry.runtime_data
-    async_add_entities([IQLightMasterSwitch(runtime), IQLightFreeDesignSwitch(runtime)])
+    known: set[str] = set()
+
+    def _new_rooms() -> list[IQLightRoomSwitch]:
+        new = []
+        for room in runtime.config.ordered_rooms():
+            if room.id not in known:
+                known.add(room.id)
+                new.append(IQLightRoomSwitch(runtime, room.id, room.name))
+        return new
+
+    async_add_entities(
+        [IQLightMasterSwitch(runtime), IQLightFreeDesignSwitch(runtime), *_new_rooms()]
+    )
+
+    @callback
+    def _on_update() -> None:
+        if new := _new_rooms():
+            async_add_entities(new)
+
+    entry.async_on_unload(runtime.subscribe(_on_update))
 
 
 class IQLightMasterSwitch(IQLightEntity, SwitchEntity):
@@ -50,6 +69,36 @@ class IQLightMasterSwitch(IQLightEntity, SwitchEntity):
 
     async def async_turn_off(self, **kwargs: Any) -> None:
         await self.runtime.set_enabled(False)
+
+
+class IQLightRoomSwitch(IQLightEntity, SwitchEntity):
+    """Room switch: hands one room to IQLight while the master switch is off.
+
+    With the master switch on every room is controlled, so the room switches are
+    not needed and become unavailable.
+    """
+
+    def __init__(self, runtime: IQLightRuntime, room_id: str, room_name: str) -> None:
+        super().__init__(runtime, f"room_enabled_{room_id}", f"Raumschalter {room_name}")
+        self._room_id = room_id
+
+    @property
+    def available(self) -> bool:
+        return self._room_id in self.runtime.config.rooms and not self.runtime.enabled
+
+    @property
+    def is_on(self) -> bool:
+        return self.runtime.room_switch_on(self._room_id)
+
+    @property
+    def icon(self) -> str:
+        return "mdi:home-lightbulb" if self.is_on else "mdi:home-off-outline"
+
+    async def async_turn_on(self, **kwargs: Any) -> None:
+        await self.runtime.set_room_enabled(self._room_id, True)
+
+    async def async_turn_off(self, **kwargs: Any) -> None:
+        await self.runtime.set_room_enabled(self._room_id, False)
 
 
 class IQLightFreeDesignSwitch(IQLightEntity, SwitchEntity):

@@ -4,11 +4,18 @@ Lokale Home-Assistant-Integration für **Lichtprofile, Live-Snapshots und Automa
 
 > **Wichtig:** IQLight greift nach der Installation **nicht** in bestehende Home-Assistant-Automatisierungen ein. Alles läuft vollständig lokal und opt-in.
 
-## Funktionen (v0.4.0)
+## Funktionen (v0.5.0)
 
 ### Hauptschalter (An / Aus)
 
 Mit dem **Hauptschalter** (oben im IQLight-Panel, auf der Lovelace-Karte und als `switch.iqlight_hauptschalter` in Home Assistant) schaltest du IQLight komplett **AN** oder **AUS** – perfekt, um erst alles in Ruhe zu konfigurieren, zwischendurch zu testen und bei Bedarf sofort wieder stillzulegen. Wenn der Hauptschalter **AUS** ist, werden keine Bewegungsmelder, Lichtschalter, Fenster oder Modi automatisch ausgeführt und keine externen Automatisierungen gesperrt; der Einzel-Raum-„Live testen“-Button bleibt verfügbar.
+
+### Raumschalter (Umbauphase)
+
+Zu jedem Raum gibt es einen **Raumschalter** (im Panel unter dem Hauptschalter-Hinweis und an jeder Raum-Karte, auf der Lovelace-Karte und als `switch.iqlight_raumschalter_<raum>`).
+
+- **Hauptschalter AN:** IQLight steuert alle Räume, die Raumschalter verschwinden (die HA-Entitäten sind dann „nicht verfügbar“).
+- **Hauptschalter AUS:** Jeder Raumschalter wirkt einzeln. Räume mit Raumschalter **AN** reagieren auf Bewegungsmelder, Lichtschalter und Fenster nach dem aktiven Modus, alle anderen bleiben bei deinen alten Automationen. So stellst du Raum für Raum um. Modi wechseln geht nur mit Hauptschalter AN.
 
 ### Modi statt hunderter Automationen
 
@@ -62,6 +69,7 @@ Im Tab **Räume** bekommt jeder Raum einen eigenen farbig markierten Kasten mit:
 | `sensor.iqlight_aktives_profil` | Zeigt das aktive Profil mit Attributen (`profile_id`, `locked_areas`, `item_count`, `undo_available`) |
 | `sensor.iqlight_raum_<raum>` | Pro Raum: *Bewegungsmelder aktiv*, *Pausiert*, *Fenster offen* oder *Modus-Licht*, mit letztem Ereignis als Attribut |
 | `switch.iqlight_hauptschalter` | Hauptschalter (AN/AUS): pausiert alle Reaktionen & Sperren, während du konfigurierst oder pausierst |
+| `switch.iqlight_raumschalter_<raum>` | Raumschalter pro Raum: nur bei Hauptschalter AUS verfügbar, schaltet IQLight für diesen einen Raum an |
 | `switch.iqlight_freies_design` | 1-Klick-Schalter für *Freies Design* (Automatik sperren ohne Lichtwechsel) |
 
 ## Installation über HACS
