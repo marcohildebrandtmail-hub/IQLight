@@ -316,6 +316,16 @@ class RoomBehavior:
         )
 
 
+MOTION_CATEGORY_FIELDS = (
+    "motion_enabled",
+    "motion_off_minutes",
+    "motion_off_action",
+    "motion_time_from",
+    "motion_time_to",
+)
+SWITCH_CATEGORY_FIELDS = ("switch_action", "switch_brightness_pct", "switch_pause_minutes")
+
+
 @dataclass
 class SensorOverride:
     """Per motion sensor tweak inside a mode/room: switch it off or tune its rules."""
@@ -327,6 +337,17 @@ class SensorOverride:
     off_scene: str | None = None
     max_lux: float | None = None
     only_when_dark: bool | None = None
+
+    def is_active(self, room_scene: str | None = None) -> bool:
+        return bool(
+            not self.enabled
+            or (self.scene and self.scene != room_scene)
+            or self.off_minutes is not None
+            or self.off_action is not None
+            or self.off_scene is not None
+            or self.max_lux is not None
+            or self.only_when_dark is not None
+        )
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -363,6 +384,15 @@ class SwitchOverride:
     scene: str | None = None
     brightness_pct: int | None = None
     pause_minutes: float | None = None
+
+    def is_active(self) -> bool:
+        return bool(
+            not self.enabled
+            or self.action
+            or self.scene
+            or self.brightness_pct is not None
+            or self.pause_minutes is not None
+        )
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -420,6 +450,9 @@ class ModeRoomSettings:
     motion_off_action: str | None = None
     motion_off_scene: str | None = None
     switch_scene: str | None = None
+    # Room time window for motion; works with "Global" and "Eigene" alike.
+    motion_time_from: str | None = None
+    motion_time_to: str | None = None
     sensor_overrides: dict[str, SensorOverride] = field(default_factory=dict)
     switch_overrides: dict[str, SwitchOverride] = field(default_factory=dict)
     window_overrides: dict[str, WindowOverride] = field(default_factory=dict)
@@ -455,6 +488,8 @@ class ModeRoomSettings:
             "motion_off_action": self.motion_off_action,
             "motion_off_scene": self.motion_off_scene,
             "switch_scene": self.switch_scene,
+            "motion_time_from": self.motion_time_from,
+            "motion_time_to": self.motion_time_to,
             "sensor_overrides": {k: v.to_dict() for k, v in self.sensor_overrides.items()},
             "switch_overrides": {k: v.to_dict() for k, v in self.switch_overrides.items()},
             "window_overrides": {k: v.to_dict() for k, v in self.window_overrides.items()},
@@ -498,6 +533,38 @@ class ModeRoomSettings:
         use_global_window = (
             bool(raw["use_global_window"]) if "use_global_window" in raw else legacy_default
         )
+        behavior = RoomBehavior.from_dict(raw.get("behavior"), defaults)
+        base = defaults or RoomBehavior()
+
+        # Device rules only exist under "Eigene": a category that is still on
+        # "Global" but carries device rules (older versions allowed that) is
+        # switched to "Eigene" with the global values, so nothing changes.
+        if use_global_motion and any(
+            o.is_active(_optional_entity(raw.get("motion_scene"), ("scene",)))
+            for o in overrides.values()
+        ):
+            use_global_motion = False
+            for key in MOTION_CATEGORY_FIELDS:
+                setattr(behavior, key, getattr(base, key))
+        if use_global_switch and any(o.is_active() for o in sw_overrides.values()):
+            use_global_switch = False
+            for key in SWITCH_CATEGORY_FIELDS:
+                setattr(behavior, key, getattr(base, key))
+        if use_global_window and any(o.action for o in win_overrides.values()):
+            use_global_window = False
+            behavior.window_action = base.window_action
+
+        # Time window: stored on room level (independent of Global/Eigene).
+        if "motion_time_from" in raw or "motion_time_to" in raw:
+            time_from = _optional_hhmm(raw.get("motion_time_from"))
+            time_to = _optional_hhmm(raw.get("motion_time_to"))
+        elif not use_global_motion and behavior.motion_time_from and behavior.motion_time_to:
+            time_from, time_to = behavior.motion_time_from, behavior.motion_time_to
+        else:
+            time_from = time_to = None
+        if not (time_from and time_to):
+            time_from = time_to = None
+
         return cls(
             use_defaults=(
                 use_global_motion
@@ -509,7 +576,7 @@ class ModeRoomSettings:
             use_global_brightness=use_global_brightness,
             use_global_switch=use_global_switch,
             use_global_window=use_global_window,
-            behavior=RoomBehavior.from_dict(raw.get("behavior"), defaults),
+            behavior=behavior,
             on_activate=_choice(raw.get("on_activate"), ACTIVATE_ACTIONS, "keep"),
             activate_scene=_optional_entity(raw.get("activate_scene"), ("scene",)),
             items=[i for i in items if isinstance(i, dict)] if isinstance(items, list) else [],
@@ -517,6 +584,8 @@ class ModeRoomSettings:
             motion_off_action=_optional_choice(raw.get("motion_off_action"), MOTION_OFF_ACTIONS),
             motion_off_scene=_optional_entity(raw.get("motion_off_scene"), ("scene",)),
             switch_scene=_optional_entity(raw.get("switch_scene"), ("scene",)),
+            motion_time_from=time_from,
+            motion_time_to=time_to,
             sensor_overrides=overrides,
             switch_overrides=sw_overrides,
             window_overrides=win_overrides,

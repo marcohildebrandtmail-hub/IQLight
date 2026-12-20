@@ -323,6 +323,95 @@ class ModelTests(unittest.TestCase):
         self.assertEqual(again.to_dict(), prof.to_dict())
 
 
+    def test_global_with_device_rules_becomes_own(self) -> None:
+        prof = models.LightProfile.from_dict(
+            {
+                "id": "normal",
+                "name": "Natürliches Licht",
+                "room_defaults": {"switch_action": "bright", "switch_pause_minutes": 10},
+                "rooms": {
+                    "sophie": {
+                        "use_global_switch": True,
+                        "behavior": {"switch_action": "ignore"},
+                        "switch_overrides": {"event.t4": {"action": "off"}},
+                    }
+                },
+            }
+        )
+        rs = prof.rooms["sophie"]
+        self.assertFalse(rs.use_global_switch)
+        self.assertTrue(rs.use_global_motion)
+        # Same effective rule as before: the global values were copied.
+        self.assertEqual(prof.room_behavior("sophie").switch_action, "bright")
+        self.assertEqual(prof.room_behavior("sophie").switch_pause_minutes, 10)
+        self.assertEqual(rs.switch_overrides["event.t4"].action, "off")
+
+    def test_room_time_window_independent_of_global(self) -> None:
+        prof = models.LightProfile.from_dict(
+            {
+                "id": "normal",
+                "name": "N",
+                "room_defaults": {"motion_time_from": "06:00", "motion_time_to": "22:00"},
+                "rooms": {
+                    "a": {"motion_time_from": "20:00", "motion_time_to": "07:00"},
+                    "b": {},
+                    "c": {
+                        "use_global_motion": False,
+                        "behavior": {"motion_time_from": "18:00", "motion_time_to": "23:00"},
+                    },
+                    "d": {"motion_time_from": "20:00"},
+                },
+            }
+        )
+        a = prof.room_behavior("a")
+        self.assertEqual((a.motion_time_from, a.motion_time_to), ("20:00", "07:00"))
+        self.assertEqual(prof.room_behavior("b").motion_time_from, "06:00")
+        # Legacy own window moves to room level.
+        self.assertEqual(prof.rooms["c"].motion_time_from, "18:00")
+        self.assertEqual(prof.room_behavior("c").motion_time_to, "23:00")
+        # Half a window is ignored.
+        self.assertIsNone(prof.rooms["d"].motion_time_from)
+        again = models.LightProfile.from_dict(prof.to_dict())
+        self.assertEqual(again.rooms["a"].to_dict(), prof.rooms["a"].to_dict())
+
+    def test_copy_mode_rules(self) -> None:
+        src = models.LightProfile.from_dict(
+            {
+                "id": "normal",
+                "name": "N",
+                "room_defaults": {"switch_action": "toggle"},
+                "rooms": {
+                    "a": {"use_global_motion": False, "motion_scene": "scene.a"},
+                    "b": {"motion_scene": "scene.b"},
+                },
+            }
+        )
+        tgt = models.LightProfile.from_dict(
+            {
+                "id": "x",
+                "name": "X",
+                "items": [{"entity_id": "light.x", "state": "on"}],
+                "rooms": {"a": {"motion_scene": "scene.old"}, "c": {"motion_scene": "scene.c"}},
+            }
+        )
+        one = models.copy_mode_rules(src, tgt, ["a"])
+        self.assertEqual(one.rooms["a"].motion_scene, "scene.a")
+        self.assertFalse(one.rooms["a"].use_global_motion)
+        self.assertNotIn("b", one.rooms)
+        self.assertEqual(one.rooms["c"].motion_scene, "scene.c")
+        self.assertEqual(one.room_defaults.switch_action, tgt.room_defaults.switch_action)
+        self.assertEqual(one.name, "X")
+        self.assertEqual(len(one.items), 1)
+
+        everything = models.copy_mode_rules(src, tgt, None, include_defaults=True)
+        self.assertEqual(everything.rooms["b"].motion_scene, "scene.b")
+        self.assertEqual(everything.room_defaults.switch_action, "toggle")
+        self.assertNotIn("c", everything.rooms)
+        # Rooms without rules in the source are removed by a room-scoped copy.
+        cleared = models.copy_mode_rules(src, tgt, ["c"])
+        self.assertNotIn("c", cleared.rooms)
+
+
 class EngineTests(unittest.TestCase):
     def test_motion_triggers_room_scene_and_turns_off_later(self) -> None:
         cfg, room = _config_with_room()
