@@ -14,7 +14,7 @@ import {
 import { bindModeRooms, bindRoomsTab, renderModeRooms, renderRoomsTab } from "./iqlight-rooms.js?v=0.9.0";
 
 const FRONTEND_VERSION = "0.9.0";
-const PANEL_TAG = "iqlight-panel-0-8-1";
+const PANEL_TAG = "iqlight-panel-0-9-0";
 
 const PANEL_CSS = `
 :host {
