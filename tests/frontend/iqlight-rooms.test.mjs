@@ -16,6 +16,7 @@ import {
   renderGlobalDefaultsForm,
   roomLuxSensors,
   kelvinLabel,
+  renderModeTargets,
   renderSingleRoomModeBody,
   slotOptions,
 } from "../../custom_components/iqlight/frontend/iqlight-rooms.js";
@@ -544,3 +545,25 @@ type: action
   assert.ok(onlyEntities.every((e) => e.kind !== "device_trigger"));
 });
 
+
+test("Leuchtenzuordnung je Modus: Raum-Standard und eigene Auswahl", () => {
+  const room = {
+    id: "hwr",
+    lights: ["light.a", "light.b"],
+    switches: ["event.t1"],
+    motion_sensors: [],
+    switch_targets: { "event.t1": ["light.a"] },
+  };
+  const closed = renderModeTargets(room, {}, {});
+  assert.match(closed, /wie im Raum \(alle Modi\)/);
+  assert.match(closed, /light\.a|→/);
+  const open = new Set(["targets:hwr:open"]);
+  const inherited = renderModeTargets(room, {}, {}, open);
+  assert.match(inherited, /data-mrt="hwr\|switch_targets\|event\.t1\|" aria-pressed="true"/);
+  const own = renderModeTargets(room, { switch_targets: { "event.t1": ["light.b"] } }, {}, open);
+  assert.match(own, /in diesem Modus angepasst/);
+  assert.match(own, /data-mrt="hwr\|switch_targets\|event\.t1\|light\.b"\s+aria-pressed="true"/);
+  assert.match(own, /data-mrt="hwr\|switch_targets\|event\.t1\|" aria-pressed="false"/);
+  const all = renderModeTargets(room, { switch_targets: { "event.t1": "all" } }, {}, open);
+  assert.match(all, /data-mrt="hwr\|switch_targets\|event\.t1\|\*" aria-pressed="true"/);
+});

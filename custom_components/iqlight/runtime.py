@@ -1075,6 +1075,14 @@ class IQLightRuntime:
             out.add(cl.cold_entity_id)
         return out
 
+    def _replace_mode_target_lights(
+        self, room_id: str, old: set[str], new: str | None = None
+    ) -> None:
+        for profile in self.config.profiles.values():
+            settings = profile.rooms.get(room_id)
+            if settings is not None:
+                settings.replace_lights(old, new)
+
     def _sync_combined_in_rooms(self, cl: CombinedLight, eid: str) -> list[str]:
         updated: list[str] = []
         replaced_anywhere = False
@@ -1083,6 +1091,9 @@ class IQLightRuntime:
                 replaced_anywhere = True
                 self.rooms.reset_room(room.id)
                 room.replace_lights({cl.warm_entity_id, cl.cold_entity_id}, eid)
+                self._replace_mode_target_lights(
+                    room.id, {cl.warm_entity_id, cl.cold_entity_id}, eid
+                )
                 updated.append(room.id)
         if not replaced_anywhere and cl.area_id:
             matching_rooms = [
@@ -1175,6 +1186,7 @@ class IQLightRuntime:
             if eid in room.lights:
                 self.rooms.reset_room(room.id)
                 room.replace_lights({eid})
+                self._replace_mode_target_lights(room.id, {eid})
         await self.store.async_save(config=self.config)
         self._refresh_room_listener()
         self.publish()

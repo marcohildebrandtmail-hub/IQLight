@@ -136,6 +136,11 @@ class RoomEngine:
         handle = self.hass.loop.call_later(delay, lambda: self.hass.async_create_task(factory()))
         return handle.cancel
 
+    def _eff(self, room: Room, mode: LightProfile | None = None) -> Room:
+        """The room with the light assignment of `mode` (default: the active mode)."""
+        mode = mode or self._get_mode()
+        return room.with_mode_targets(mode.rooms.get(room.id))
+
     def _rs(self, room_id: str) -> RoomRuntimeState:
         return self.states.setdefault(room_id, RoomRuntimeState())
 
@@ -235,6 +240,7 @@ class RoomEngine:
 
     def _pause_status(self, room: Room) -> tuple[float | None, bool]:
         """Full pause ends when the first controlled light becomes available again."""
+        room = self._eff(room)
         controls = [
             self._scope(g) for g in room.control_groups() if g.motion_sensors or not g.has_targets
         ]
@@ -248,6 +254,8 @@ class RoomEngine:
 
     def is_paused(self, room_id: str) -> bool:
         room = self._get_config().rooms.get(room_id)
+        if room:
+            room = self._eff(room)
         if room and room.has_targets:
             return self._pause_status(room)[0] is not None
         rs = self.states.get(room_id)
@@ -267,7 +275,8 @@ class RoomEngine:
     def rooms_for(self, entity_id: str) -> list[tuple[Room, str]]:
         """Rooms an entity belongs to, with its role there."""
         found: list[tuple[Room, str]] = []
-        for room in self._get_config().rooms.values():
+        for raw_room in self._get_config().rooms.values():
+            room = self._eff(raw_room)
             if entity_id in room.motion_sensors:
                 found.append((room, "motion"))
             if entity_id in room.switches:
@@ -594,7 +603,9 @@ class RoomEngine:
             return total
         outcomes = await asyncio.gather(
             *(
-                self._apply_mode_light(room, mode.room_settings(room.id), transition)
+                self._apply_mode_light(
+                    self._eff(room, mode), mode.room_settings(room.id), transition
+                )
                 for room in rooms
             )
         )
@@ -608,6 +619,7 @@ class RoomEngine:
         self, room: Room, settings: ModeRoomSettings, transition: float = 1.0
     ) -> ExecutionResult:
         """Live-test one room's 'on activate' light setting without changing the active mode."""
+        room = room.with_mode_targets(settings)
         desc, res = await self._apply_mode_light(room, settings, transition)
         if desc:
             self._note(room, f"Vorschau: {desc}")
@@ -628,7 +640,7 @@ class RoomEngine:
         for room in rooms:
             settings = mode.room_settings(room.id)
             if apply_lights and settings.on_activate in ("scene", "items"):
-                for group in room.control_groups():
+                for group in self._eff(room, mode).control_groups():
                     self._control(group).mode_on = True
             elif settings.on_activate == "keep":
                 # Lights left on by the previous mode (e.g. party → Natürliches Licht)
@@ -638,7 +650,7 @@ class RoomEngine:
         return total
 
     def adopt_leftover_light(self, room: Room, mode: LightProfile) -> None:
-        for group in room.control_groups():
+        for group in self._eff(room, mode).control_groups():
             self._adopt_group(group, mode)
 
     def _adopt_group(self, room: Room, mode: LightProfile) -> None:
@@ -687,6 +699,7 @@ class RoomEngine:
                     await self.async_window_closed(room)
 
     async def async_motion_detected(self, room: Room, sensor: str) -> None:
+        room = self._eff(room)
         groups = room.control_groups()
         ready = []
         for group in groups:
@@ -821,7 +834,7 @@ class RoomEngine:
         return None
 
     async def async_motion_cleared(self, room: Room, sensor: str | None = None) -> None:
-        for group in room.control_groups():
+        for group in self._eff(room).control_groups():
             if sensor is None or sensor in group.motion_sensors:
                 self._motion_cleared(group)
 
@@ -895,6 +908,7 @@ class RoomEngine:
         rs.off_at = self._now() + minutes * 60.0
 
     async def async_switch_pressed(self, room: Room, switch: str) -> None:
+        room = self._eff(room)
         if not self.is_enabled(room.id):
             return
         mode = self._get_mode()
@@ -992,6 +1006,7 @@ class RoomEngine:
                     self._pause_group(group, pause_min)
 
     async def async_window_opened(self, room: Room, window: str) -> None:
+        room = self._eff(room)
         if not self.is_enabled(room.id):
             return
         action = self.window_action_for(room, window)
@@ -1019,6 +1034,7 @@ class RoomEngine:
         if not self.is_enabled(room.id):
             return
         mode = self._get_mode()
+        room = self._eff(room, mode)
         if not self.blocking_windows_open(room, mode):
             sensors = dict.fromkeys(
                 self._active_motion_sensor(group, mode) for group in room.control_groups()
@@ -1233,7 +1249,8 @@ class RoomEngine:
             return
         fade = plan.transition_seconds if transition is None else transition
         mode = self._get_mode()
-        for room in self._get_config().ordered_rooms():
+        for raw_room in self._get_config().ordered_rooms():
+            room = self._eff(raw_room, mode)
             if not self.is_enabled(room.id) or not mode.room_behavior(room.id).motion_daylight:
                 continue
             settings = mode.room_settings(room.id)
@@ -1281,6 +1298,7 @@ class RoomEngine:
 
     # ------------------------------------------------------------- pause/resume
     def pause(self, room: Room, minutes: float) -> None:
+        room = self._eff(room)
         for group in room.control_groups():
             if group.motion_sensors or not group.has_targets:
                 self._pause_group(group, minutes)
@@ -1301,7 +1319,7 @@ class RoomEngine:
         self._on_change()
 
     async def async_resume(self, room: Room, note: str = "Bewegungsmelder wieder aktiv") -> None:
-        for group in room.control_groups():
+        for group in self._eff(room).control_groups():
             if not group.has_targets or self._control(group).paused_until is not None:
                 self._resume_group(group)
         self._note(room, note)
@@ -1323,7 +1341,11 @@ class RoomEngine:
         new values right away instead of after the next motion.
         """
         mode = self._get_mode()
-        groups = (g for r in self._get_config().ordered_rooms() for g in r.control_groups())
+        groups = (
+            g
+            for r in self._get_config().ordered_rooms()
+            for g in self._eff(r, mode).control_groups()
+        )
         for room in groups:
             rs = self.states.get(self._scope(room))
             if rs is None or not rs.auto_on or not self.is_enabled(room.id):
@@ -1377,6 +1399,7 @@ class RoomEngine:
 
     # ------------------------------------------------------------------- status
     def room_status(self, room: Room) -> dict[str, Any]:
+        room = self._eff(room)
         mode = self._get_mode()
         behavior = mode.room_behavior(room.id)
         rs = self._rs(room.id)

@@ -1,4 +1,4 @@
-/* IQLight 0.22.2 · rooms tab and per-mode room rules · zero dependencies */
+/* IQLight 0.23.0 · rooms tab and per-mode room rules · zero dependencies */
 import {
   LIGHT_KIND_META,
   brightnessToPercent,
@@ -8,8 +8,8 @@ import {
   itemSwatchColor,
   percentToBrightness,
   roomKindMeta,
-} from "./iqlight-utils.js?v=0.22.2";
-import { formatCalibrationBadge } from "./iqlight-combined.js?v=0.22.2";
+} from "./iqlight-utils.js?v=0.23.0";
+import { formatCalibrationBadge } from "./iqlight-combined.js?v=0.23.0";
 
 const ROOM_CAL_KELVINS = [2700, 3500, 4000, 5000, 6500];
 
@@ -528,6 +528,8 @@ export function emptyRoomSettings(defaults) {
     window_overrides: {},
     daylight_scale: 100,
     daylight_phases: {},
+    motion_targets: {},
+    switch_targets: {},
   };
 }
 
@@ -1093,20 +1095,73 @@ function targetLights(room) {
   );
 }
 
-function targetSummary(room, cat) {
+// Leuchtenzuordnung je Modus: per input "Wie im Raum" (key missing), "all" or a list.
+function modeTargetSelection(room, rs, key, id) {
+  const own = rs?.[key]?.[id];
+  if (own === undefined) return { own: false, selected: room[key]?.[id] };
+  return { own: true, selected: own === "all" ? undefined : own };
+}
+
+export function renderModeTargets(room, rs, cat, openSubPanels = null) {
   const lights = targetLights(room);
-  const rows = TARGET_INPUTS.flatMap(([slot, key, , icon]) =>
-    (room[slot] || []).filter((id) => room[key]?.[id]).map((id) => {
-      const names = lights.filter((e) => room[key][id].includes(e)).map((e) => nameOf(cat, e));
+  if (!lights.length || !TARGET_INPUTS.some(([slot]) => room[slot]?.length)) return "";
+  const names = (selected) => {
+    if (!selected) return "Alle im Raum";
+    const picked = lights.filter((e) => selected.includes(e)).map((e) => nameOf(cat, e));
+    return picked.join(", ") || "Keine Leuchte";
+  };
+  const ownCount = TARGET_INPUTS.reduce(
+    (n, [slot, key]) => n + (room[slot] || []).filter((id) => rs?.[key]?.[id] !== undefined).length,
+    0
+  );
+  const key = `targets:${room.id}`;
+  const isOpen = isSubPanelOpen(openSubPanels, key, false);
+  const summary = TARGET_INPUTS.flatMap(([slot, tkey, , icon]) =>
+    (room[slot] || []).filter((id) => room[tkey]?.[id] || rs?.[tkey]?.[id] !== undefined).map((id) => {
+      const { own, selected } = modeTargetSelection(room, rs, tkey, id);
       return `<div><ha-icon icon="${icon}"></ha-icon> <b>${escapeHtml(nameOf(cat, id))}</b>
-        → ${escapeHtml(names.join(", ") || "Keine Leuchte")}</div>`;
+        → ${escapeHtml(names(selected))}${own ? ` <span class="badge badge-info">nur in diesem Modus</span>` : ""}</div>`;
     })
   );
-  return rows.length ? `<div class="target-summary">
-    <strong>Leuchtenzuordnung · alle Modi</strong>
-    ${rows.join("")}
-    <span class="item-meta">Ändern unter Räume → ⋯ → Bearbeiten.</span>
-  </div>` : "";
+  const rows = TARGET_INPUTS.map(([slot, tkey, label, icon]) => {
+    if (!room[slot]?.length) return "";
+    return `<h4><ha-icon icon="${icon}"></ha-icon> ${label}</h4>
+      ${room[slot].map((id) => {
+        const { own, selected } = modeTargetSelection(room, rs, tkey, id);
+        const source = escapeHtml(nameOf(cat, id));
+        const ref = `${escapeHtml(room.id)}|${tkey}|${escapeHtml(id)}`;
+        const count = lights.filter((e) => selected?.includes(e)).length;
+        return `<div class="target-row" role="group" aria-label="${source}">
+          <div class="target-source" title="${escapeHtml(id)}">${source}
+            <span class="item-meta">${own ? targetCount(selected, count, lights.length) : `Wie im Raum: ${escapeHtml(names(room[tkey]?.[id]))}`}</span>
+          </div>
+          <div class="chips">
+            <button type="button" class="target-choice" data-mrt="${ref}|" aria-pressed="${!own}">
+              <ha-icon icon="mdi:home-outline"></ha-icon> Wie im Raum
+            </button>
+            <button type="button" class="target-choice" data-mrt="${ref}|*" aria-pressed="${own && !selected}">
+              <ha-icon icon="mdi:lightbulb-group-outline"></ha-icon> Alle im Raum
+            </button>
+            ${lights.map((eid) => `<button type="button" class="target-choice" data-mrt="${ref}|${escapeHtml(eid)}"
+                aria-pressed="${own && !!selected?.includes(eid)}" title="${escapeHtml(eid)}">
+                <ha-icon icon="mdi:check"></ha-icon><ha-icon icon="mdi:plus"></ha-icon>
+                ${escapeHtml(nameOf(cat, eid))}
+              </button>`).join("")}
+          </div>
+        </div>`;
+      }).join("")}`;
+  }).join("");
+  return `<div class="target-summary targets mode-targets">
+    <button type="button" class="subpanel-toggle" data-subpanel="${escapeHtml(key)}" data-default-open="0">
+      <span><strong>Leuchtenzuordnung</strong> · ${ownCount ? "in diesem Modus angepasst" : "wie im Raum (alle Modi)"}</span>
+      ${ownCount ? `<span class="badge badge-info">${ownCount} abweichend</span>` : ""}
+      <span style="margin-left:auto;">${isOpen ? "▴" : "▾"}</span>
+    </button>
+    ${isOpen
+      ? `<p class="item-meta">Grundeinstellung kommt aus Räume → ⋯ → Bearbeiten und gilt für alle Modi.
+          Hier kannst du sie nur für diesen Modus pro Melder oder Taste ändern. „Wie im Raum“ nimmt wieder die Grundeinstellung.</p>${rows}`
+      : summary.join("")}
+  </div>`;
 }
 
 function renderTargets(room, cat) {
@@ -1115,7 +1170,7 @@ function renderTargets(room, cat) {
   return `
     <section class="targets">
       <h3>Leuchten zuweisen</h3>
-      <p>Wähle pro Melder und Taste eine oder mehrere Leuchten. Die Auswahl gilt für alle Modi.
+      <p>Wähle pro Melder und Taste eine oder mehrere Leuchten. Das ist die Grundeinstellung für alle Modi; in einem Modus kannst du sie unter „Leuchtenzuordnung“ abweichend einstellen.
         „Alle im Raum“ schließt auch später hinzugefügte Leuchten ein.</p>
       ${TARGET_INPUTS.map(([slot, key, label, icon]) => {
         if (!room[slot]?.length) return "";
@@ -2745,7 +2800,7 @@ export function renderSingleRoomModeBody(profile, room, cat, openSubPanels = nul
   }
 
   return `
-    ${targetSummary(room, cat)}
+    ${renderModeTargets(room, rs, cat, openSubPanels)}
     ${
       powerList.length
         ? `<div class="power-note">
@@ -3502,6 +3557,29 @@ function bindSingleRoomModeEvents(panel, p, { onDirty = null, root = null } = {}
       panel._openSubPanels.delete(`${key}:open`);
       panel._openSubPanels.delete(`${key}:closed`);
       panel._openSubPanels.add(`${key}:${currentlyOpen ? "closed" : "open"}`);
+      panel._render();
+    })
+  );
+  r.querySelectorAll("[data-mrt]").forEach((el) =>
+    el.addEventListener("click", () => {
+      const [rid, key, source, target] = el.dataset.mrt.split("|");
+      const room = (panel._state?.rooms || []).find((x) => x.id === rid);
+      if (!room) return;
+      const rs = settingsFor(rid);
+      const map = (rs[key] = { ...(rs[key] || {}) });
+      if (!target) {
+        delete map[source];
+      } else if (target === "*") {
+        map[source] = "all";
+      } else {
+        const { selected } = modeTargetSelection(room, rs, key, source);
+        const lights = targetLights(room);
+        const ids = new Set(selected || lights);
+        if (ids.has(target)) ids.delete(target);
+        else ids.add(target);
+        map[source] = lights.filter((eid) => ids.has(eid));
+      }
+      markDirty();
       panel._render();
     })
   );

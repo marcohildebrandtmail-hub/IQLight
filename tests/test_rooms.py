@@ -666,6 +666,54 @@ class EngineTests(unittest.TestCase):
 
         run(go())
 
+    def test_mode_targets_override_room_assignment(self) -> None:
+        """Leuchtenzuordnung je Modus: room default, own list or whole room per mode."""
+        cfg, room = _config_with_room(switch_targets={"event.kueche_taster": ["light.kueche"]})
+        cfg.profiles["normal"].room_defaults.switch_action = "toggle"
+        h = Harness(cfg)
+
+        async def go():
+            await h.change("event.kueche_taster", "t1")
+            self.assertEqual(h.hass.states.get("light.kueche").state, "on")
+            self.assertEqual(h.hass.states.get("switch.kueche_led").state, "off")
+            h.clock.t += 5
+            await h.change("event.kueche_taster", "t2")
+
+            settings = cfg.profiles["normal"].room_settings(room.id)
+            settings.switch_targets = {"event.kueche_taster": ["switch.kueche_led"]}
+            cfg.profiles["normal"].rooms[room.id] = settings
+            h.clock.t += 5
+            await h.change("event.kueche_taster", "t3")
+            self.assertEqual(h.hass.states.get("light.kueche").state, "off")
+            self.assertEqual(h.hass.states.get("switch.kueche_led").state, "on")
+            h.clock.t += 5
+            await h.change("event.kueche_taster", "t4")
+
+            settings.switch_targets = {"event.kueche_taster": "all"}
+            h.clock.t += 5
+            await h.change("event.kueche_taster", "t5")
+            self.assertEqual(h.hass.states.get("light.kueche").state, "on")
+            self.assertEqual(h.hass.states.get("switch.kueche_led").state, "on")
+
+        run(go())
+
+    def test_mode_targets_roundtrip_and_validation(self) -> None:
+        raw = {
+            "switch_targets": {
+                "event.kueche_taster": ["light.kueche", "select.x"],
+                "light.not_a_switch": ["light.kueche"],
+            },
+            "motion_targets": {"binary_sensor.kueche_bewegung": "all"},
+        }
+        rs = room_models.ModeRoomSettings.from_dict(raw)
+        self.assertEqual(rs.switch_targets, {"event.kueche_taster": ["light.kueche"]})
+        self.assertEqual(rs.motion_targets, {"binary_sensor.kueche_bewegung": "all"})
+        again = room_models.ModeRoomSettings.from_dict(rs.to_dict())
+        self.assertEqual(again.switch_targets, rs.switch_targets)
+        self.assertEqual(again.motion_targets, rs.motion_targets)
+        rs.replace_lights({"light.kueche"}, "light.kombi")
+        self.assertEqual(rs.switch_targets, {"event.kueche_taster": ["light.kombi"]})
+
     def test_window_blocks_motion_or_turns_off(self) -> None:
         cfg, room = _config_with_room()
         cfg.profiles["normal"].room_defaults.window_action = "block_motion"
