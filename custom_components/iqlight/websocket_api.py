@@ -43,6 +43,9 @@ def register(hass: HomeAssistant) -> None:
         ws_save_combined_light,
         ws_adopt_combined_lights,
         ws_delete_combined_light,
+        ws_save_calibration,
+        ws_preview_calibration,
+        ws_test_room_kelvin,
     ):
         websocket_api.async_register_command(hass, handler)
 
@@ -578,3 +581,93 @@ async def ws_delete_combined_light(
         connection.send_result(msg["id"], {"state": rt.snapshot()})
     except (ValueError, HomeAssistantError) as err:
         connection.send_error(msg["id"], "combined_delete_failed", str(err))
+
+
+@websocket_api.websocket_command(
+    {
+        "type": "iqlight/calibration/save",
+        vol.Required("entity_id"): str,
+        vol.Required("kelvin_offset"): vol.Coerce(int),
+        vol.Required("brightness_scale"): vol.Coerce(int),
+    }
+)
+@websocket_api.require_admin
+@websocket_api.async_response
+async def ws_save_calibration(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict,
+) -> None:
+    try:
+        rt = get_runtime(hass)
+        cal = await rt.save_light_calibration(
+            msg["entity_id"], msg["kelvin_offset"], msg["brightness_scale"]
+        )
+        connection.send_result(
+            msg["id"],
+            {
+                "entity_id": msg["entity_id"],
+                "calibration": cal,
+                "state": rt.snapshot(),
+            },
+        )
+    except (ValueError, TypeError, HomeAssistantError) as err:
+        connection.send_error(msg["id"], "calibration_save_failed", str(err))
+
+
+@websocket_api.websocket_command(
+    {
+        "type": "iqlight/calibration/preview",
+        vol.Required("entity_id"): str,
+        vol.Required("test_kelvin"): vol.Coerce(int),
+        vol.Optional("test_brightness_pct", default=80): vol.Coerce(int),
+        vol.Optional("kelvin_offset", default=0): vol.Coerce(int),
+        vol.Optional("brightness_scale", default=100): vol.Coerce(int),
+    }
+)
+@websocket_api.require_admin
+@websocket_api.async_response
+async def ws_preview_calibration(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict,
+) -> None:
+    try:
+        rt = get_runtime(hass)
+        res = await rt.preview_calibration(
+            msg["entity_id"],
+            test_kelvin=msg["test_kelvin"],
+            test_brightness_pct=msg.get("test_brightness_pct", 80),
+            kelvin_offset=msg.get("kelvin_offset", 0),
+            brightness_scale=msg.get("brightness_scale", 100),
+        )
+        connection.send_result(msg["id"], res)
+    except (ValueError, TypeError, HomeAssistantError) as err:
+        connection.send_error(msg["id"], "calibration_preview_failed", str(err))
+
+
+@websocket_api.websocket_command(
+    {
+        "type": "iqlight/room/test_kelvin",
+        vol.Required("room_id"): str,
+        vol.Required("kelvin"): vol.Coerce(int),
+        vol.Optional("brightness_pct", default=80): vol.Coerce(int),
+    }
+)
+@websocket_api.require_admin
+@websocket_api.async_response
+async def ws_test_room_kelvin(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict,
+) -> None:
+    try:
+        rt = get_runtime(hass)
+        res = await rt.preview_room_kelvin(
+            msg["room_id"],
+            kelvin=msg["kelvin"],
+            brightness_pct=msg.get("brightness_pct", 80),
+        )
+        connection.send_result(msg["id"], res)
+    except (ValueError, TypeError, HomeAssistantError) as err:
+        connection.send_error(msg["id"], "room_test_kelvin_failed", str(err))

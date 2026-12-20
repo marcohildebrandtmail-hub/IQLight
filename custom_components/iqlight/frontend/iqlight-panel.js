@@ -1,4 +1,4 @@
-/* IQLight 0.10.0 · native ES module sidebar panel · zero build step */
+/* IQLight 0.11.0 · native ES module sidebar panel · zero build step */
 import {
   PRESET_COLORS,
   PRESET_ICONS,
@@ -10,12 +10,12 @@ import {
   itemSwatchColor,
   percentToBrightness,
   profileStatsText,
-} from "./iqlight-utils.js?v=0.10.0";
-import { bindCombinedTab, renderCombinedTab } from "./iqlight-combined.js?v=0.10.0";
-import { bindModeRooms, bindRoomsTab, renderModeRooms, renderRoomsTab } from "./iqlight-rooms.js?v=0.10.0";
+} from "./iqlight-utils.js?v=0.11.0";
+import { bindCombinedTab, renderCombinedTab } from "./iqlight-combined.js?v=0.11.0";
+import { bindModeRooms, bindRoomsTab, renderModeRooms, renderRoomsTab } from "./iqlight-rooms.js?v=0.11.0";
 
-const FRONTEND_VERSION = "0.10.0";
-const PANEL_TAG = "iqlight-panel-0-10-0";
+const FRONTEND_VERSION = "0.11.0";
+const PANEL_TAG = "iqlight-panel-0-11-0";
 
 const PANEL_CSS = `
 :host {
@@ -598,6 +598,55 @@ details.room-box[open] > summary { margin-bottom: 10px; }
   padding-top: 12px;
   border-top: 1px solid var(--divider-color, rgba(255, 255, 255, 0.09));
 }
+.cal-box {
+  margin-top: 8px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: rgba(20, 184, 166, 0.08);
+  border: 1px solid rgba(20, 184, 166, 0.32);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.cal-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  flex-wrap: wrap;
+  font-size: 12px;
+  font-weight: 700;
+}
+.cal-row {
+  padding: 9px 10px;
+  border-radius: 9px;
+  background: rgba(128, 128, 128, 0.06);
+  border: 1px solid var(--divider-color, rgba(255, 255, 255, 0.08));
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+.cal-slider-row {
+  display: grid;
+  grid-template-columns: minmax(82px, 108px) 1fr minmax(58px, auto);
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+}
+.cal-range {
+  width: 100%;
+  accent-color: #14b8a6;
+  cursor: pointer;
+  margin: 0;
+  min-height: 28px;
+}
+.cal-val {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+  font-size: 12px;
+  white-space: nowrap;
+}
 `;
 
 class IQLightPanel extends HTMLElement {
@@ -645,9 +694,13 @@ class IQLightPanel extends HTMLElement {
     this._roomsGlobalDraft = null;
     this._roomsGlobalDirty = false;
 
-    // Combined CCT lights tab state
+    // Combined CCT lights & calibration state
     this._editCombined = null;
     this._clReplaceInRooms = true;
+    this._calDrafts = {};
+    this._calPreviewTimers = {};
+    this._roomCalOpen = false;
+    this._roomCalKelvin = 5000;
 
     // Banner / settings state
     this._masterRoomsOpen = false;

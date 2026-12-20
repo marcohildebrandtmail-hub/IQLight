@@ -281,9 +281,12 @@ class RoomEngine:
             else None
         )
         online_lights: list[str] = []
+        scaled_lights: list[tuple[str, int]] = []
         online_switches: list[str] = []
         offline_items: list[ProfileItem] = []
         verify_items: list[ProfileItem] = []
+        cfg = self._get_config()
+        calibrations = cfg.light_calibrations
 
         for eid in lights:
             st = self.hass.states.get(eid)
@@ -291,7 +294,21 @@ class RoomEngine:
             if st is not None and not is_available(st):
                 offline_items.append(item)
             else:
-                online_lights.append(eid)
+                attrs = getattr(st, "attributes", None) or {}
+                cal = calibrations.get(eid)
+                is_combined = "iqlight_combined_id" in attrs or eid.startswith("light.iqlight_")
+                if (
+                    brightness_pct is not None
+                    and cal is not None
+                    and cal.brightness_scale != 100
+                    and not is_combined
+                ):
+                    scaled_pct = max(
+                        1, min(100, int(round(brightness_pct * cal.brightness_scale / 100.0)))
+                    )
+                    scaled_lights.append((eid, scaled_pct))
+                else:
+                    online_lights.append(eid)
                 if power_switched_on:
                     verify_items.append(item)
 
@@ -314,6 +331,14 @@ class RoomEngine:
                 errors.append(err)
             else:
                 applied += len(online_lights)
+        for eid, scaled_pct in scaled_lights:
+            err = await self._call(
+                "light", service, {"entity_id": eid, "brightness_pct": scaled_pct}
+            )
+            if err:
+                errors.append(err)
+            else:
+                applied += 1
         if online_switches:
             err = await self._call("switch", service, {"entity_id": online_switches})
             if err:

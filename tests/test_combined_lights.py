@@ -9,6 +9,7 @@ from typing import Any
 from tests._ha_stub import load_submodule
 
 combined = load_submodule("combined_lights")
+models = load_submodule("models")
 snapshot = load_submodule("snapshot")
 
 
@@ -317,6 +318,81 @@ class TestCombinedLights(unittest.TestCase):
             exclude_entities={"light.ap_ww", "light.ap_kw"},
         )
         self.assertEqual([i.entity_id for i in items], ["light.iqlight_arbeitsplatte"])
+
+    def test_light_calibration_model_and_clamping(self) -> None:
+        ident = combined.LightCalibration()
+        self.assertTrue(ident.is_identity())
+        self.assertEqual(ident.to_dict(), {"kelvin_offset": 0, "brightness_scale": 100})
+
+        clamped = combined.LightCalibration.from_dict(
+            {"kelvin_offset": 2500, "brightness_scale": 10}
+        )
+        self.assertEqual(clamped.kelvin_offset, 1500)
+        self.assertEqual(clamped.brightness_scale, 25)
+        self.assertFalse(clamped.is_identity())
+
+        clamped_neg = combined.LightCalibration.from_dict(
+            {"kelvin_offset": -2500, "brightness_scale": 300}
+        )
+        self.assertEqual(clamped_neg.kelvin_offset, -1500)
+        self.assertEqual(clamped_neg.brightness_scale, 200)
+
+    def test_cct_calibration_roundtrips_and_clamping(self) -> None:
+        # +500 K shift and 50 % brightness scaling
+        w, c = combined.cct_to_channels(
+            200, 4600, 2700, 6500, kelvin_offset=500, brightness_scale=50
+        )
+        self.assertEqual(w + c, 100)
+        self.assertGreater(c, w)
+        is_on, bri, k = combined.channels_to_cct(
+            w > 0, w, c > 0, c, 2700, 6500, kelvin_offset=500, brightness_scale=50
+        )
+        self.assertTrue(is_on)
+        self.assertEqual(bri, 200)
+        self.assertLessEqual(abs(k - 4600), 15)
+
+        # -500 K shift and 150 % brightness scaling
+        w2, c2 = combined.cct_to_channels(
+            100, 4600, 2700, 6500, kelvin_offset=-500, brightness_scale=150
+        )
+        self.assertEqual(w2 + c2, 150)
+        self.assertGreater(w2, c2)
+        is_on2, bri2, k2 = combined.channels_to_cct(
+            w2 > 0, w2, c2 > 0, c2, 2700, 6500, kelvin_offset=-500, brightness_scale=150
+        )
+        self.assertTrue(is_on2)
+        self.assertEqual(bri2, 100)
+        self.assertLessEqual(abs(k2 - 4600), 15)
+
+        # High brightness + 150 % clamps PWM sum to 255; kelvin offset clamps to range
+        wc, cc = combined.cct_to_channels(
+            200, 6400, 2700, 6500, kelvin_offset=500, brightness_scale=150
+        )
+        self.assertEqual((wc, cc), (0, 255))
+
+    def test_calibrate_profile_item_immutable_and_skips(self) -> None:
+        item = models.ProfileItem(
+            entity_id="light.shelly_cct",
+            state="on",
+            brightness=200,
+            color_temp_kelvin=5000,
+        )
+        cal = combined.LightCalibration(kelvin_offset=-400, brightness_scale=75)
+        out = combined.calibrate_profile_item(item, cal)
+        self.assertIsNot(out, item)
+        self.assertEqual(out.brightness, 150)
+        self.assertEqual(out.color_temp_kelvin, 4600)
+        # Original item must never be mutated
+        self.assertEqual(item.brightness, 200)
+        self.assertEqual(item.color_temp_kelvin, 5000)
+
+        # Skip cases: None, identity, off, non-light
+        self.assertIs(combined.calibrate_profile_item(item, None), item)
+        self.assertIs(combined.calibrate_profile_item(item, combined.LightCalibration()), item)
+        off_item = models.ProfileItem(entity_id="light.a", state="off")
+        self.assertIs(combined.calibrate_profile_item(off_item, cal), off_item)
+        sw_item = models.ProfileItem(entity_id="switch.a", state="on")
+        self.assertIs(combined.calibrate_profile_item(sw_item, cal), sw_item)
 
 
 if __name__ == "__main__":

@@ -107,8 +107,28 @@ class IQLightCombinedLight(IQLightEntity, RestoreEntity, LightEntity):
         c_on = c_avail and str(c_st.state) == "on"
         w_bri = w_st.attributes.get("brightness") if w_on else None
         c_bri = c_st.attributes.get("brightness") if c_on else None
+        w_live = max(0, int(round(w_bri)) if w_bri is not None else 255) if w_on else 0
+        c_live = max(0, int(round(c_bri)) if c_bri is not None else 255) if c_on else 0
+        if w_live + c_live > 0:
+            exp_w, exp_c = cct_to_channels(
+                self._last_brightness,
+                self._last_kelvin,
+                cfg.min_kelvin,
+                cfg.max_kelvin,
+                kelvin_offset=cfg.kelvin_offset,
+                brightness_scale=cfg.brightness_scale,
+            )
+            if abs(w_live - exp_w) <= 1 and abs(c_live - exp_c) <= 1:
+                return True, self._last_brightness, self._last_kelvin
         is_on, bri, kelvin = channels_to_cct(
-            w_on, w_bri, c_on, c_bri, cfg.min_kelvin, cfg.max_kelvin
+            w_on,
+            w_bri,
+            c_on,
+            c_bri,
+            cfg.min_kelvin,
+            cfg.max_kelvin,
+            kelvin_offset=cfg.kelvin_offset,
+            brightness_scale=cfg.brightness_scale,
         )
         if is_on:
             if bri is not None:
@@ -151,6 +171,8 @@ class IQLightCombinedLight(IQLightEntity, RestoreEntity, LightEntity):
             "iqlight_combined_id": self._light_id,
             "warm_entity_id": cfg.warm_entity_id,
             "cold_entity_id": cfg.cold_entity_id,
+            "kelvin_offset": cfg.kelvin_offset,
+            "brightness_scale": cfg.brightness_scale,
         }
 
     def _sync_area(self) -> None:
@@ -254,7 +276,14 @@ class IQLightCombinedLight(IQLightEntity, RestoreEntity, LightEntity):
         self._last_brightness = bri
         self._last_kelvin = kelvin
 
-        warm_bri, cold_bri = cct_to_channels(bri, kelvin, cfg.min_kelvin, cfg.max_kelvin)
+        warm_bri, cold_bri = cct_to_channels(
+            bri,
+            kelvin,
+            cfg.min_kelvin,
+            cfg.max_kelvin,
+            kelvin_offset=cfg.kelvin_offset,
+            brightness_scale=cfg.brightness_scale,
+        )
         transition = kwargs.get(ATTR_TRANSITION)
         results = await asyncio.gather(
             self._set_channel(cfg.warm_entity_id, warm_bri, transition),

@@ -171,6 +171,47 @@ class TestModels(unittest.TestCase):
         restored = models.Configuration.from_dict(cfg.to_dict())
         self.assertEqual(restored.combined_lights["arbeitsplatte"].to_dict(), cl.to_dict())
 
+    def test_configuration_light_calibrations_and_combined_offset_roundtrip(self) -> None:
+        cfg = models.Configuration.from_dict(
+            {
+                "combined_lights": {
+                    "arbeitsplatte": {
+                        "name": "Arbeitsplatte",
+                        "warm_entity_id": "light.ap_ww",
+                        "cold_entity_id": "light.ap_kw",
+                        "kelvin_offset": -350,
+                        "brightness_scale": 120,
+                    },
+                    "clamped": {
+                        "name": "Clamped",
+                        "warm_entity_id": "light.c_ww",
+                        "cold_entity_id": "light.c_kw",
+                        "kelvin_offset": 9999,
+                        "brightness_scale": 5,
+                    },
+                },
+                "light_calibrations": {
+                    "light.hue_kueche": {"kelvin_offset": 400, "brightness_scale": 80},
+                    "light.identity": {"kelvin_offset": 0, "brightness_scale": 100},
+                    "switch.not_a_light": {"kelvin_offset": 200, "brightness_scale": 90},
+                },
+            }
+        )
+        cl = cfg.combined_lights["arbeitsplatte"]
+        self.assertEqual(cl.kelvin_offset, -350)
+        self.assertEqual(cl.brightness_scale, 120)
+        self.assertEqual(cfg.combined_lights["clamped"].kelvin_offset, 1500)
+        self.assertEqual(cfg.combined_lights["clamped"].brightness_scale, 25)
+        self.assertEqual(list(cfg.light_calibrations.keys()), ["light.hue_kueche"])
+
+        restored = models.Configuration.from_dict(cfg.to_dict())
+        self.assertEqual(
+            restored.light_calibrations["light.hue_kueche"].to_dict(),
+            {"kelvin_offset": 400, "brightness_scale": 80},
+        )
+        self.assertEqual(restored.combined_lights["arbeitsplatte"].kelvin_offset, -350)
+        self.assertEqual(restored.combined_lights["arbeitsplatte"].brightness_scale, 120)
+
 
 if __name__ == "__main__":
     unittest.main()

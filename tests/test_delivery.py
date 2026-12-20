@@ -10,6 +10,7 @@ from tests._ha_stub import load_submodule
 
 load_submodule("const")
 load_submodule("room_models")
+combined_mod = load_submodule("combined_lights")
 models = load_submodule("models")
 load_submodule("engine")
 delivery_mod = load_submodule("delivery")
@@ -99,18 +100,25 @@ class Clock:
 
 
 class DeliveryHarness:
-    def __init__(self, *, auto_apply: bool = True) -> None:
+    def __init__(
+        self,
+        *,
+        auto_apply: bool = True,
+        calibrations: dict[str, Any] | None = None,
+    ) -> None:
         self.hass = FakeHass(auto_apply=auto_apply)
         self.clock = Clock()
         self.notes: list[tuple[str, str]] = []
         self.watched: list[str] = []
         self._watchers: list[tuple[set[str], Any]] = []
+        self.calibrations: dict[str, Any] = calibrations or {}
         self.delivery = delivery_mod.SmartDelivery(
             self.hass,
             now=self.clock.now,
             call_later=self.clock.call_later,
             track_state=self._track_state,
             on_note=lambda scope, text: self.notes.append((scope, text)),
+            get_calibrations=lambda: self.calibrations,
         )
 
     def _track_state(self, entity_ids, cb):
@@ -384,6 +392,108 @@ class SmartDeliveryTests(unittest.TestCase):
             )
             self.assertTrue(
                 any("Szene nachgezogen (nach Vorschalt-Schalter)" in n for _, n in h.notes)
+            )
+
+        run(go())
+
+    def test_calibration_applies_on_send_and_verify_skips_combined_lights(self) -> None:
+        cals = {
+            "light.hue_decke": combined_mod.LightCalibration(
+                kelvin_offset=-400, brightness_scale=75
+            ),
+            "light.iqlight_ap": combined_mod.LightCalibration(
+                kelvin_offset=600, brightness_scale=50
+            ),
+        }
+        h = DeliveryHarness(auto_apply=False, calibrations=cals)
+        h.hass.states.set("switch.power", "off")
+        h.hass.states.set("light.hue_decke", "off", friendly_name="Hue Decke")
+        h.hass.states.set(
+            "light.iqlight_ap",
+            "off",
+            friendly_name="Arbeitsplatte",
+            iqlight_combined_id="arbeitsplatte",
+        )
+        items = [
+            models.ProfileItem(
+                entity_id="light.hue_decke",
+                state="on",
+                brightness=200,
+                color_temp_kelvin=5000,
+            ),
+            models.ProfileItem(
+                entity_id="light.iqlight_ap",
+                state="on",
+                brightness=200,
+                color_temp_kelvin=5000,
+            ),
+        ]
+
+        async def go():
+            await h.delivery.deliver_items(
+                "kuche", items, power_switches=["switch.power"], transition=0.0
+            )
+            # Regular light gets calibrated: 200 * 0.75 = 150, 5000 - 400 = 4600 K
+            self.assertIn(
+                (
+                    "light",
+                    "turn_on",
+                    {
+                        "entity_id": "light.hue_decke",
+                        "brightness": 150,
+                        "color_temp_kelvin": 4600,
+                    },
+                ),
+                h.hass.services.calls,
+            )
+            # Combined light MUST NOT be double-calibrated
+            self.assertIn(
+                (
+                    "light",
+                    "turn_on",
+                    {
+                        "entity_id": "light.iqlight_ap",
+                        "brightness": 200,
+                        "color_temp_kelvin": 5000,
+                    },
+                ),
+                h.hass.services.calls,
+            )
+            h.hass.services.calls.clear()
+
+            # Simulate live states matching the calibrated targets -> verify skips both
+            h.hass.states.set("light.hue_decke", "on", brightness=150, color_temp_kelvin=4600)
+            h.hass.states.set(
+                "light.iqlight_ap",
+                "on",
+                brightness=200,
+                color_temp_kelvin=5000,
+                iqlight_combined_id="arbeitsplatte",
+            )
+            await h.clock.advance(5.0)
+            self.assertEqual(h.hass.services.calls, [])
+
+            # Simulate drift from calibrated target -> verify re-sends calibrated values
+            h.hass.states.set("light.hue_decke", "on", brightness=200, color_temp_kelvin=5000)
+            h.delivery.queue_room_items(
+                "kuche",
+                [],
+                verify_items=[items[0]],
+                power_switched_on=True,
+                transition=0.0,
+            )
+            await h.clock.advance(2.0)
+            self.assertIn(
+                (
+                    "light",
+                    "turn_on",
+                    {
+                        "entity_id": "light.hue_decke",
+                        "brightness": 150,
+                        "color_temp_kelvin": 4600,
+                    },
+                ),
+                h.hass.services.calls,
             )
 
         run(go())

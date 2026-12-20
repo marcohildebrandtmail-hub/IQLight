@@ -23,6 +23,7 @@ from typing import Any
 
 from homeassistant.core import HomeAssistant
 
+from .combined_lights import LightCalibration, calibrate_profile_item
 from .engine import apply_item
 from .models import ExecutionResult, ProfileItem
 
@@ -126,12 +127,14 @@ class SmartDelivery:
         track_state: TrackStateFn | None = None,
         on_change: Callable[[], None] | None = None,
         on_note: NoteListener | None = None,
+        get_calibrations: Callable[[], dict[str, LightCalibration]] | None = None,
     ) -> None:
         self.hass = hass
         self._now = now
         self._call_later = call_later or self._default_call_later
         self._track_state = track_state
         self._on_change = on_change or (lambda: None)
+        self._get_calibrations = get_calibrations or (lambda: {})
         self._note_listeners: list[NoteListener] = []
         if on_note is not None:
             self._note_listeners.append(on_note)
@@ -141,6 +144,22 @@ class SmartDelivery:
     def add_note_listener(self, listener: NoteListener) -> None:
         if listener not in self._note_listeners:
             self._note_listeners.append(listener)
+
+    def _apply_calibration(self, item: ProfileItem) -> ProfileItem:
+        """Apply per-light calibration unless the entity is an IQLight combined light."""
+        if item.domain != "light" or item.state != "on":
+            return item
+        calibrations = self._get_calibrations()
+        if not calibrations:
+            return item
+        cal = calibrations.get(item.entity_id)
+        if cal is None or cal.is_identity():
+            return item
+        st = self.hass.states.get(item.entity_id)
+        attrs = getattr(st, "attributes", None) or {}
+        if "iqlight_combined_id" in attrs:
+            return item
+        return calibrate_profile_item(item, cal)
 
     def _emit_note(self, scope: str, text: str) -> None:
         _LOGGER.debug("IQLight SmartDelivery [%s]: %s", scope, text)
@@ -381,7 +400,10 @@ class SmartDelivery:
             if not to_run:
                 return
             outcomes = await asyncio.gather(
-                *(apply_item(self.hass, item, transition) for item in to_run),
+                *(
+                    apply_item(self.hass, self._apply_calibration(item), transition)
+                    for item in to_run
+                ),
                 return_exceptions=False,
             )
             for item, (applied, err) in zip(to_run, outcomes, strict=True):
@@ -519,7 +541,8 @@ class SmartDelivery:
             if entity_id in sc.pending_items:
                 item = sc.pending_items.pop(entity_id)
                 name = _friendly_name(self.hass, entity_id)
-                applied, err = await apply_item(self.hass, item, sc.transition)
+                cal_item = self._apply_calibration(item)
+                applied, err = await apply_item(self.hass, cal_item, sc.transition)
                 if self._scopes.get(scope) is not sc or sc.generation != gen:
                     continue
                 elapsed = max(0.0, self._now() - sc.started_at)
@@ -576,7 +599,8 @@ class SmartDelivery:
         watch_changed = False
         for eid, item in targets:
             st = self.hass.states.get(eid)
-            if _item_matches_state(item, st):
+            cal_item = self._apply_calibration(item)
+            if _item_matches_state(cal_item, st):
                 sc.verify_items.pop(eid, None)
                 continue
             if st is not None and not is_available(st):
@@ -585,7 +609,7 @@ class SmartDelivery:
                 sc.pending_items[eid] = item
                 watch_changed = True
                 continue
-            applied, _err = await apply_item(self.hass, item, sc.transition)
+            applied, _err = await apply_item(self.hass, cal_item, sc.transition)
             if self._scopes.get(scope) is not sc or sc.generation != generation:
                 return
             if applied:

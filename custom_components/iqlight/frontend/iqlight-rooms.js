@@ -1,4 +1,4 @@
-/* IQLight 0.10.0 · rooms tab and per-mode room rules · zero dependencies */
+/* IQLight 0.11.0 · rooms tab and per-mode room rules · zero dependencies */
 import {
   LIGHT_KIND_META,
   brightnessToPercent,
@@ -8,7 +8,107 @@ import {
   itemSwatchColor,
   percentToBrightness,
   roomKindMeta,
-} from "./iqlight-utils.js?v=0.10.0";
+} from "./iqlight-utils.js?v=0.11.0";
+import { formatCalibrationBadge } from "./iqlight-combined.js?v=0.11.0";
+
+const ROOM_CAL_KELVINS = [2700, 3500, 4000, 5000, 6500];
+
+function savedCalibrationFor(state, eid) {
+  const cl = (state?.combined_lights || []).find(
+    (x) => (x.entity_id || `light.iqlight_${x.id}`) === eid
+  );
+  if (cl) {
+    return {
+      kelvin_offset: Number(cl.kelvin_offset || 0),
+      brightness_scale: Number(cl.brightness_scale ?? 100),
+      min_kelvin: Number(cl.min_kelvin || 2700),
+      max_kelvin: Number(cl.max_kelvin || 6500),
+      isCombined: true,
+    };
+  }
+  const cal = state?.light_calibrations?.[eid];
+  return {
+    kelvin_offset: Number(cal?.kelvin_offset || 0),
+    brightness_scale: Number(cal?.brightness_scale ?? 100),
+    min_kelvin: 1500,
+    max_kelvin: 10000,
+    isCombined: false,
+  };
+}
+
+function formatCalOffset(val) {
+  const n = Math.round(Number(val) || 0);
+  return `${n > 0 ? "+" : ""}${n} K`;
+}
+
+function renderRoomCalibrationSection(panel, room, cat) {
+  const roomLights = (room.lights || []).filter((eid) => String(eid).startsWith("light."));
+  if (!roomLights.length) return "";
+  const st = panel._state || {};
+  const testK = Number(panel._roomCalKelvin || 5000);
+  const calibratedCount = roomLights.filter((eid) => {
+    const saved = savedCalibrationFor(st, eid);
+    return saved.kelvin_offset !== 0 || saved.brightness_scale !== 100;
+  }).length;
+  const rowsHtml = roomLights
+    .map((eid) => {
+      const saved = savedCalibrationFor(st, eid);
+      const draft = panel._calDrafts?.[eid] || saved;
+      const kOff = Math.round(Number(draft.kelvin_offset || 0));
+      const bScale = Math.round(Number(draft.brightness_scale ?? 100));
+      const savedBadge = formatCalibrationBadge(saved.kelvin_offset, saved.brightness_scale);
+      const effK = Math.max(saved.min_kelvin, Math.min(saved.max_kelvin, testK + kOff));
+      const effBri = Math.max(1, Math.min(100, Math.round((80 * bScale) / 100)));
+      return `
+      <div class="cal-row">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;">
+          <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:13px;font-weight:600;">
+            ${kindTagHtml(eid, cat)}
+            <span>${escapeHtml(nameOf(cat, eid))}</span>
+          </div>
+          ${savedBadge ? `<span class="badge badge-info">${escapeHtml(savedBadge)}</span>` : ""}
+        </div>
+        <div class="cal-slider-row">
+          <span>Kelvin (−/+)</span>
+          <input type="range" class="cal-range" min="-1500" max="1500" step="50" value="${kOff}" data-rcal-koff="${escapeHtml(eid)}" />
+          <span class="cal-val" data-rcal-koff-val="${escapeHtml(eid)}">${formatCalOffset(kOff)}</span>
+        </div>
+        <div class="cal-slider-row">
+          <span>Helligkeit</span>
+          <input type="range" class="cal-range" min="25" max="200" step="5" value="${bScale}" data-rcal-bscale="${escapeHtml(eid)}" />
+          <span class="cal-val" data-rcal-bscale-val="${escapeHtml(eid)}">${bScale} %</span>
+        </div>
+        <div class="item-meta" data-rcal-eff="${escapeHtml(eid)}">Bei ${testK} K / 80 % → gesendet: <b>${effK} K</b> · <b>${effBri} %</b> (− wärmer, + kälter)</div>
+        <div class="card-actions">
+          <button type="button" class="btn btn-sm btn-primary" data-rcal-save="${escapeHtml(eid)}"><ha-icon icon="mdi:content-save"></ha-icon> Speichern</button>
+          <button type="button" class="btn btn-sm" data-rcal-reset="${escapeHtml(eid)}">Zurücksetzen</button>
+        </div>
+      </div>`;
+    })
+    .join("");
+  return `
+    <details class="room-box" id="room-cal-details" style="margin-top:12px;" ${panel._roomCalOpen ? "open" : ""}>
+      <summary>
+        <ha-icon icon="mdi:tune-variant" style="--mdc-icon-size:18px;color:#14b8a6;"></ha-icon>
+        <b>Licht-Korrekturen &amp; Raum-Abgleich (Kelvin / Helligkeit)</b>
+        ${calibratedCount ? `<span class="badge badge-info">${calibratedCount} kalibriert</span>` : ""}
+      </summary>
+      <div class="room-box-body">
+        <div class="item-meta" style="margin-bottom:8px;">
+          Schalte alle Lichter in „${escapeHtml(room.name)}“ gleichzeitig auf eine Test-Farbtemperatur und verschiebe abweichende Lampen live wärmer, kälter, heller oder dunkler.
+        </div>
+        <div class="filter-row" style="margin-bottom:10px;">
+          ${ROOM_CAL_KELVINS.map(
+            (k) =>
+              `<button type="button" class="chip chip-sm ${testK === k ? "selected" : ""}" data-rcal-roomk="${k}">Raum ${k} K</button>`
+          ).join("")}
+        </div>
+        <div style="display:flex;flex-direction:column;gap:8px;">
+          ${rowsHtml}
+        </div>
+      </div>
+    </details>`;
+}
 
 export const SWITCH_ACTIONS = [
   ["ignore", "Nichts tun (Schalter gesperrt)"],
@@ -852,6 +952,7 @@ function renderRoomEditor(panel) {
           </div>`;
         }).join("")}
       </div>
+      ${isNew ? "" : renderRoomCalibrationSection(panel, room, cat)}
     </div>`;
 }
 
@@ -1448,6 +1549,143 @@ export function bindRoomsTab(panel) {
       panel._render();
     }
   });
+
+  // Room editor: per-light calibration & live room kelvin comparison
+  const calDetails = r.getElementById("room-cal-details");
+  if (calDetails) {
+    calDetails.addEventListener("toggle", () => {
+      panel._roomCalOpen = calDetails.open;
+    });
+    const ensureDraft = (eid) => {
+      if (!panel._calDrafts) panel._calDrafts = {};
+      if (!panel._calDrafts[eid]) {
+        const saved = savedCalibrationFor(panel._state, eid);
+        panel._calDrafts[eid] = {
+          kelvin_offset: saved.kelvin_offset,
+          brightness_scale: saved.brightness_scale,
+          test_kelvin: Number(panel._roomCalKelvin || 5000),
+          test_brightness_pct: 80,
+          open: false,
+        };
+      }
+      return panel._calDrafts[eid];
+    };
+    const schedulePreview = (eid, draft) => {
+      if (!panel._calPreviewTimers) panel._calPreviewTimers = {};
+      clearTimeout(panel._calPreviewTimers[eid]);
+      panel._calPreviewTimers[eid] = setTimeout(async () => {
+        try {
+          await panel._hass.callWS({
+            type: "iqlight/calibration/preview",
+            entity_id: eid,
+            test_kelvin: Number(panel._roomCalKelvin || 5000),
+            test_brightness_pct: 80,
+            kelvin_offset: Math.round(Number(draft.kelvin_offset || 0)),
+            brightness_scale: Math.round(Number(draft.brightness_scale ?? 100)),
+          });
+        } catch (err) {
+          panel._showToast(`Live-Vorschau fehlgeschlagen: ${err?.message || err}`, true);
+        }
+      }, 160);
+    };
+    const updateRow = (eid, draft) => {
+      const saved = savedCalibrationFor(panel._state, eid);
+      const kVal = r.querySelector(`[data-rcal-koff-val="${CSS.escape(eid)}"]`);
+      if (kVal) kVal.textContent = formatCalOffset(draft.kelvin_offset);
+      const bVal = r.querySelector(`[data-rcal-bscale-val="${CSS.escape(eid)}"]`);
+      if (bVal) bVal.textContent = `${draft.brightness_scale} %`;
+      const eff = r.querySelector(`[data-rcal-eff="${CSS.escape(eid)}"]`);
+      if (eff) {
+        const testK = Number(panel._roomCalKelvin || 5000);
+        const effK = Math.max(
+          saved.min_kelvin,
+          Math.min(saved.max_kelvin, testK + Math.round(Number(draft.kelvin_offset || 0)))
+        );
+        const effBri = Math.max(1, Math.min(100, Math.round((80 * draft.brightness_scale) / 100)));
+        eff.innerHTML = `Bei ${testK} K / 80 % → gesendet: <b>${effK} K</b> · <b>${effBri} %</b> (− wärmer, + kälter)`;
+      }
+    };
+    r.querySelectorAll("[data-rcal-roomk]").forEach((el) =>
+      el.addEventListener("click", async () => {
+        const k = Number(el.dataset.rcalRoomk);
+        panel._roomCalKelvin = k;
+        panel._roomCalOpen = true;
+        try {
+          const res = await panel._hass.callWS({
+            type: "iqlight/room/test_kelvin",
+            room_id: room.id,
+            kelvin: k,
+            brightness_pct: 80,
+          });
+          const errNote = (res?.errors || []).length ? ` (${res.errors.length} Fehler)` : "";
+          panel._showToast(`${res?.applied || 0} Lichter auf ${k} K gesetzt${errNote}`);
+        } catch (err) {
+          panel._showToast(`Raum-Test fehlgeschlagen: ${err?.message || err}`, true);
+        }
+        panel._render();
+      })
+    );
+    r.querySelectorAll("[data-rcal-koff]").forEach((el) =>
+      el.addEventListener("input", (e) => {
+        const eid = el.dataset.rcalKoff;
+        const draft = ensureDraft(eid);
+        draft.kelvin_offset = Math.round(Number(e.target.value || 0));
+        updateRow(eid, draft);
+        schedulePreview(eid, draft);
+      })
+    );
+    r.querySelectorAll("[data-rcal-bscale]").forEach((el) =>
+      el.addEventListener("input", (e) => {
+        const eid = el.dataset.rcalBscale;
+        const draft = ensureDraft(eid);
+        draft.brightness_scale = Math.round(Number(e.target.value ?? 100));
+        updateRow(eid, draft);
+        schedulePreview(eid, draft);
+      })
+    );
+    r.querySelectorAll("[data-rcal-save]").forEach((el) =>
+      el.addEventListener("click", async () => {
+        const eid = el.dataset.rcalSave;
+        const draft = ensureDraft(eid);
+        clearTimeout(panel._calPreviewTimers?.[eid]);
+        panel._roomCalOpen = true;
+        const res = await call(
+          {
+            type: "iqlight/calibration/save",
+            entity_id: eid,
+            kelvin_offset: Math.round(Number(draft.kelvin_offset || 0)),
+            brightness_scale: Math.round(Number(draft.brightness_scale ?? 100)),
+          },
+          null
+        );
+        if (res) {
+          delete panel._calDrafts[eid];
+          panel._showToast(`Korrektur für „${nameOf(panel._catalog, eid)}“ gespeichert`);
+        }
+      })
+    );
+    r.querySelectorAll("[data-rcal-reset]").forEach((el) =>
+      el.addEventListener("click", async () => {
+        const eid = el.dataset.rcalReset;
+        clearTimeout(panel._calPreviewTimers?.[eid]);
+        panel._roomCalOpen = true;
+        const res = await call(
+          {
+            type: "iqlight/calibration/save",
+            entity_id: eid,
+            kelvin_offset: 0,
+            brightness_scale: 100,
+          },
+          null
+        );
+        if (res) {
+          schedulePreview(eid, { kelvin_offset: 0, brightness_scale: 100 });
+          delete panel._calDrafts?.[eid];
+          panel._showToast(`Korrektur für „${nameOf(panel._catalog, eid)}“ zurückgesetzt`);
+        }
+      })
+    );
+  }
 }
 
 /* ------------------------------------------------- mode editor: room rules */

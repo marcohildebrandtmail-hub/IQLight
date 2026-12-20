@@ -7,7 +7,7 @@ import time
 from dataclasses import dataclass, field
 from typing import Any
 
-from .combined_lights import CombinedLight
+from .combined_lights import CombinedLight, LightCalibration
 from .const import (
     DEFAULT_TRANSITION,
     FREE_DESIGN_PROFILE_ID,
@@ -606,6 +606,7 @@ class Configuration:
     settings: GlobalSettings = field(default_factory=GlobalSettings)
     rooms: dict[str, Room] = field(default_factory=dict)
     combined_lights: dict[str, CombinedLight] = field(default_factory=dict)
+    light_calibrations: dict[str, LightCalibration] = field(default_factory=dict)
     seed_version: int = 0
 
     def ensure_seeded(self) -> None:
@@ -668,6 +669,11 @@ class Configuration:
             "settings": self.settings.to_dict(),
             "rooms": {rid: r.to_dict() for rid, r in self.rooms.items()},
             "combined_lights": {cid: cl.to_dict() for cid, cl in self.combined_lights.items()},
+            "light_calibrations": {
+                eid: cal.to_dict()
+                for eid, cal in self.light_calibrations.items()
+                if not cal.is_identity()
+            },
             "seed_version": self.seed_version,
         }
 
@@ -703,6 +709,17 @@ class Configuration:
                     except ValueError:
                         continue
                     combined_lights[cl.id] = cl
+        light_calibrations: dict[str, LightCalibration] = {}
+        raw_cals = raw.get("light_calibrations", {})
+        if isinstance(raw_cals, dict):
+            for eid, cdata in raw_cals.items():
+                if not isinstance(eid, str) or entity_domain(eid) != "light":
+                    continue
+                if not isinstance(cdata, dict):
+                    continue
+                cal = LightCalibration.from_dict(cdata)
+                if not cal.is_identity():
+                    light_calibrations[eid] = cal
         try:
             seed_version = int(raw.get("seed_version", 0))
         except (TypeError, ValueError):
@@ -712,6 +729,7 @@ class Configuration:
             settings=GlobalSettings.from_dict(raw.get("settings")),
             rooms=rooms,
             combined_lights=combined_lights,
+            light_calibrations=light_calibrations,
             seed_version=seed_version,
         )
         cfg.ensure_builtins()

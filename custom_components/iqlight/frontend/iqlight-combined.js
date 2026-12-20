@@ -1,9 +1,52 @@
-/* IQLight 0.10.0 · combined CCT lights tab · zero dependencies */
+/* IQLight 0.11.0 · combined CCT lights tab · zero dependencies */
 import {
   brightnessToPercent,
   escapeHtml,
   itemSwatchColor,
-} from "./iqlight-utils.js?v=0.10.0";
+} from "./iqlight-utils.js?v=0.11.0";
+
+const CAL_TEST_KELVINS = [2700, 3500, 4000, 5000, 6500];
+
+export function formatCalibrationBadge(kelvinOffset, brightnessScale) {
+  const k = Math.round(Number(kelvinOffset) || 0);
+  const b = Math.round(Number(brightnessScale ?? 100) || 100);
+  const parts = [];
+  if (k !== 0) parts.push(`${k > 0 ? "+" : ""}${k} K`);
+  if (b !== 100) parts.push(`${b} %`);
+  return parts.join(" · ");
+}
+
+function formatOffset(val) {
+  const n = Math.round(Number(val) || 0);
+  return `${n > 0 ? "+" : ""}${n} K`;
+}
+
+function findMatchingRoom(rooms, eid, areaId) {
+  const list = rooms || [];
+  const byLight = list.find((r) => (r.lights || []).includes(eid));
+  if (byLight) return byLight;
+  if (areaId) return list.find((r) => r.area_id === areaId) || null;
+  return null;
+}
+
+function scheduleCalPreview(panel, eid, draft) {
+  if (!panel._calPreviewTimers) panel._calPreviewTimers = {};
+  clearTimeout(panel._calPreviewTimers[eid]);
+  panel._calPreviewTimers[eid] = setTimeout(async () => {
+    try {
+      await panel._hass.callWS({
+        type: "iqlight/calibration/preview",
+        entity_id: eid,
+        test_kelvin: Number(draft.test_kelvin || 5000),
+        test_brightness_pct: Number(draft.test_brightness_pct || 80),
+        kelvin_offset: Math.round(Number(draft.kelvin_offset || 0)),
+        brightness_scale: Math.round(Number(draft.brightness_scale ?? 100)),
+      });
+    } catch (err) {
+      panel._showToast(`Live-Vorschau fehlgeschlagen: ${err?.message || err}`, true);
+    }
+  }, 160);
+}
 
 function areaName(cat, areaId) {
   if (!areaId) return "kein Bereich";
@@ -110,6 +153,14 @@ function renderEditorCard(panel) {
         <label class="field">Max. Kelvin (Kaltweiß)
           <input type="number" id="cl-max-k" min="2000" max="10000" step="100" value="${ed.max_kelvin ?? 6500}" />
         </label>
+        <label class="field">Farbtemperatur-Korrektur (<span id="cl-k-off-val">${formatOffset(ed.kelvin_offset || 0)}</span>)
+          <input type="range" class="cal-range" id="cl-k-off" min="-1500" max="1500" step="50" value="${ed.kelvin_offset ?? 0}" />
+          <span class="item-meta">− wärmer · + kälter</span>
+        </label>
+        <label class="field">Helligkeits-Faktor (<span id="cl-b-scale-val">${ed.brightness_scale ?? 100} %</span>)
+          <input type="range" class="cal-range" id="cl-b-scale" min="25" max="200" step="5" value="${ed.brightness_scale ?? 100}" />
+          <span class="item-meta">100 % = unverändert</span>
+        </label>
       </div>
       <label class="check-row" style="margin-top:10px;">
         <input type="checkbox" id="cl-replace" ${panel._clReplaceInRooms !== false ? "checked" : ""} />
@@ -191,6 +242,19 @@ export function renderCombinedTab(panel) {
                 .map((cl) => {
                   const eid = cl.entity_id || `light.iqlight_${cl.id}`;
                   const live = renderLiveSummary(hassStates[eid]);
+                  const calBadge = formatCalibrationBadge(cl.kelvin_offset || 0, cl.brightness_scale ?? 100);
+                  const draft = panel._calDrafts?.[eid];
+                  const calOpen = Boolean(draft?.open);
+                  const matchRoom = findMatchingRoom(st.rooms, eid, cl.area_id);
+                  const testK = Number(draft?.test_kelvin || 5000);
+                  const effK = Math.max(
+                    cl.min_kelvin || 2700,
+                    Math.min(cl.max_kelvin || 6500, testK + Math.round(Number(draft?.kelvin_offset || 0)))
+                  );
+                  const effBri = Math.max(
+                    1,
+                    Math.min(100, Math.round((Number(draft?.test_brightness_pct || 80) * Number(draft?.brightness_scale ?? 100)) / 100))
+                  );
                   return `
                   <div class="card" style="border-left:4px solid #14b8a6;gap:8px;">
                     <div class="card-head">
@@ -201,7 +265,10 @@ export function renderCombinedTab(panel) {
                           <div class="item-meta">${escapeHtml(areaName(cat, cl.area_id))} · <code>${escapeHtml(eid)}</code></div>
                         </div>
                       </div>
-                      <span class="badge ${live.isOn ? "badge-open" : "badge-info"}">${escapeHtml(live.text)}</span>
+                      <div style="display:flex;gap:4px;flex-wrap:wrap;justify-content:flex-end;">
+                        ${calBadge ? `<span class="badge badge-info">${escapeHtml(calBadge)}</span>` : ""}
+                        <span class="badge ${live.isOn ? "badge-open" : "badge-info"}">${escapeHtml(live.text)}</span>
+                      </div>
                     </div>
                     <div class="item-meta">
                       <b>Warm:</b> ${escapeHtml(lightName(cat, cl.warm_entity_id))}<br />
@@ -217,7 +284,44 @@ export function renderCombinedTab(panel) {
                         <button type="button" class="btn btn-sm" data-cl-kelvin="${escapeHtml(eid)}|${cl.max_kelvin || 6500}" title="Kaltweiß">K</button>
                       </span>
                     </div>
+                    ${
+                      calOpen
+                        ? `<div class="cal-box" data-cal-box="${escapeHtml(eid)}">
+                            <div class="cal-head">
+                              <span><ha-icon icon="mdi:tune-variant" style="--mdc-icon-size:15px;"></ha-icon> Korrektur &amp; Live-Abgleich</span>
+                              <button type="button" class="btn btn-sm" data-cal-close="${escapeHtml(eid)}">Schließen</button>
+                            </div>
+                            <div class="filter-row" style="margin-bottom:0;">
+                              ${CAL_TEST_KELVINS.map(
+                                (k) =>
+                                  `<button type="button" class="chip chip-sm ${testK === k ? "selected" : ""}" data-cal-testk="${escapeHtml(eid)}|${k}">${k} K</button>`
+                              ).join("")}
+                            </div>
+                            ${
+                              matchRoom
+                                ? `<button type="button" class="btn btn-sm" data-cal-room-test="${escapeHtml(matchRoom.id)}|${testK}"><ha-icon icon="mdi:compare"></ha-icon> Raum „${escapeHtml(matchRoom.name)}“ auf ${testK} K</button>`
+                                : ""
+                            }
+                            <div class="cal-slider-row">
+                              <span>Kelvin (−/+)</span>
+                              <input type="range" class="cal-range" min="-1500" max="1500" step="50" value="${draft.kelvin_offset ?? 0}" data-cal-koff="${escapeHtml(eid)}" />
+                              <span class="cal-val" data-cal-koff-val="${escapeHtml(eid)}">${formatOffset(draft.kelvin_offset || 0)}</span>
+                            </div>
+                            <div class="cal-slider-row">
+                              <span>Helligkeit</span>
+                              <input type="range" class="cal-range" min="25" max="200" step="5" value="${draft.brightness_scale ?? 100}" data-cal-bscale="${escapeHtml(eid)}" />
+                              <span class="cal-val" data-cal-bscale-val="${escapeHtml(eid)}">${draft.brightness_scale ?? 100} %</span>
+                            </div>
+                            <div class="item-meta" data-cal-eff="${escapeHtml(eid)}">Test ${testK} K / ${draft.test_brightness_pct || 80} % → gesendet: <b>${effK} K</b> · <b>${effBri} %</b> (− wärmer, + kälter)</div>
+                            <div class="card-actions">
+                              <button type="button" class="btn btn-sm btn-primary" data-cal-save="${escapeHtml(eid)}"><ha-icon icon="mdi:content-save"></ha-icon> Korrektur speichern</button>
+                              <button type="button" class="btn btn-sm" data-cal-reset="${escapeHtml(eid)}">Zurücksetzen</button>
+                            </div>
+                          </div>`
+                        : ""
+                    }
                     <div class="card-actions">
+                      <button type="button" class="btn btn-sm ${calOpen ? "btn-primary" : ""}" data-cl-cal="${escapeHtml(eid)}"><ha-icon icon="mdi:tune-variant"></ha-icon> Korrektur</button>
                       <button type="button" class="btn btn-sm" data-cl-edit="${escapeHtml(cl.id)}"><ha-icon icon="mdi:pencil-outline"></ha-icon> Bearbeiten</button>
                       <button type="button" class="btn btn-sm btn-danger" data-cl-del="${escapeHtml(cl.id)}"><ha-icon icon="mdi:delete-outline"></ha-icon></button>
                     </div>
@@ -316,6 +420,8 @@ export function bindCombinedTab(panel) {
         min_kelvin: c.min_kelvin || 2700,
         max_kelvin: c.max_kelvin || 6500,
         area_id: c.area_id || null,
+        kelvin_offset: 0,
+        brightness_scale: 100,
       };
       panel._scrollTo = "#cl-editor";
       panel._render();
@@ -331,6 +437,8 @@ export function bindCombinedTab(panel) {
       min_kelvin: 2700,
       max_kelvin: 6500,
       area_id: null,
+      kelvin_offset: 0,
+      brightness_scale: 100,
     };
     panel._scrollTo = "#cl-editor";
     panel._render();
@@ -406,6 +514,150 @@ export function bindCombinedTab(panel) {
     })
   );
 
+  // Inline calibration & live preview controls
+  const findClByEid = (eid) =>
+    (panel._state?.combined_lights || []).find(
+      (x) => (x.entity_id || `light.iqlight_${x.id}`) === eid
+    );
+  const updateCalReadout = (eid, draft, cl) => {
+    const kVal = r.querySelector(`[data-cal-koff-val="${CSS.escape(eid)}"]`);
+    if (kVal) kVal.textContent = formatOffset(draft.kelvin_offset);
+    const bVal = r.querySelector(`[data-cal-bscale-val="${CSS.escape(eid)}"]`);
+    if (bVal) bVal.textContent = `${draft.brightness_scale} %`;
+    const eff = r.querySelector(`[data-cal-eff="${CSS.escape(eid)}"]`);
+    if (eff) {
+      const testK = Number(draft.test_kelvin || 5000);
+      const effK = Math.max(
+        cl?.min_kelvin || 2700,
+        Math.min(cl?.max_kelvin || 6500, testK + Math.round(Number(draft.kelvin_offset || 0)))
+      );
+      const effBri = Math.max(
+        1,
+        Math.min(100, Math.round((Number(draft.test_brightness_pct || 80) * Number(draft.brightness_scale ?? 100)) / 100))
+      );
+      eff.innerHTML = `Test ${testK} K / ${draft.test_brightness_pct || 80} % → gesendet: <b>${effK} K</b> · <b>${effBri} %</b> (− wärmer, + kälter)`;
+    }
+  };
+  r.querySelectorAll("[data-cl-cal]").forEach((el) =>
+    el.addEventListener("click", () => {
+      const eid = el.dataset.clCal;
+      if (!panel._calDrafts) panel._calDrafts = {};
+      if (panel._calDrafts[eid]?.open) {
+        delete panel._calDrafts[eid];
+      } else {
+        const cl = findClByEid(eid);
+        panel._calDrafts[eid] = {
+          kelvin_offset: cl?.kelvin_offset ?? 0,
+          brightness_scale: cl?.brightness_scale ?? 100,
+          test_kelvin: panel._calDrafts[eid]?.test_kelvin || 5000,
+          test_brightness_pct: panel._calDrafts[eid]?.test_brightness_pct || 80,
+          open: true,
+        };
+      }
+      panel._render();
+    })
+  );
+  r.querySelectorAll("[data-cal-close]").forEach((el) =>
+    el.addEventListener("click", () => {
+      delete panel._calDrafts?.[el.dataset.calClose];
+      panel._render();
+    })
+  );
+  r.querySelectorAll("[data-cal-testk]").forEach((el) =>
+    el.addEventListener("click", () => {
+      const [eid, kStr] = el.dataset.calTestk.split("|");
+      const draft = panel._calDrafts?.[eid];
+      if (!draft) return;
+      draft.test_kelvin = Number(kStr);
+      scheduleCalPreview(panel, eid, draft);
+      panel._render();
+    })
+  );
+  r.querySelectorAll("[data-cal-room-test]").forEach((el) =>
+    el.addEventListener("click", async () => {
+      const [roomId, kStr] = el.dataset.calRoomTest.split("|");
+      try {
+        const res = await panel._hass.callWS({
+          type: "iqlight/room/test_kelvin",
+          room_id: roomId,
+          kelvin: Number(kStr),
+          brightness_pct: 80,
+        });
+        const errNote = (res?.errors || []).length ? ` (${res.errors.length} Fehler)` : "";
+        panel._showToast(`${res?.applied || 0} Lichter auf ${kStr} K gesetzt${errNote}`);
+      } catch (err) {
+        panel._showToast(`Raum-Test fehlgeschlagen: ${err?.message || err}`, true);
+      }
+    })
+  );
+  r.querySelectorAll("[data-cal-koff]").forEach((el) =>
+    el.addEventListener("input", (e) => {
+      const eid = el.dataset.calKoff;
+      const draft = panel._calDrafts?.[eid];
+      if (!draft) return;
+      draft.kelvin_offset = Math.round(Number(e.target.value || 0));
+      updateCalReadout(eid, draft, findClByEid(eid));
+      scheduleCalPreview(panel, eid, draft);
+    })
+  );
+  r.querySelectorAll("[data-cal-bscale]").forEach((el) =>
+    el.addEventListener("input", (e) => {
+      const eid = el.dataset.calBscale;
+      const draft = panel._calDrafts?.[eid];
+      if (!draft) return;
+      draft.brightness_scale = Math.round(Number(e.target.value ?? 100));
+      updateCalReadout(eid, draft, findClByEid(eid));
+      scheduleCalPreview(panel, eid, draft);
+    })
+  );
+  r.querySelectorAll("[data-cal-save]").forEach((el) =>
+    el.addEventListener("click", async () => {
+      const eid = el.dataset.calSave;
+      const draft = panel._calDrafts?.[eid];
+      if (!draft) return;
+      clearTimeout(panel._calPreviewTimers?.[eid]);
+      const res = await call(
+        {
+          type: "iqlight/calibration/save",
+          entity_id: eid,
+          kelvin_offset: Math.round(Number(draft.kelvin_offset || 0)),
+          brightness_scale: Math.round(Number(draft.brightness_scale ?? 100)),
+        },
+        null
+      );
+      if (res) {
+        delete panel._calDrafts[eid];
+        panel._showToast(`Korrektur für „${findClByEid(eid)?.name || eid}“ gespeichert`);
+      }
+    })
+  );
+  r.querySelectorAll("[data-cal-reset]").forEach((el) =>
+    el.addEventListener("click", async () => {
+      const eid = el.dataset.calReset;
+      clearTimeout(panel._calPreviewTimers?.[eid]);
+      const testK = panel._calDrafts?.[eid]?.test_kelvin || 5000;
+      const res = await call(
+        {
+          type: "iqlight/calibration/save",
+          entity_id: eid,
+          kelvin_offset: 0,
+          brightness_scale: 100,
+        },
+        null
+      );
+      if (res) {
+        scheduleCalPreview(panel, eid, {
+          test_kelvin: testK,
+          test_brightness_pct: 80,
+          kelvin_offset: 0,
+          brightness_scale: 100,
+        });
+        delete panel._calDrafts[eid];
+        panel._showToast(`Korrektur für „${findClByEid(eid)?.name || eid}“ zurückgesetzt`);
+      }
+    })
+  );
+
   const ed = panel._editCombined;
   if (!ed) return;
   r.getElementById("cl-name")?.addEventListener("input", (e) => {
@@ -426,6 +678,16 @@ export function bindCombinedTab(panel) {
   });
   r.getElementById("cl-max-k")?.addEventListener("input", (e) => {
     ed.max_kelvin = Number(e.target.value || 6500);
+  });
+  r.getElementById("cl-k-off")?.addEventListener("input", (e) => {
+    ed.kelvin_offset = Math.round(Number(e.target.value || 0));
+    const lbl = r.getElementById("cl-k-off-val");
+    if (lbl) lbl.textContent = formatOffset(ed.kelvin_offset);
+  });
+  r.getElementById("cl-b-scale")?.addEventListener("input", (e) => {
+    ed.brightness_scale = Math.round(Number(e.target.value ?? 100));
+    const lbl = r.getElementById("cl-b-scale-val");
+    if (lbl) lbl.textContent = `${ed.brightness_scale} %`;
   });
   r.getElementById("cl-replace")?.addEventListener("change", (e) => {
     panel._clReplaceInRooms = e.target.checked;

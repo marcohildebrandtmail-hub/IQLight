@@ -12,7 +12,7 @@ Multi-channel controllers like Shelly Plus RGBW PM expose separate brightness-on
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 from homeassistant.core import HomeAssistant
@@ -23,6 +23,10 @@ from .room_models import _domain, _optional_entity, _slug
 
 DEFAULT_MIN_KELVIN = 2700
 DEFAULT_MAX_KELVIN = 6500
+MIN_KELVIN_OFFSET = -1500
+MAX_KELVIN_OFFSET = 1500
+MIN_BRIGHTNESS_SCALE = 25
+MAX_BRIGHTNESS_SCALE = 200
 _MIN_KELVIN_LO = 1500
 _MIN_KELVIN_HI = 6500
 _MAX_KELVIN_LO = 2000
@@ -67,6 +71,57 @@ def new_combined_light_id(name: str, existing: set[str] | dict[str, Any]) -> str
 
 
 @dataclass
+class LightCalibration:
+    """Per-light kelvin shift and brightness scaling factor."""
+
+    kelvin_offset: int = 0
+    brightness_scale: int = 100
+
+    def is_identity(self) -> bool:
+        return self.kelvin_offset == 0 and self.brightness_scale == 100
+
+    def to_dict(self) -> dict[str, int]:
+        return {
+            "kelvin_offset": self.kelvin_offset,
+            "brightness_scale": self.brightness_scale,
+        }
+
+    @classmethod
+    def from_dict(cls, raw: dict[str, Any] | None) -> LightCalibration:
+        if not isinstance(raw, dict):
+            return cls()
+        return cls(
+            kelvin_offset=_clamp_int(
+                raw.get("kelvin_offset"), 0, MIN_KELVIN_OFFSET, MAX_KELVIN_OFFSET
+            ),
+            brightness_scale=_clamp_int(
+                raw.get("brightness_scale"), 100, MIN_BRIGHTNESS_SCALE, MAX_BRIGHTNESS_SCALE
+            ),
+        )
+
+
+def calibrate_profile_item(item: Any, cal: LightCalibration | None) -> Any:
+    """Return a copy of a ProfileItem with light calibration applied (never mutates)."""
+    if (
+        cal is None
+        or cal.is_identity()
+        or getattr(item, "domain", None) != "light"
+        or getattr(item, "state", None) != "on"
+    ):
+        return item
+    updates: dict[str, int] = {}
+    if item.brightness is not None and cal.brightness_scale != 100:
+        updates["brightness"] = max(
+            1, min(255, int(round(item.brightness * cal.brightness_scale / 100.0)))
+        )
+    if item.color_temp_kelvin is not None and cal.kelvin_offset != 0:
+        updates["color_temp_kelvin"] = max(
+            1500, min(10000, int(round(item.color_temp_kelvin + cal.kelvin_offset)))
+        )
+    return replace(item, **updates) if updates else item
+
+
+@dataclass
 class CombinedLight:
     """A virtual CCT light backed by one warm-white and one cold-white channel."""
 
@@ -77,6 +132,8 @@ class CombinedLight:
     min_kelvin: int = DEFAULT_MIN_KELVIN
     max_kelvin: int = DEFAULT_MAX_KELVIN
     area_id: str | None = None
+    kelvin_offset: int = 0
+    brightness_scale: int = 100
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -87,6 +144,8 @@ class CombinedLight:
             "min_kelvin": self.min_kelvin,
             "max_kelvin": self.max_kelvin,
             "area_id": self.area_id,
+            "kelvin_offset": self.kelvin_offset,
+            "brightness_scale": self.brightness_scale,
         }
 
     @classmethod
@@ -113,6 +172,12 @@ class CombinedLight:
         area_raw = raw.get("area_id")
         area_id = area_raw.strip() or None if isinstance(area_raw, str) else None
         cid = _slug(str(raw.get("id", "")).strip() or name, fallback="kombi")
+        kelvin_offset = _clamp_int(
+            raw.get("kelvin_offset"), 0, MIN_KELVIN_OFFSET, MAX_KELVIN_OFFSET
+        )
+        brightness_scale = _clamp_int(
+            raw.get("brightness_scale"), 100, MIN_BRIGHTNESS_SCALE, MAX_BRIGHTNESS_SCALE
+        )
         return cls(
             id=cid,
             name=name,
@@ -121,6 +186,8 @@ class CombinedLight:
             min_kelvin=min_k,
             max_kelvin=max_k,
             area_id=area_id,
+            kelvin_offset=kelvin_offset,
+            brightness_scale=brightness_scale,
         )
 
 
@@ -129,13 +196,18 @@ def cct_to_channels(
     kelvin: int,
     min_kelvin: int = DEFAULT_MIN_KELVIN,
     max_kelvin: int = DEFAULT_MAX_KELVIN,
+    kelvin_offset: int = 0,
+    brightness_scale: int = 100,
 ) -> tuple[int, int]:
     """Convert target (brightness 0..255, kelvin) into constant-power (warm, cold) PWM values."""
-    bri = max(0, min(255, int(round(brightness))))
-    if bri <= 0:
+    bri_in = max(0, min(255, int(round(brightness))))
+    if bri_in <= 0:
         return 0, 0
+    scale = max(MIN_BRIGHTNESS_SCALE, min(MAX_BRIGHTNESS_SCALE, brightness_scale)) / 100.0
+    bri = max(1, min(255, int(round(bri_in * scale))))
+    shifted_k = max(min_kelvin, min(max_kelvin, float(kelvin) + float(kelvin_offset)))
     span = max(1, max_kelvin - min_kelvin)
-    ratio = max(0.0, min(1.0, (float(kelvin) - min_kelvin) / span))
+    ratio = max(0.0, min(1.0, (shifted_k - min_kelvin) / span))
     warm = int(round(bri * (1.0 - ratio)))
     cold = int(round(bri * ratio))
     if warm == 0 and cold == 0:
@@ -153,6 +225,8 @@ def channels_to_cct(
     cold_bri: int | None,
     min_kelvin: int = DEFAULT_MIN_KELVIN,
     max_kelvin: int = DEFAULT_MAX_KELVIN,
+    kelvin_offset: int = 0,
+    brightness_scale: int = 100,
 ) -> tuple[bool, int | None, int | None]:
     """Infer (is_on, brightness 1..255, kelvin) from live warm/cold dimmer states."""
     w = max(0, int(round(warm_bri)) if warm_bri is not None else 255) if warm_on else 0
@@ -161,9 +235,12 @@ def channels_to_cct(
     if total <= 0:
         return False, None, None
     ratio = c / total
-    kelvin = int(round(min_kelvin + ratio * (max_kelvin - min_kelvin)))
+    raw_kelvin = min_kelvin + ratio * (max_kelvin - min_kelvin)
+    kelvin = int(round(raw_kelvin - float(kelvin_offset)))
     kelvin = max(min_kelvin, min(max_kelvin, kelvin))
-    return True, max(1, min(255, total)), kelvin
+    scale = max(MIN_BRIGHTNESS_SCALE, min(MAX_BRIGHTNESS_SCALE, brightness_scale)) / 100.0
+    bri = int(round(total / scale))
+    return True, max(1, min(255, bri)), kelvin
 
 
 def _parse_single_text(text: str) -> tuple[str, str, bool] | None:
