@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import unittest
+from types import SimpleNamespace
 from typing import Any
 
 from tests._ha_stub import load_submodule
@@ -1850,6 +1851,57 @@ class LightAssignmentTests(unittest.IsolatedAsyncioTestCase):
         await h.change(self.one, "second-press")
         self.assertEqual(h.hass.states.get(self.ceiling).state, "off")
         self.assertEqual(h.hass.states.get(relay).state, "on")
+
+    async def test_wled_device_shares_button_with_hue_and_survives_segment_changes(self) -> None:
+        h = self.h
+        target = "wled_device.strip"
+        preset = "select.fitness_preset"
+        master = "light.fitness_main"
+        segment = "light.fitness_segment_2"
+        h.hass._ent_reg = SimpleNamespace(entities={
+            eid: SimpleNamespace(
+                device_id="strip", platform="wled", entity_id=eid, unique_id=uid
+            )
+            for eid, uid in [(preset, "mac_preset"), (master, "mac"), (segment, "mac_2")]
+        })
+        self.room.lights.append(target)
+        self.room.switch_targets[self.one] = [self.ceiling, target]
+        self.assertIn(target, room_models.Room.from_dict(self.room.to_dict()).lights)
+        profile = self.cfg.profiles["normal"]
+        profile.rooms[self.room.id] = room_models.ModeRoomSettings.from_dict({
+            "switch_overrides": {
+                self.one: {
+                    "action": "scene_on", "scene": "scene.cool",
+                    "wled_actions": {target: {"action": "preset", "preset": "Sport"}},
+                },
+            },
+        }, profile.room_defaults)
+        settings = profile.rooms[self.room.id]
+        override = settings.switch_overrides[self.one]
+        self.assertEqual(override.to_dict()["wled_actions"], override.wled_actions)
+
+        h.hass.states.set("scene.cool", "unknown", entity_id=[self.ceiling])
+        h.hass.states.set(preset, "Lesen", options=["Lesen", "Sport"])
+        h.hass.states.set(master, "on")
+        h.hass.states.set(segment, "on")
+        await h.change(self.one, "first-press")
+        self.assertIn(("scene", "turn_on", {"entity_id": "scene.cool"}), h.hass.services.calls)
+        self.assertIn(
+            ("select", "select_option", {"entity_id": preset, "option": "Sport"}),
+            h.hass.services.calls,
+        )
+        self.assertFalse(any(domain == "light" for domain, _, _ in h.hass.services.calls))
+
+        override.wled_actions[target] = {"action": "off"}
+        await h.clock.advance(2)
+        await h.change(self.one, "second-press")
+        self.assertEqual(h.hass.states.get(master).state, "off")
+        self.assertEqual(h.hass.states.get(segment).state, "on")
+
+        h.hass.states.set(master, "unavailable")
+        await h.clock.advance(2)
+        await h.change(self.one, "third-press")
+        self.assertEqual(h.hass.states.get(segment).state, "off")
 
     async def test_hue_scene_fits_matching_hue_group_and_blocks_other_group(self) -> None:
         h = self.h

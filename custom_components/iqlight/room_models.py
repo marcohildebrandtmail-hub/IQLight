@@ -23,6 +23,7 @@ from typing import Any
 
 from .daylight import DaylightRoomPhase
 from .device_triggers import DEVICE_TRIGGER_DOMAIN, is_device_trigger_id
+from .wled_devices import WLED_DEVICE_DOMAIN, WLED_DEVICE_PREFIX
 
 _ID_RE = re.compile(r"[^a-z0-9_]+")
 _COLOR_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
@@ -31,7 +32,8 @@ _HHMM_RE = re.compile(r"^([01]\d|2[0-3]):([0-5]\d)$")
 ROOM_COLOR_DEFAULT = "#3b82f6"
 
 # Entity domains allowed per room slot.
-LIGHT_DOMAINS = ("light", "switch", "select", "input_select")
+CONTROL_DOMAINS = ("light", "switch", WLED_DEVICE_DOMAIN)
+LIGHT_DOMAINS = (*CONTROL_DOMAINS, "select", "input_select")
 POWER_SWITCH_DOMAINS = ("switch",)
 SWITCH_DOMAINS = (
     "event",
@@ -194,7 +196,7 @@ class Room:
             return [self]
         groups: dict[tuple[tuple[str, ...], tuple[str, ...]], list[str]] = {}
         for light in self.lights:
-            if _domain(light) not in ("light", "switch"):
+            if _domain(light) not in CONTROL_DOMAINS:
                 continue
             sensors = tuple(
                 s for s in self.motion_sensors if light in self.motion_targets.get(s, self.lights)
@@ -298,7 +300,7 @@ class Room:
                 return {}
             return {
                 source: [
-                    e for e in _entity_list(mapping[source], ("light", "switch")) if e in lights
+                    e for e in _entity_list(mapping[source], CONTROL_DOMAINS) if e in lights
                 ]
                 for source in inputs
                 if source in mapping
@@ -527,6 +529,7 @@ class SwitchOverride:
     action: str | None = None
     scene: str | None = None
     relay_action: str | None = None
+    wled_actions: dict[str, dict[str, str]] = field(default_factory=dict)
     brightness_pct: int | None = None
     pause_minutes: float | None = None
     kelvin: int | None = None  # own colour temperature for this switch (None = like room)
@@ -536,6 +539,7 @@ class SwitchOverride:
             not self.enabled
             or self.action
             or self.relay_action
+            or self.wled_actions
             or self.scene
             or self.brightness_pct is not None
             or self.pause_minutes is not None
@@ -548,6 +552,7 @@ class SwitchOverride:
             "action": self.action,
             "scene": self.scene,
             "relay_action": self.relay_action,
+            "wled_actions": {target: dict(action) for target, action in self.wled_actions.items()},
             "brightness_pct": self.brightness_pct,
             "pause_minutes": self.pause_minutes,
             "kelvin": self.kelvin,
@@ -557,9 +562,22 @@ class SwitchOverride:
     def from_dict(cls, raw: Any) -> SwitchOverride:
         if not isinstance(raw, dict):
             return cls()
+        wled_actions = {}
+        configured_wled = raw.get("wled_actions")
+        if isinstance(configured_wled, dict):
+            for target, rule in configured_wled.items():
+                if not target.startswith(WLED_DEVICE_PREFIX) or not isinstance(rule, dict):
+                    continue
+                action = _optional_choice(rule.get("action"), ("on", "off", "toggle", "preset"))
+                preset = rule.get("preset")
+                if action == "preset" and isinstance(preset, str) and preset.strip():
+                    wled_actions[target] = {"action": action, "preset": preset}
+                elif action in ("on", "off", "toggle"):
+                    wled_actions[target] = {"action": action}
         return cls(
             enabled=bool(raw.get("enabled", True)),
             action=_optional_choice(raw.get("action"), SWITCH_ACTIONS),
+            wled_actions=wled_actions,
             relay_action=_optional_choice(raw.get("relay_action"), ("on", "off", "toggle")),
             scene=_optional_entity(raw.get("scene"), ("scene",)),
             brightness_pct=_optional_int(raw.get("brightness_pct"), 1, 100),
@@ -838,7 +856,7 @@ def _mode_targets(raw: Any, input_domains: tuple[str, ...]) -> dict[str, list[st
         if value == ALL_TARGETS:
             out[source.strip()] = ALL_TARGETS
         elif isinstance(value, list):
-            out[source.strip()] = _entity_list(value, ("light", "switch"))
+            out[source.strip()] = _entity_list(value, CONTROL_DOMAINS)
     return out
 
 

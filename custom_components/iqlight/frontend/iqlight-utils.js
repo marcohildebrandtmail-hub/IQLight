@@ -1,4 +1,4 @@
-/* IQLight 0.24.5 · pure frontend utilities · zero dependencies */
+/* IQLight 0.24.6 · pure frontend utilities · zero dependencies */
 
 export const PRESET_ICONS = [
   "mdi:lightbulb-group",
@@ -133,6 +133,7 @@ export function formatTimestamp(ts) {
 export const LIGHT_KIND_META = {
   hue_group: { label: "Hue-Gruppe", color: "#f59e0b" },
   hue: { label: "Hue", color: "#fbbf24" },
+  wled_device: { label: "WLED-Gerät", color: "#0891b2" },
   wled: { label: "WLED", color: "#06b6d4" },
   wled_preset: { label: "Preset", color: "#0ea5e9" },
   shelly: { label: "Shelly", color: "#10b981" },

@@ -1,4 +1,4 @@
-/* IQLight 0.24.5 · rooms tab and per-mode room rules · zero dependencies */
+/* IQLight 0.24.6 · rooms tab and per-mode room rules · zero dependencies */
 import {
   LIGHT_KIND_META,
   brightnessToPercent,
@@ -8,8 +8,8 @@ import {
   itemSwatchColor,
   percentToBrightness,
   roomKindMeta,
-} from "./iqlight-utils.js?v=0.24.5";
-import { formatCalibrationBadge } from "./iqlight-combined.js?v=0.24.5";
+} from "./iqlight-utils.js?v=0.24.6";
+import { formatCalibrationBadge } from "./iqlight-combined.js?v=0.24.6";
 
 const ROOM_CAL_KELVINS = [2700, 3500, 4000, 5000, 6500];
 
@@ -175,7 +175,8 @@ const LIGHT_FILTER_CHIPS = [
   ["all", "Alle"],
   ["hue_group", "Hue-Gruppe"],
   ["hue", "Hue"],
-  ["wled", "WLED"],
+  ["wled_device", "WLED-Geräte"],
+  ["wled", "WLED-Entitäten"],
   ["shelly", "Shelly"],
   ["iqlight_cct", "Kombi-CCT"],
   ["matter", "Matter"],
@@ -192,7 +193,7 @@ const SWITCH_FILTER_CHIPS = [
 export const ROOM_SLOTS = [
   {
     key: "lights",
-    label: "Lichter & Presets",
+    label: "Lichter, WLED & Presets",
     shortLabel: "Lichter",
     hint: "Hue-Gruppen, Hue, WLED (+ Presets), Shelly, Matter, andere Lampen",
     icon: "mdi:lightbulb-outline",
@@ -352,7 +353,7 @@ export function slotOptions(catalog, slot, areaId) {
   let list;
   if (slot === "lights") {
     const wledPresets = (cat.presets || []).filter(isWledPresetEntry);
-    list = [...(cat.lights || []), ...wledPresets, ...(cat.switches || [])];
+    list = [...(cat.wled_devices || []), ...(cat.lights || []), ...wledPresets, ...(cat.switches || [])];
   } else if (slot === "power_switches") {
     list = (cat.switches || []).filter(
       (e) => e.platform !== "iqlight" && !(e.entity_id || "").startsWith("switch.iqlight_")
@@ -491,10 +492,13 @@ export function fillRoomFromArea(room, catalog, areaId) {
         : room.icon,
     color: room.color || ROOM_COLORS[0],
   };
+  const areaWled = new Set((catalog?.wled_devices || [])
+    .filter((device) => device.area_id === areaId).map((device) => device.device_id));
   for (const slot of ["lights", "switches", "motion_sensors", "windows"]) {
     const current = new Set(next[slot] || []);
     for (const e of slotOptions(catalog, slot, areaId)) {
       if (e.area_id !== areaId || e.secondary || e.kind === "device_trigger") continue;
+      if (slot === "lights" && e.kind !== "wled_device" && areaWled.has(e.device_id)) continue;
       current.add(e.entity_id);
     }
     next[slot] = Array.from(current);
@@ -679,7 +683,7 @@ export function behaviorSummary(behavior) {
 
 function findEntry(catalog, eid) {
   const cat = catalog || {};
-  for (const key of ["lights", "presets", "switches", "buttons", "motion", "windows", "lux", "scenes"]) {
+  for (const key of ["lights", "wled_devices", "presets", "switches", "buttons", "motion", "windows", "lux", "scenes"]) {
     const hit = (cat[key] || []).find((e) => e.entity_id === eid);
     if (hit) return hit;
   }
@@ -789,7 +793,8 @@ function buildSlotSelectOptionsHtml(cat, slotKey, areaId, selected, filter) {
         slotKey === "lights" ? `[${roomKindMeta(e).label}] ` : "";
       const areaMark = areaId && e.area_id === areaId ? "★ " : "";
       const via = e.integration ? ` · ${e.integration}` : "";
-      return `<option value="${escapeHtml(e.entity_id)}">${areaMark}${escapeHtml(prefix + e.name + via)} (${escapeHtml(e.entity_id)})</option>`;
+      const entity = isWledDevice(e.entity_id) ? "" : ` (${escapeHtml(e.entity_id)})`;
+      return `<option value="${escapeHtml(e.entity_id)}">${areaMark}${escapeHtml(prefix + e.name + via)}${entity}</option>`;
     })
     .join("");
   return head + body;
@@ -840,6 +845,7 @@ export function hasActiveSwitchOverride(ov) {
     ov.enabled === false ||
       ov.action ||
       ov.relay_action ||
+      Object.keys(ov.wled_actions || {}).length ||
       ov.scene ||
       ov.brightness_pct != null ||
       ov.pause_minutes != null ||
@@ -1105,7 +1111,7 @@ const TARGET_INPUTS = [
 
 function targetLights(room) {
   return (room.lights || []).filter(
-    (id) => /^(light|switch)\./.test(id) && !room.power_switches?.includes(id)
+    (id) => /^(light|switch|wled_device)\./.test(id) && !room.power_switches?.includes(id)
   );
 }
 
@@ -1114,8 +1120,11 @@ function isRelayTarget(cat, id) {
     (findEntry(cat, id)?.supported_color_modes || []).join() === "onoff";
 }
 
+const isWledDevice = (id) => id.startsWith("wled_device.");
+
 function targetLabel(cat, id) {
-  return escapeHtml(`${nameOf(cat, id)} · ${isRelayTarget(cat, id) ? "Relais" : "Leuchte"}`);
+  const type = isWledDevice(id) ? "WLED-Gerät" : isRelayTarget(cat, id) ? "Relais" : "Leuchte";
+  return escapeHtml(`${nameOf(cat, id)} · ${type}`);
 }
 
 // Leuchtenzuordnung je Modus: per input "Wie im Raum" (key missing), "all" or a list.
@@ -2813,8 +2822,11 @@ export function renderSingleRoomModeBody(profile, room, cat, openSubPanels = nul
     const effAction = ov.action || b.switch_action;
     const { selected } = modeTargetSelection(room, rs, "switch_targets", eid);
     const targets = targetLights(room).filter((id) => !selected || selected.includes(id));
-    const relayOnly = targets.length > 0 && targets.every((id) => isRelayTarget(cat, id));
-    const mixed = !relayOnly && targets.some((id) => isRelayTarget(cat, id));
+    const wled = targets.filter(isWledDevice);
+    const primary = targets.filter((id) => !isWledDevice(id));
+    const relayOnly = primary.length > 0 && primary.every((id) => isRelayTarget(cat, id));
+    const mixed = !relayOnly && primary.some((id) => isRelayTarget(cat, id));
+    const wledOnly = wled.length > 0 && !primary.length;
     const relayActions = [
       ["on", "Relais auf AN"], ["off", "Relais auf AUS"], ["toggle", "Relais umschalten"],
     ];
@@ -2829,7 +2841,31 @@ export function renderSingleRoomModeBody(profile, room, cat, openSubPanels = nul
     if (ov.action && !actions.some(([id]) => id === ov.action)) {
       actions.push([ov.action, switchActionShort(ov.action)]);
     }
-    const hasBrightness = !relayOnly && ["bright", "toggle", "instant"].includes(effAction);
+    const hasBrightness = !relayOnly && !wledOnly && ["bright", "toggle", "instant"].includes(effAction);
+    const wledFields = wled.map((target) => {
+      const field = `${escapeHtml(room.id)}|${escapeHtml(eid)}|`;
+      const rule = ov.wled_actions?.[target] || {};
+      const entry = findEntry(cat, target);
+      const presets = [...new Set([...(entry?.options || []), ...(rule.preset ? [rule.preset] : [])])];
+      const actions = [
+        ["on", "WLED einschalten"], ["off", "WLED ausschalten"], ["toggle", "WLED umschalten"],
+      ];
+      if (entry?.preset_entity_id || rule.action === "preset") {
+        actions.push(["preset", "Preset aktivieren"]);
+      }
+      return `<label class="field">WLED · ${escapeHtml(nameOf(cat, target))}
+        <select data-mrsw="${field}wled_action|${escapeHtml(target)}">
+          <option value="">Ein/Aus wie Raumaktion</option>
+          ${options(actions, rule.action)}
+        </select>
+      </label>
+      ${rule.action === "preset" ? `<label class="field">WLED-Preset
+        <select data-mrsw="${field}wled_preset|${escapeHtml(target)}">
+          <option value="">Preset auswählen</option>
+          ${options(presets.map((preset) => [preset, preset]), rule.preset)}
+        </select>
+      </label>` : ""}`;
+    }).join("");
     return `
       <div class="override-row">
         <label class="check-row" style="margin:0;min-width:170px;">
@@ -2839,20 +2875,20 @@ export function renderSingleRoomModeBody(profile, room, cat, openSubPanels = nul
         ${
           ov.enabled !== false
             ? `<div class="override-fields">
-                ${mixed ? '<label class="field">Leuchtenaktion' : ""}
+                ${wledOnly ? "" : `<label class="field">${relayOnly && wled.length ? "Relaisaktion" : mixed || wled.length ? "Leuchtenaktion" : ""}
                 <select aria-label="Aktion für ${escapeHtml(nameOf(cat, eid))}" data-mrsw="${escapeHtml(room.id)}|${escapeHtml(eid)}|action" style="min-width:170px;">
                   <option value="" ${!ov.action ? "selected" : ""}>Wie Raum (${escapeHtml(actionLabel(b.switch_action))})</option>
                   ${options(actions, ov.action)}
                 </select>
-                ${mixed ? `</label>
-                <label class="field">Relaisaktion
+                </label>`}
+                ${mixed ? `<label class="field">Relaisaktion
                   <select data-mrsw="${escapeHtml(room.id)}|${escapeHtml(eid)}|relay_action">
                     <option value="">Wie Leuchtenaktion</option>
                     ${options(relayActions, ov.relay_action)}
                   </select>
                 </label>` : ""}
                 ${
-                  !relayOnly && ["scene", "scene_on"].includes(effAction)
+                  !relayOnly && !wledOnly && ["scene", "scene_on"].includes(effAction)
                     ? sceneSelect(`data-mrsw="${escapeHtml(room.id)}|${escapeHtml(eid)}|scene"`, cat, room, ov.scene, rs.switch_scene ? "Szene: wie Raum" : "Szene auswählen")
                     : ""
                 }
@@ -2871,6 +2907,7 @@ export function renderSingleRoomModeBody(profile, room, cat, openSubPanels = nul
                     ? `<input type="number" min="0" max="720" step="1" value="${ov.pause_minutes ?? ""}" placeholder="Pause (m)" title="Eigene Pause nach Druck (Minuten)" style="width:94px;" data-mrsw="${escapeHtml(room.id)}|${escapeHtml(eid)}|pause_minutes" />`
                     : ""
                 }
+                ${wledFields}
               </div>`
             : `<span class="badge badge-lock">Schalter gesperrt</span>`
         }
@@ -3279,10 +3316,17 @@ export function renderModeRooms(panel) {
     </div>`;
 }
 
+function roomItemEntities(room, cat) {
+  const entities = (room.lights || []).map((eid) =>
+    isWledDevice(eid) ? findEntry(cat, eid)?.preset_entity_id : eid
+  );
+  return [...new Set(entities.filter(Boolean))];
+}
+
 function renderRoomItems(room, rs, cat, { key = room.id, capture = true, scenes = true } = {}) {
   const items = rs.items || [];
   const k = escapeHtml(key);
-  const missing = (room.lights || []).filter((eid) => !items.some((i) => i.entity_id === eid));
+  const missing = roomItemEntities(room, cat).filter((eid) => !items.some((i) => i.entity_id === eid));
   const sceneOpts = slotOptionsScenes(cat, room).filter(
     (s) => !items.some((i) => i.entity_id === s.entity_id)
   );
@@ -3834,7 +3878,7 @@ function bindSingleRoomModeEvents(panel, p, { onDirty = null, root = null } = {}
   );
   r.querySelectorAll("[data-mrsw]").forEach((el) => {
     const apply = (allowRerender) => {
-      const [rid, eid, field] = el.dataset.mrsw.split("|");
+      const [rid, eid, field, target] = el.dataset.mrsw.split("|");
       const rs = settingsFor(rid);
       rs.switch_overrides = rs.switch_overrides || {};
       const ov = rs.switch_overrides[eid] || {
@@ -3854,6 +3898,18 @@ function bindSingleRoomModeEvents(panel, p, { onDirty = null, root = null } = {}
         rs.switch_overrides[eid] = ov;
         markDirty();
         if (allowRerender) panel._render();
+      } else if (field === "wled_action" || field === "wled_preset") {
+        ov.wled_actions ||= {};
+        if (field === "wled_preset") {
+          ov.wled_actions[target] = { action: "preset", preset: el.value };
+        } else if (el.value) {
+          ov.wled_actions[target] = { action: el.value };
+        } else {
+          delete ov.wled_actions[target];
+        }
+        rs.switch_overrides[eid] = ov;
+        markDirty();
+        if (field === "wled_action" && allowRerender) panel._render();
       } else if (field === "scene") {
         ov.scene = el.value || null;
         rs.switch_overrides[eid] = ov;
@@ -3978,7 +4034,7 @@ function bindSingleRoomModeEvents(panel, p, { onDirty = null, root = null } = {}
       try {
         const res = await panel._hass.callWS({
           type: "iqlight/preview_capture",
-          entities: room.lights,
+          entities: roomItemEntities(room, panel._catalog),
           include_off: true,
           include_presets: true,
           skip_light_groups: false,

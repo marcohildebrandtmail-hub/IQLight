@@ -20,6 +20,7 @@ from .delivery import SmartDelivery, is_available
 from .device_triggers import DEVICE_TRIGGER_DOMAIN
 from .models import Configuration, ExecutionResult, LightProfile, ProfileItem
 from .room_models import ModeRoomSettings, Room, RoomBehavior, SensorOverride
+from .wled_devices import WLED_DEVICE_PREFIX, device_entities, device_light, device_preset
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -164,7 +165,11 @@ class RoomEngine:
     def _prepare_delivery(self, room: Room, *, grouped: bool) -> str:
         if grouped and room.has_targets:
             # Supersede only these lights in any pending room-wide mode command.
-            self.delivery.cancel_items(room.id, room.lights)
+            entities = list(room.lights)
+            for target in room.lights:
+                if target.startswith(WLED_DEVICE_PREFIX):
+                    entities.extend(entry.entity_id for entry in device_entities(self.hass, target))
+            self.delivery.cancel_items(room.id, entities)
             scope = self._scope(room)
             self.delivery.cancel_scope(scope, notify=False)
             return scope
@@ -202,8 +207,14 @@ class RoomEngine:
             return True
         return any(self.room_switch_on(rid) for rid in self._get_config().rooms)
 
+    def _light_entity(self, target: str) -> str | None:
+        if target.startswith(WLED_DEVICE_PREFIX):
+            return device_light(self.hass, target)
+        return target
+
     def _is_on(self, entity_id: str) -> bool:
-        return _state(self.hass.states.get(entity_id)) == "on"
+        entity_id = self._light_entity(entity_id)
+        return bool(entity_id and _state(self.hass.states.get(entity_id)) == "on")
 
     def lights_on(self, room: Room) -> bool:
         return any(self._is_on(eid) for eid in room.lights)
@@ -331,7 +342,10 @@ class RoomEngine:
     ) -> tuple[int, list[str]]:
         scope = self._scope(room) if append else self._prepare_delivery(room, grouped=grouped)
         targets = room.lights if targets is None else targets
-        lights = [e for e in targets if e.startswith("light.")]
+        lights = list(dict.fromkeys(
+            entity for target in targets
+            if (entity := self._light_entity(target)) and entity.startswith("light.")
+        ))
         switches = [e for e in targets if e.startswith("switch.")]
         service = "turn_on" if on else "turn_off"
         applied = 0
@@ -356,7 +370,8 @@ class RoomEngine:
             return applied, errors
 
         sw_applied, sw_errors, power_switched_on = await self.delivery.turn_on_power_switches(
-            [] if append else room.power_switches
+            [] if append and not any(e.startswith(WLED_DEVICE_PREFIX) for e in targets)
+            else room.power_switches
         )
         applied += sw_applied
         errors.extend(sw_errors)
@@ -589,7 +604,12 @@ class RoomEngine:
         if settings.on_activate == "items" and settings.items:
             items = [ProfileItem.from_dict(i) for i in settings.items]
             if restricted:
-                items = [i for i in items if i.entity_id in room.lights]
+                targets = set(room.lights)
+                targets.update(
+                    device_preset(self.hass, eid)
+                    for eid in room.lights if eid.startswith(WLED_DEVICE_PREFIX)
+                )
+                items = [i for i in items if i.entity_id in targets]
                 if not items:
                     return None, res
             need_power = any(
@@ -952,8 +972,9 @@ class RoomEngine:
         """Dim the room's lights by `percent` (like Hue) and remember their brightness."""
         restore: dict[str, int] = {}
         targets: list[tuple[str, int]] = []
-        for eid in room.lights:
-            if not eid.startswith("light."):
+        for target in room.lights:
+            eid = self._light_entity(target)
+            if not eid or not eid.startswith("light."):
                 continue
             st = self.hass.states.get(eid)
             if _state(st) != "on":
@@ -1038,15 +1059,21 @@ class RoomEngine:
             return
 
         relay_action = sw_ov.relay_action if sw_ov and action != "restore" else None
-        relays = [eid for group in groups for eid in group.lights if self._is_relay(eid)]
-        lights = [eid for group in groups for eid in group.lights if eid not in relays]
-        split = bool(relay_action and relays and lights)
+        targets = list(dict.fromkeys(eid for group in groups for eid in group.lights))
+        wled = {eid for eid in targets if eid.startswith(WLED_DEVICE_PREFIX)}
+        wled_actions = sw_ov.wled_actions if sw_ov and action != "restore" else {}
+        primary = [eid for eid in targets if eid.startswith(("light.", "switch."))]
+        relays = [eid for eid in primary if self._is_relay(eid)]
+        lights = [eid for eid in primary if eid not in relays]
+        split = bool(relay_action and relays and (lights or wled))
         relay_on = relay_action == "on" or (
             relay_action == "toggle" and not any(self._is_on(eid) for eid in relays)
         )
         toggle = action in ("toggle", "instant", "max_toggle")
+        main_targets = lights if split else primary
+        toggle_targets = set(main_targets) or wled
         turn_off = action == "off" or any(
-            any(self._is_on(eid) for eid in group.lights if not split or eid not in relays)
+            any(self._is_on(eid) for eid in group.lights if eid in toggle_targets)
             and (toggle or self._control(group).switch_on)
             for group in groups
         )
@@ -1057,13 +1084,11 @@ class RoomEngine:
         elif action == "on":
             bri_pct = sw_kelvin = None
         whole_room = switch not in room.switch_targets and not split
-        if action == "scene_on" and (
+        if main_targets and action == "scene_on" and (
             not sw_scene
             or (
                 not whole_room
-                and not self._scene_fits(
-                    lights if split else [eid for g in groups for eid in g.lights], sw_scene
-                )
+                and not self._scene_fits(main_targets, sw_scene)
             )
         ):
             self._note(room, "Lichtschalter → keine passende Szene für die zugewiesenen Leuchten")
@@ -1086,20 +1111,21 @@ class RoomEngine:
                 )
                 self._note(room, f"Lichtschalter → {done or 'nichts hinterlegt'} ({mode.name})")
         elif not (
-            action in ("scene", "scene_on")
+            main_targets
+            and action in ("scene", "scene_on")
             and sw_scene
             and not turn_off
             and await self._input_scene(
                 room, groups, sw_scene, "Lichtschalter",
-                unrestricted=whole_room, with_relays=not split, targets=lights if split else None,
+                unrestricted=whole_room, with_relays=not split, targets=main_targets,
             )
         ):
             fade = 0.0 if action == "instant" else None
             suffix = " (ohne Fade)" if action == "instant" else ""
             for group in groups:
-                targets = [eid for eid in group.lights if eid in lights] if split else group.lights
+                targets = [eid for eid in group.lights if eid in main_targets]
                 if not targets:
-                    if split:
+                    if split or wled:
                         self._prepare_delivery(group, grouped=True)
                     continue
                 if turn_off:
@@ -1118,6 +1144,34 @@ class RoomEngine:
                 targets = [eid for eid in group.lights if eid in relays]
                 if targets:
                     await self._lights(group, on=relay_on, targets=targets, append=True)
+
+        if action != "restore":
+            for group in groups:
+                for target in group.lights:
+                    if target not in wled:
+                        continue
+                    rule = wled_actions.get(target, {})
+                    wled_action = rule.get("action")
+                    if wled_action == "preset":
+                        preset = device_preset(self.hass, target)
+                        if preset:
+                            await self.delivery.deliver_items(
+                                self._scope(group),
+                                [ProfileItem(
+                                    entity_id=preset, state="option", option=rule["preset"]
+                                )],
+                                power_switches=room.power_switches,
+                                cancel_existing=False,
+                            )
+                        continue
+                    on = not turn_off
+                    if wled_action == "toggle":
+                        on = not self._is_on(target)
+                    elif wled_action:
+                        on = wled_action == "on"
+                    await self._lights(group, on=on, targets=[target], append=True)
+                    state = "an" if on else "aus"
+                    self._note(room, f"Lichtschalter → WLED {state}")
 
         if pause_min > 0 and behavior.motion_enabled:
             for group in groups:
@@ -1257,8 +1311,9 @@ class RoomEngine:
             skip.update(fixed)
             fixed = {}
         out: list[ProfileItem] = []
-        for eid in lights:
-            if eid in skip:
+        for target in lights:
+            eid = self._light_entity(target)
+            if not eid or eid in skip:
                 continue
             if eid in fixed:
                 out.append(fixed.pop(eid))

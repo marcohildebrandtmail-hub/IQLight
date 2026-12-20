@@ -641,3 +641,37 @@ test("button rules recognize relay wrappers and offer dedicated on and off actio
   assert.match(html, /Max Hell \(100 %, 4\.000 K\)/);
   assert.match(html, /value="off" selected>Licht ausschalten/);
 });
+
+test("WLED device has its own preset control alongside Hue and relay actions", () => {
+  const target = "wled_device.strip";
+  const room = {
+    id: "fitness", lights: ["light.hue", "switch.relay", target], switches: ["event.left"],
+  };
+  const cat = {
+    wled_devices: [{
+      entity_id: target, name: "Fitnessraum", kind: "wled_device",
+      preset_entity_id: "select.strip", options: ["Sport"],
+    }],
+    scenes: [{ entity_id: "scene.training", name: "Training" }],
+  };
+  const mode = {
+    id: "normal", room_defaults: {}, rooms: {
+      fitness: {
+        ...emptyRoomSettings(),
+        use_global_switch: false,
+        switch_overrides: {
+          "event.left": {
+            action: "scene_on", scene: "scene.training", relay_action: "on",
+            wled_actions: { [target]: { action: "preset", preset: "Sport" } },
+          },
+        },
+      },
+    },
+  };
+  const html = renderSingleRoomModeBody(mode, room, cat, new Set());
+  assert.match(html, /Leuchtenaktion/);
+  assert.match(html, /Relaisaktion/);
+  assert.match(html, /WLED · Fitnessraum/);
+  assert.match(html, /data-mrsw="fitness\|event.left\|wled_preset\|wled_device.strip"/);
+  assert.match(html, /value="Sport" selected/);
+});

@@ -1,0 +1,65 @@
+"""Resolve a saved WLED device to the current Home Assistant controls."""
+
+from __future__ import annotations
+
+import re
+from typing import Any
+
+from homeassistant.helpers import entity_registry as er
+
+WLED_DEVICE_DOMAIN = "wled_device"
+WLED_DEVICE_PREFIX = f"{WLED_DEVICE_DOMAIN}."
+_SEGMENT_ID = re.compile(r"_\d+$")
+
+
+def device_entities(hass: Any, target: str) -> list[Any]:
+    """Get enabled WLED entities by device, including currently unavailable ones."""
+    registry = er.async_get(hass)
+    if registry is None:
+        return []
+    device_id = target.removeprefix(WLED_DEVICE_PREFIX)
+    entries = (
+        er.async_entries_for_device(registry, device_id)
+        if hasattr(er, "async_entries_for_device")
+        else registry.entities.values()
+    )
+    return [
+        entry for entry in entries
+        if entry.device_id == device_id and entry.platform == "wled"
+        and not getattr(entry, "disabled_by", None)
+    ]
+
+
+def device_light(hass: Any, target: str) -> str | None:
+    """Prefer the master light, falling back to whole-strip control in single-segment mode."""
+    master = None
+    segments = []
+    for entry in device_entities(hass, target):
+        if not entry.entity_id.startswith("light."):
+            continue
+        if _SEGMENT_ID.search(entry.unique_id):
+            segments.append(entry.entity_id)
+        else:
+            master = entry.entity_id
+
+    def available(entity_id: str) -> bool:
+        state = hass.states.get(entity_id)
+        return state is not None and state.state in ("on", "off")
+
+    if master and available(master):
+        return master
+    active = [entity_id for entity_id in segments if available(entity_id)]
+    if len(active) == 1:
+        return active[0]
+    return master or (segments[0] if len(segments) == 1 else None)
+
+
+def device_preset(hass: Any, target: str) -> str | None:
+    """Find the device-wide preset selector independently of its translated name."""
+    return next(
+        (
+            entry.entity_id for entry in device_entities(hass, target)
+            if entry.entity_id.startswith("select.") and entry.unique_id.endswith("_preset")
+        ),
+        None,
+    )

@@ -14,6 +14,7 @@ from .combined_lights import CombinedLight, detect_combined_candidates
 from .const import MAX_UNDO_ITEMS
 from .device_triggers import async_discover_device_triggers
 from .models import ProfileItem, entity_domain
+from .wled_devices import WLED_DEVICE_PREFIX, device_light, device_preset
 
 _UNAVAILABLE_STATES = {"unavailable", "unknown", "none", ""}
 
@@ -374,6 +375,9 @@ def build_catalog(
         area_id = _resolve_area_id(eid, ent_reg, dev_reg)
         platform = _entity_platform(eid, ent_reg)
         integration = integration_name(platform)
+        wled_device_id = (
+            ent_reg.async_get(eid).device_id if platform == "wled" and ent_reg else None
+        )
 
         if dom == "light":
             kind, plat = _detect_light_kind(eid, st, ent_reg)
@@ -393,6 +397,8 @@ def build_catalog(
                 "supported_color_modes": list(st.attributes.get("supported_color_modes") or []),
                 "effect_list": list(st.attributes.get("effect_list") or [])[:60],
             }
+            if wled_device_id:
+                light_entry["device_id"] = wled_device_id
             if eid in backing_channels:
                 light_entry["secondary"] = True
                 light_entry["combined_backing"] = True
@@ -422,6 +428,7 @@ def build_catalog(
                     "options": list(st.attributes.get("options", [])),
                     "area_id": area_id,
                     "kind": "wled_preset" if is_wled_preset else "scene_select",
+                    **({"device_id": wled_device_id} if wled_device_id else {}),
                     "platform": platform,
                     "integration": integration,
                 }
@@ -494,9 +501,37 @@ def build_catalog(
                 seen_btn.add(dt_eid)
                 buttons.append(dt_entry)
 
+    devices = _iter_devices(dev_reg)
+    wled_devices = []
+    wled_ids = {
+        entry.device_id
+        for entry in ent_reg.entities.values()
+        if getattr(entry, "platform", None) == "wled" and entry.device_id
+    } if devices and ent_reg is not None else set()
+    for device in devices:
+        if device["device_id"] not in wled_ids:
+            continue
+        target = WLED_DEVICE_PREFIX + device["device_id"]
+        light = device_light(hass, target)
+        preset = device_preset(hass, target)
+        if not (light or preset):
+            continue
+        state = hass.states.get(light) if light else None
+        preset_state = hass.states.get(preset) if preset else None
+        wled_devices.append({
+            **device,
+            "entity_id": target,
+            "kind": "wled_device",
+            "platform": "wled",
+            "state": state.state if state else "unavailable",
+            "preset_entity_id": preset,
+            "options": list(preset_state.attributes.get("options") or []) if preset_state else [],
+        })
+
     return {
         "areas": areas,
-        "devices": _iter_devices(dev_reg),
+        "devices": devices,
+        "wled_devices": wled_devices,
         "lights": lights,
         "scenes": scenes,
         "presets": presets,

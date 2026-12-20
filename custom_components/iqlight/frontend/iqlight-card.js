@@ -1,6 +1,6 @@
-/* IQLight 0.24.5 · custom Lovelace card · zero dependencies */
-import { escapeHtml } from "./iqlight-utils.js?v=0.24.5";
-import { DESIGN_CSS, LOGO, masterSwitch } from "./iqlight-design.js?v=0.24.5";
+/* IQLight 0.24.6 · custom Lovelace card · zero dependencies */
+import { escapeHtml } from "./iqlight-utils.js?v=0.24.6";
+import { DESIGN_CSS, LOGO, masterSwitch } from "./iqlight-design.js?v=0.24.6";
 
 const CARD_CSS = `
 ${DESIGN_CSS}
