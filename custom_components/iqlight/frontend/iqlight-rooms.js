@@ -1,4 +1,4 @@
-/* IQLight 0.20.1 · rooms tab and per-mode room rules · zero dependencies */
+/* IQLight 0.21.0 · rooms tab and per-mode room rules · zero dependencies */
 import {
   LIGHT_KIND_META,
   brightnessToPercent,
@@ -8,8 +8,8 @@ import {
   itemSwatchColor,
   percentToBrightness,
   roomKindMeta,
-} from "./iqlight-utils.js?v=0.20.1";
-import { formatCalibrationBadge } from "./iqlight-combined.js?v=0.20.1";
+} from "./iqlight-utils.js?v=0.21.0";
+import { formatCalibrationBadge } from "./iqlight-combined.js?v=0.21.0";
 
 const ROOM_CAL_KELVINS = [2700, 3500, 4000, 5000, 6500];
 

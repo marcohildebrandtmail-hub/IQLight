@@ -485,6 +485,35 @@ class EngineTests(unittest.TestCase):
 
         run(go())
 
+    def test_live_status_shows_source_and_off_timer(self) -> None:
+        cfg, room = _config_with_room()
+        cfg.profiles["normal"].rooms[room.id] = room_models.ModeRoomSettings(
+            behavior=room_models.RoomBehavior(switch_pause_minutes=10)
+        )
+        h = Harness(cfg)
+
+        async def go():
+            await h.change("binary_sensor.kueche_bewegung", "on")
+            group = h.engine.room_status(room)["groups"][0]
+            self.assertEqual(group["source"], "motion")
+            self.assertTrue(group["motion"])
+            self.assertIsNone(group["off_at"])
+            await h.change("binary_sensor.kueche_bewegung", "off")
+            group = h.engine.room_status(room)["groups"][0]
+            self.assertEqual(group["off_at"], h.clock.t + 5 * 60)
+            self.assertEqual(group["off_minutes"], 5)
+            self.assertIn("light.kueche", group["lights_on"])
+            await h.clock.advance(5 * 60 + 1)
+            group = h.engine.room_status(room)["groups"][0]
+            self.assertIsNone(group["off_at"])
+            self.assertEqual(group["lights_on"], [])
+            await h.change("event.kueche_taster", "t1")
+            group = h.engine.room_status(room)["groups"][0]
+            self.assertEqual(group["source"], "switch")
+            self.assertEqual(group["paused_until"], h.clock.t + 10 * 60)
+
+        run(go())
+
     def test_per_sensor_override_scene_and_disable(self) -> None:
         cfg, room = _config_with_room()
         cfg.profiles["normal"].rooms[room.id] = room_models.ModeRoomSettings(

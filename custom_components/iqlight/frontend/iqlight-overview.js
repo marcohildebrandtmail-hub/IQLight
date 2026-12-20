@@ -1,0 +1,189 @@
+/* IQLight 0.21.0 · live overview tab (rooms with lights on, running timers) */
+import { brightnessToPercent, escapeHtml, formatTimestamp } from "./iqlight-utils.js?v=0.21.0";
+
+const SOURCE = {
+  motion: { label: "Per Bewegungsmelder an", icon: "mdi:motion-sensor" },
+  switch: { label: "Per Lichtschalter an", icon: "mdi:light-switch" },
+  mode: { label: "Licht vom Modus", icon: "mdi:palette-outline" },
+  other: { label: "Von außen eingeschaltet", icon: "mdi:lightbulb-outline" },
+};
+
+const OFF_ACTION = {
+  scene: "dann Szene",
+  restore: "dann Modus-Licht",
+  keep: "Licht bleibt an",
+};
+
+/** "4:05" for 245 s, "1:02:05" past an hour. */
+export function formatCountdown(seconds) {
+  const s = Math.max(0, Math.round(seconds));
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const sec = String(s % 60).padStart(2, "0");
+  return h ? `${h}:${String(m).padStart(2, "0")}:${sec}` : `${m}:${sec}`;
+}
+
+function clock(ts) {
+  return new Date(ts * 1000).toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" });
+}
+
+function countdown(ts, nowSec) {
+  return `<b class="ov-countdown" data-until="${ts}">${formatCountdown(ts - nowSec)}</b>`;
+}
+
+/** Live values of one light from hass: "70 % · 2700 K" or a colour dot. */
+function lightDetail(stateObj) {
+  const a = stateObj?.attributes || {};
+  const parts = [];
+  if (a.brightness != null) parts.push(`${brightnessToPercent(a.brightness)} %`);
+  let swatch = "";
+  if (a.color_mode === "color_temp" && a.color_temp_kelvin) {
+    parts.push(`${a.color_temp_kelvin} K`);
+  } else if (Array.isArray(a.rgb_color) && a.color_mode && a.color_mode !== "color_temp") {
+    swatch = `<span class="swatch" style="background:rgb(${a.rgb_color.map(Number).join(",")})"></span>`;
+  }
+  return { text: parts.join(" · "), swatch };
+}
+
+/** Rooms with at least one light on, as shown in the overview (pure, testable). */
+export function litRooms(state) {
+  const rooms = state?.rooms || [];
+  const status = state?.room_status || {};
+  return rooms
+    .map((room) => ({ room, s: status[room.id] || {} }))
+    .filter(({ s }) => (s.groups || []).some((g) => (g.lights_on || []).length));
+}
+
+/** Signature of all room lights' on/off and values, to re-render on hass changes. */
+export function lightSignature(state, hass) {
+  const ids = new Set((state?.rooms || []).flatMap((r) => r.lights || []));
+  return [...ids]
+    .sort()
+    .map((id) => {
+      const st = hass?.states?.[id];
+      const a = st?.attributes || {};
+      return `${id}=${st?.state}/${a.brightness ?? ""}/${a.color_temp_kelvin ?? ""}/${(a.rgb_color || []).join(",")}`;
+    })
+    .join("|");
+}
+
+function groupHtml(group, ctx) {
+  const { hass, nowSec, phases, multi } = ctx;
+  const src = SOURCE[group.source] || SOURCE.other;
+  const lines = [];
+  if (group.source === "motion") {
+    if (group.motion) {
+      lines.push(`<ha-icon icon="mdi:run"></ha-icon> Bewegung erkannt · Timer startet, sobald keine Bewegung mehr (${group.off_minutes ?? "?"} min)`);
+    } else if (group.off_at) {
+      const after = group.off_action && group.off_action !== "off" ? ` (${OFF_ACTION[group.off_action] || group.off_action})` : "";
+      lines.push(`<ha-icon icon="mdi:timer-outline"></ha-icon> Aus in ${countdown(group.off_at, nowSec)} · um ${clock(group.off_at)}${after}`);
+    } else if (group.off_action === "keep") {
+      lines.push('<ha-icon icon="mdi:timer-off-outline"></ha-icon> Kein Aus-Timer (Licht bleibt an)');
+    }
+  } else if (group.source === "switch") {
+    lines.push('<ha-icon icon="mdi:timer-off-outline"></ha-icon> Kein Aus-Timer, bleibt an bis zum nächsten Schalterdruck');
+  }
+  if (group.paused_until) {
+    lines.push(`<ha-icon icon="mdi:motion-sensor-off"></ha-icon> Bewegungsmelder gesperrt noch ${countdown(group.paused_until, nowSec)} · bis ${clock(group.paused_until)}`);
+  }
+  if (group.daylight) {
+    const phase = phases[group.daylight.phase] || group.daylight.phase;
+    lines.push(`<ha-icon icon="mdi:weather-sunset"></ha-icon> Tagesverlauf ${escapeHtml(phase)} · ${group.daylight.brightness_pct} % · ${group.daylight.kelvin} K`);
+  }
+  const lights = (group.lights_on || []).map((id) => {
+    const st = hass?.states?.[id];
+    const name = st?.attributes?.friendly_name || id;
+    const d = lightDetail(st);
+    return `<div class="ov-light">${d.swatch || '<ha-icon icon="mdi:lightbulb-on" style="--mdc-icon-size:16px;color:#f59e0b;"></ha-icon>'}
+      <span>${escapeHtml(name)}</span>${d.text ? `<span class="item-meta">${escapeHtml(d.text)}</span>` : ""}</div>`;
+  });
+  const off = (group.lights || []).length - (group.lights_on || []).length;
+  return `<div class="ov-group ${multi ? "multi" : ""}">
+    <div class="ov-source"><ha-icon icon="${src.icon}"></ha-icon> ${src.label}</div>
+    ${lines.map((l) => `<div class="ov-line">${l}</div>`).join("")}
+    <div class="ov-lights">${lights.join("")}${off > 0 ? `<div class="item-meta">${off} weitere aus</div>` : ""}</div>
+  </div>`;
+}
+
+export function renderOverviewTab(panel) {
+  const st = panel._state;
+  const hass = panel._hass;
+  const nowSec = Date.now() / 1000;
+  const phases = Object.fromEntries((st.daylight?.phases || []).map((p) => [p.id, p.name]));
+  const lit = litRooms(st);
+  const enabled = st.enabled !== false;
+
+  if (!lit.length) {
+    return `<section class="section ov-empty">
+      <ha-icon icon="mdi:lightbulb-off-outline"></ha-icon>
+      <div><b>Gerade ist in keinem Raum Licht an.</b>
+      <div class="item-meta">Sobald ein Licht angeht, erscheint der Raum hier mit Auslöser und Timer.</div></div>
+    </section>`;
+  }
+
+  return `<div class="grid ov-grid">
+    ${lit.map(({ room, s }) => {
+      const groups = (s.groups || []).filter((g) => (g.lights_on || []).length);
+      const multi = groups.length > 1;
+      const controlled = enabled || s.room_switch;
+      return `<div class="card room-card ov-card" style="--accent:${escapeHtml(room.color || "#3b82f6")};">
+        <div class="card-title-row">
+          <div class="iq-icon lit"><ha-icon icon="${escapeHtml(room.icon || "mdi:sofa-outline")}"></ha-icon></div>
+          <div>
+            <div class="card-name">${escapeHtml(room.name)}</div>
+            <div class="item-meta">${controlled ? `Modus ${escapeHtml(st.active_profile_name || "")}` : "IQLight steuert diesen Raum gerade nicht"}${(s.windows_open || []).length ? " · Fenster offen" : ""}</div>
+          </div>
+        </div>
+        ${groups.map((g) => groupHtml(g, { hass, nowSec, phases, multi })).join("")}
+        ${s.last_event ? `<div class="item-meta ov-last">${escapeHtml(s.last_event)} · ${formatTimestamp(s.last_event_at)}</div>` : ""}
+        ${s.status === "paused" || s.partially_paused
+          ? `<div class="card-actions"><button class="btn btn-sm" data-ov-resume="${escapeHtml(room.id)}"><ha-icon icon="mdi:play"></ha-icon> Bewegungsmelder wieder freigeben</button></div>`
+          : ""}
+      </div>`;
+    }).join("")}
+  </div>`;
+}
+
+export function bindOverviewTab(panel) {
+  panel.shadowRoot.querySelectorAll("[data-ov-resume]").forEach((el) =>
+    el.addEventListener("click", async () => {
+      try {
+        const res = await panel._hass.callWS({ type: "iqlight/room/resume", room_id: el.dataset.ovResume });
+        if (res?.state) panel._state = res.state;
+        panel._showToast("Bewegungsmelder wieder aktiv");
+      } catch (err) {
+        panel._showToast(`Fehler: ${err?.message || err}`, true);
+      }
+    })
+  );
+}
+
+/** Updates only the countdown numbers, once a second, without a re-render. */
+export function tickOverview(root) {
+  const nowSec = Date.now() / 1000;
+  let expired = false;
+  root.querySelectorAll(".ov-countdown[data-until]").forEach((el) => {
+    const left = Number(el.dataset.until) - nowSec;
+    if (left <= 0) expired = true;
+    el.textContent = formatCountdown(left);
+  });
+  return expired;
+}
+
+export const OVERVIEW_CSS = `
+.ov-grid { margin-top: 0; }
+.ov-card .card-title-row { margin-bottom: 10px; }
+.ov-group { display: grid; gap: 6px; }
+.ov-group.multi { border-top: 1px solid var(--iq-line, rgba(127,127,127,0.2)); padding-top: 10px; margin-top: 10px; }
+.ov-group.multi:first-of-type { border-top: 0; padding-top: 0; margin-top: 0; }
+.ov-source { font-weight: 700; font-size: 13px; display: flex; align-items: center; gap: 6px; }
+.ov-line { font-size: 13px; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.ov-source ha-icon, .ov-line ha-icon { --mdc-icon-size: 16px; opacity: 0.8; }
+.ov-countdown { font-variant-numeric: tabular-nums; }
+.ov-lights { display: grid; gap: 4px; margin-top: 2px; }
+.ov-light { display: flex; align-items: center; gap: 8px; font-size: 13px; }
+.ov-light .item-meta { margin-left: auto; }
+.ov-last { margin-top: 10px; }
+.ov-empty { display: flex; align-items: center; gap: 12px; }
+.ov-empty > ha-icon { --mdc-icon-size: 32px; opacity: 0.6; }
+`;

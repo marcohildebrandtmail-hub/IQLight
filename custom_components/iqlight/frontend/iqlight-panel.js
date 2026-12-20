@@ -1,32 +1,40 @@
-/* IQLight 0.20.1 · native ES module sidebar panel · zero build step */
-import { DESIGN_CSS, LOGO, masterSwitch } from "./iqlight-design.js?v=0.20.1";
+/* IQLight 0.21.0 · native ES module sidebar panel · zero build step */
+import { DESIGN_CSS, LOGO, masterSwitch } from "./iqlight-design.js?v=0.21.0";
 import {
   PRESET_COLORS,
   PRESET_ICONS,
   brightnessToPercent,
   escapeHtml,
   formatTimestamp,
-  groupItemsByArea,
   itemSummary,
   itemSwatchColor,
   percentToBrightness,
   profileStatsText,
-} from "./iqlight-utils.js?v=0.20.1";
-import { bindCombinedTab, renderCombinedTab } from "./iqlight-combined.js?v=0.20.1";
+} from "./iqlight-utils.js?v=0.21.0";
+import { bindCombinedTab, renderCombinedTab } from "./iqlight-combined.js?v=0.21.0";
 import {
   bindModeRooms,
   bindRoomsTab,
   renderModeRooms,
   renderRoomsTab,
   setDaylightContext,
-} from "./iqlight-rooms.js?v=0.20.1";
-import { bindDaylightTab, renderDaylightTab } from "./iqlight-daylight.js?v=0.20.1";
+} from "./iqlight-rooms.js?v=0.21.0";
+import { bindDaylightTab, renderDaylightTab } from "./iqlight-daylight.js?v=0.21.0";
+import {
+  OVERVIEW_CSS,
+  bindOverviewTab,
+  lightSignature,
+  litRooms,
+  renderOverviewTab,
+  tickOverview,
+} from "./iqlight-overview.js?v=0.21.0";
 
-const FRONTEND_VERSION = "0.20.1";
-const PANEL_TAG = "iqlight-panel-0-20-1";
+const FRONTEND_VERSION = "0.21.0";
+const PANEL_TAG = "iqlight-panel-0-21-0";
 
 const PANEL_CSS = `
 ${DESIGN_CSS}
+${OVERVIEW_CSS}
 :host {
   display: block;
   container: panel / inline-size;
@@ -949,7 +957,7 @@ class IQLightPanel extends HTMLElement {
     this._state = null;
     this._catalog = null;
     this._modeFilter = "";
-    this._tab = "profiles";
+    this._tab = "overview";
     this._toast = null;
     this._toastTimer = null;
     this._closeMenu = (event) => {
@@ -965,18 +973,6 @@ class IQLightPanel extends HTMLElement {
         menu.querySelector("summary").focus();
       }
     });
-
-    // Snapshot tab state
-    this._snapName = "";
-    this._snapIcon = "mdi:party-popper";
-    this._snapColor = "#8b5cf6";
-    this._snapDesc = "";
-    this._snapAreas = new Set();
-    this._snapIncludeOff = false;
-    this._snapIncludePresets = true;
-    this._snapSkipGroups = true;
-    this._snapLock = true;
-    this._snapPreview = null;
 
     // Editor tab state
     this._editProfile = null;
@@ -1010,7 +1006,6 @@ class IQLightPanel extends HTMLElement {
 
     // Banner / settings state
     this._masterRoomsOpen = false;
-    this._settingsDraft = null;
     this._deferredRender = false;
   }
 
@@ -1019,6 +1014,15 @@ class IQLightPanel extends HTMLElement {
     this._hass = hass;
     if (first) {
       this._connect();
+      return;
+    }
+    // The live overview shows the lights' real values: follow HA state changes.
+    if (this._tab === "overview" && this._state) {
+      const sig = lightSignature(this._state, hass);
+      if (sig !== this._overviewSig) {
+        this._overviewSig = sig;
+        this._renderUnlessTyping();
+      }
     }
   }
 
@@ -1103,6 +1107,10 @@ class IQLightPanel extends HTMLElement {
     document.addEventListener("pointerdown", this._closeMenu, true);
     document.addEventListener("focusin", this._closeMenu, true);
     this._renderNav();
+    clearInterval(this._ticker);
+    this._ticker = setInterval(() => {
+      if (this._tab === "overview") tickOverview(this.shadowRoot);
+    }, 1000);
     // Lovelace views and HA panels detach and re-attach elements; resubscribe so
     // live updates keep working after the element comes back.
     if (this._hass && !this._unsub && !this._connecting) {
@@ -1113,6 +1121,8 @@ class IQLightPanel extends HTMLElement {
   disconnectedCallback() {
     document.removeEventListener("pointerdown", this._closeMenu, true);
     document.removeEventListener("focusin", this._closeMenu, true);
+    clearInterval(this._ticker);
+    this._ticker = null;
     if (this._unsub) {
       this._unsub();
       this._unsub = null;
@@ -1281,58 +1291,6 @@ class IQLightPanel extends HTMLElement {
     }
   }
 
-  async _loadPreview() {
-    try {
-      const res = await this._hass.callWS({
-        type: "iqlight/preview_capture",
-        areas: Array.from(this._snapAreas),
-        include_off: this._snapIncludeOff,
-        include_presets: this._snapIncludePresets,
-        skip_light_groups: this._snapSkipGroups,
-      });
-      this._snapPreview = res.items || [];
-      this._render();
-    } catch (err) {
-      this._showToast(`Vorschau fehlgeschlagen: ${err?.message || err}`, true);
-    }
-  }
-
-  async _saveSnapshot(overwriteProfileId = null) {
-    const name = overwriteProfileId
-      ? this._state.profiles.find((p) => p.id === overwriteProfileId)?.name || this._snapName
-      : this._snapName.trim();
-    if (!name) {
-      this._showToast("Bitte zuerst einen Namen für den Modus eingeben", true);
-      return;
-    }
-    try {
-      const payload = {
-        type: "iqlight/profile/capture",
-        name,
-        icon: this._snapIcon,
-        color: this._snapColor,
-        description: this._snapDesc,
-        areas: Array.from(this._snapAreas),
-        include_off: this._snapIncludeOff,
-        include_presets: this._snapIncludePresets,
-        skip_light_groups: this._snapSkipGroups,
-        lock_automations: this._snapLock,
-      };
-      if (overwriteProfileId) payload.profile_id = overwriteProfileId;
-      const res = await this._hass.callWS(payload);
-      this._state = res.state;
-      this._snapName = "";
-      this._snapDesc = "";
-      this._snapPreview = null;
-      this._tab = "profiles";
-      this._showToast(
-        `Modus „${res.profile.name}“ gespeichert (${res.profile.items.length} Elemente)`
-      );
-    } catch (err) {
-      this._showToast(`Speichern fehlgeschlagen: ${err?.message || err}`, true);
-    }
-  }
-
   async _duplicateProfile(profileId) {
     try {
       const res = await this._hass.callWS({
@@ -1446,20 +1404,6 @@ class IQLightPanel extends HTMLElement {
       .join("")}</div>`;
   }
 
-  async _saveSettings(formData) {
-    try {
-      const res = await this._hass.callWS({
-        type: "iqlight/settings/save",
-        settings: formData,
-      });
-      this._state = res.state;
-      this._settingsDraft = JSON.parse(JSON.stringify(res.state?.settings || {}));
-      this._showToast("Einstellungen gespeichert");
-    } catch (err) {
-      this._showToast(`Fehler: ${err?.message || err}`, true);
-    }
-  }
-
   _renderProfilesTab() {
     const { profiles, active_profile_id: activeId, enabled = true } = this._state;
     // Partial mode: master off, but modes still act in rooms with their room switch on.
@@ -1527,102 +1471,6 @@ class IQLightPanel extends HTMLElement {
       if (!card.hidden) matches++;
     });
     this.shadowRoot.getElementById("no-modes").hidden = matches > 0;
-  }
-
-  _renderSnapshotTab() {
-    const areas = this._catalog?.areas || [];
-    const previewHtml =
-      this._snapPreview === null
-        ? `<div class="item-meta">Klicke auf „Vorschau laden“, um genau zu sehen, welche Lichter &amp; WLED-Presets aufgenommen werden.</div>`
-        : this._snapPreview.length === 0
-          ? `<div class="item-meta">Aktuell sind in den gewählten Bereichen keine passenden Lichter aktiv.</div>`
-          : groupItemsByArea(this._snapPreview, areas)
-              .map(
-                (g) => `
-                <div style="margin-top:10px;">
-                  <div style="font-size:12px;font-weight:700;margin-bottom:4px;opacity:0.8;">${escapeHtml(g.label)} (${g.items.length})</div>
-                  ${g.items
-                    .map(
-                      (item) => `
-                      <div class="item-row">
-                        <div class="item-left">
-                          <span class="swatch" style="background:${itemSwatchColor(item)}"></span>
-                          <div>
-                            <div style="font-size:13px;font-weight:600;">${escapeHtml(item.name || item.entity_id)}</div>
-                            <div class="item-meta">${escapeHtml(item.entity_id)}</div>
-                          </div>
-                        </div>
-                        <span class="badge badge-info">${escapeHtml(itemSummary(item))}</span>
-                      </div>`
-                    )
-                    .join("")}
-                </div>`
-              )
-              .join("");
-
-    return `
-      <div class="section">
-        <h2>Live-Snapshot als neuen Modus speichern</h2>
-        <div class="notice">
-          Stelle deine Lichter wie gewünscht ein. Über die Vorschau kannst du vor dem Speichern prüfen, welche Lichter und Presets der Modus übernimmt.
-        </div>
-        <div class="form-grid">
-          <label class="field">Name des Modus
-            <input type="text" id="snap-name" placeholder="z. B. Party, Halloween, Gemütlich" value="${escapeHtml(this._snapName)}" />
-          </label>
-          <label class="field">Kurzbeschreibung (optional)
-            <input type="text" id="snap-desc" placeholder="z. B. Besuch am Abend im EG + Terrasse" value="${escapeHtml(this._snapDesc)}" />
-          </label>
-          <label class="field">Symbol
-            <select id="snap-icon">
-              ${PRESET_ICONS.map(
-                (ic) =>
-                  `<option value="${ic}" ${this._snapIcon === ic ? "selected" : ""}>${ic.replace("mdi:", "")}</option>`
-              ).join("")}
-            </select>
-          </label>
-          <label class="field">Akzentfarbe
-            <div class="swatch-picker">
-              ${PRESET_COLORS.map(
-                (c) =>
-                  `<button type="button" class="color-dot ${this._snapColor === c ? "selected" : ""}" style="background:${c}" aria-label="Farbe ${c}" data-snap-color="${c}"></button>`
-              ).join("")}
-            </div>
-          </label>
-        </div>
-
-        <div style="margin-top:14px;">
-          <div style="font-size:12px;font-weight:600;color:var(--secondary-text-color);margin-bottom:6px;">
-            Bereiche filtern (nichts gewählt = ganzes Haus):
-          </div>
-          <div class="chips">
-            ${areas
-              .map(
-                (a) =>
-                  `<button type="button" class="chip ${this._snapAreas.has(a.area_id) ? "selected" : ""}" data-snap-area="${escapeHtml(a.area_id)}">${escapeHtml(a.name)}</button>`
-              )
-              .join("")}
-          </div>
-        </div>
-
-        <div style="margin-top:12px;">
-          <label class="check-row"><input type="checkbox" id="snap-lock" ${this._snapLock ? "checked" : ""} /> Externe Automatik in diesem Modus sperren</label>
-          <label class="check-row"><input type="checkbox" id="snap-presets" ${this._snapIncludePresets ? "checked" : ""} /> WLED-/Szenen-Voreinstellungen mit speichern</label>
-          <label class="check-row"><input type="checkbox" id="snap-off" ${this._snapIncludeOff ? "checked" : ""} /> Auch ausgeschaltete Lichter mit speichern (werden beim Aktivieren explizit ausgeschaltet)</label>
-          <label class="check-row"><input type="checkbox" id="snap-skip-groups" ${this._snapSkipGroups ? "checked" : ""} /> Hue-/Licht-Gruppen überspringen (Einzellichter bevorzugen)</label>
-        </div>
-
-        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:14px;">
-          <button class="btn" id="btn-snap-preview"><ha-icon icon="mdi:eye-outline"></ha-icon> Vorschau laden</button>
-          <button class="btn btn-primary" id="btn-snap-save"><ha-icon icon="mdi:content-save-outline"></ha-icon> Als Modus speichern</button>
-        </div>
-      </div>
-
-      <div class="section">
-        <h2>Snapshot-Vorschau ${this._snapPreview ? `(${this._snapPreview.length} Elemente)` : ""}</h2>
-        ${previewHtml}
-      </div>
-    `;
   }
 
   _renderEditorTab() {
@@ -1884,75 +1732,6 @@ class IQLightPanel extends HTMLElement {
     `;
   }
 
-  _renderSettingsTab() {
-    if (!this._settingsDraft) {
-      this._settingsDraft = JSON.parse(JSON.stringify(this._state?.settings || {}));
-    }
-    const s = this._settingsDraft;
-    const blockers = this._catalog?.blockers || [];
-    const selectedBlockers = new Set(s.global_sync_blockers || []);
-
-    return `
-      <div class="section">
-        <h2>Globale Einstellungen</h2>
-        <div class="notice">
-          Bestehende Automatisierungen laufen weiter. Für Sperren kannst du die Blocker-Synchronisation einschalten oder den Sensor <code>binary_sensor.iqlight_automatik_gesperrt</code> in deinen Automatisierungen verwenden.
-        </div>
-        <div class="form-grid">
-          <label class="field">Standard-Übergangszeit (Sekunden)
-            <input type="number" id="set-trans" min="0" max="60" step="0.5" value="${s.default_transition ?? 1}" />
-          </label>
-          <label class="field">Standard Auto-Reset (z. B. Im Bett)
-            <select id="set-reset">
-              <option value="">Aus</option>
-              ${blockers
-                .map(
-                  (b) =>
-                    `<option value="${escapeHtml(b.entity_id)}" ${s.default_auto_reset_entity === b.entity_id ? "selected" : ""}>${escapeHtml(b.name)} (${escapeHtml(b.entity_id)})</option>`
-                )
-                .join("")}
-            </select>
-          </label>
-        </div>
-        <div style="margin-top:10px;">
-          <label class="check-row"><input type="checkbox" id="set-backup" ${s.auto_backup_before_activate !== false ? "checked" : ""} /> Vor dem Moduswechsel den aktuellen Zustand sichern</label>
-          <label class="check-row"><input type="checkbox" id="set-sync-en" ${s.sync_blockers_enabled ? "checked" : ""} /> Externe Blocker-Helfer synchronisieren</label>
-        </div>
-        ${
-          s.sync_blockers_enabled
-            ? `<div style="margin-top:10px;">
-                <div style="font-size:12px;font-weight:600;margin-bottom:6px;">Welche <code>input_boolean</code>-Helfer sollen bei gesperrten Modi mitgeschaltet werden?</div>
-                <div class="chips">
-                  ${blockers
-                    .filter((b) => /party|block|sperr|licht|besuch/i.test(b.entity_id + b.name))
-                    .map(
-                      (b) =>
-                        `<button type="button" class="chip ${selectedBlockers.has(b.entity_id) ? "selected" : ""}" data-sync-blocker="${escapeHtml(b.entity_id)}">${escapeHtml(b.name)}</button>`
-                    )
-                    .join("")}
-                </div>
-               </div>`
-            : ""
-        }
-        <div style="margin-top:14px;">
-          <button class="btn btn-primary" id="btn-set-save"><ha-icon icon="mdi:content-save"></ha-icon> Einstellungen speichern</button>
-        </div>
-      </div>
-
-      <div class="section">
-        <h2>IQLight-Entitäten in Home Assistant</h2>
-        <div class="item-row"><div><b>select.iqlight_profil</b><div class="item-meta">Aktiven Modus per Dropdown oder Automation umschalten</div></div></div>
-        <div class="item-row"><div><b>binary_sensor.iqlight_automatik_gesperrt</b><div class="item-meta">AN, wenn das aktive Profil Bewegungs-/Automatiklicht sperrt</div></div></div>
-        <div class="item-row"><div><b>binary_sensor.iqlight_automatik_gesperrt_&lt;raum&gt;</b><div class="item-meta">Pro Bereich: AN, wenn das aktive Profil diesen Raum sperrt (gesperrte Bereiche leer = ganzes Haus)</div></div></div>
-        <div class="item-row"><div><b>sensor.iqlight_aktives_profil</b><div class="item-meta">Status-Sensor mit Profilname, Elementanzahl &amp; gesperrten Bereichen</div></div></div>
-        <div class="item-row"><div><b>sensor.iqlight_raum_&lt;raum&gt;</b><div class="item-meta">Pro IQLight-Raum: Bewegungsmelder aktiv, Pausiert, Fenster offen oder Modus-Licht – mit letztem Ereignis als Attribut</div></div></div>
-        <div class="item-row"><div><b>switch.iqlight_hauptschalter</b><div class="item-meta">Hauptschalter für IQLight (AN/AUS) – ideal zum Konfigurieren &amp; Testen</div></div></div>
-        <div class="item-row"><div><b>switch.iqlight_freies_design</b><div class="item-meta">1-Klick-Schalter für „Freies Design“ ohne Lichtänderung</div></div></div>
-        <div class="item-row"><div><b>light.iqlight_&lt;name&gt;</b><div class="item-meta">Automatisch erkannte oder manuell angelegte Kombi-Leuchten (Warmweiß + Kaltweiß → Helligkeit &amp; Kelvin)</div></div></div>
-      </div>
-    `;
-  }
-
   _render() {
     const st = this._state;
     if (!st) {
@@ -1975,18 +1754,18 @@ class IQLightPanel extends HTMLElement {
     const partialActive = !enabled && activeRoomCount > 0;
     const status = enabled ? "Aktiver Modus" : partialActive ? "Teilbetrieb" : "Pausiert";
     const tabs = [
+      ["overview", "pulse", "Übersicht", "Live", litRooms(st).length],
       ["profiles", "view-grid-outline", "Modi", "Modi", st.profiles.length],
       ["rooms", "floor-plan", "Räume", "Räume", rooms.length],
       ["daylight", "weather-sunset", "Tagesverlauf", "Tag"],
       ["combined", "lightbulb-multiple-outline", "Kombi-Leuchten", "Kombi", st.combined_lights?.length],
-      ["snapshot", "camera-outline", "Live-Snapshot", "Snapshot"],
-      ["editor", "tune", "Editor", "Editor"],
-      ["settings", "cog-outline", "Einstellungen", "System"],
     ];
     const candidates = this._catalog?.combined_candidates?.length;
     setDaylightContext(st.daylight, st.daylight_status);
     const bodyHtml =
-      this._tab === "profiles"
+      this._tab === "overview"
+        ? renderOverviewTab(this)
+        : this._tab === "profiles"
         ? this._renderProfilesTab()
         : this._tab === "rooms"
           ? renderRoomsTab(this)
@@ -1994,11 +1773,7 @@ class IQLightPanel extends HTMLElement {
             ? renderDaylightTab(this)
           : this._tab === "combined"
             ? renderCombinedTab(this)
-            : this._tab === "snapshot"
-              ? this._renderSnapshotTab()
-              : this._tab === "editor"
-                ? this._renderEditorTab()
-                : this._renderSettingsTab();
+            : this._renderEditorTab();
 
     this._contentRoot().innerHTML = `
       <div class="wrap">
@@ -2133,9 +1908,6 @@ class IQLightPanel extends HTMLElement {
         const nextTab = el.dataset.tab;
         if (nextTab === this._tab) return;
         if (!this._confirmDiscard(nextTab)) return;
-        if (nextTab === "settings") {
-          this._settingsDraft = JSON.parse(JSON.stringify(this._state?.settings || {}));
-        }
         this._modeFilter = "";
         this._tab = nextTab;
         this._scrollTo = ".tabs";
@@ -2166,6 +1938,7 @@ class IQLightPanel extends HTMLElement {
     if (this._tab === "rooms") bindRoomsTab(this);
     if (this._tab === "combined") bindCombinedTab(this);
     if (this._tab === "daylight") bindDaylightTab(this);
+    if (this._tab === "overview") bindOverviewTab(this);
     r.getElementById("btn-normal")?.addEventListener("click", () => this._activate("normal"));
 
     r.querySelectorAll(".more-actions button").forEach((el) =>
@@ -2183,45 +1956,6 @@ class IQLightPanel extends HTMLElement {
     r.querySelectorAll("[data-act='delete']").forEach((el) =>
       el.addEventListener("click", () => this._deleteProfile(el.dataset.id))
     );
-
-    // Snapshot tab bindings
-    r.getElementById("snap-name")?.addEventListener("input", (e) => {
-      this._snapName = e.target.value;
-    });
-    r.getElementById("snap-desc")?.addEventListener("input", (e) => {
-      this._snapDesc = e.target.value;
-    });
-    r.getElementById("snap-icon")?.addEventListener("change", (e) => {
-      this._snapIcon = e.target.value;
-    });
-    r.querySelectorAll("[data-snap-color]").forEach((el) =>
-      el.addEventListener("click", () => {
-        this._snapColor = el.dataset.snapColor;
-        this._render();
-      })
-    );
-    r.querySelectorAll("[data-snap-area]").forEach((el) =>
-      el.addEventListener("click", () => {
-        const aid = el.dataset.snapArea;
-        if (this._snapAreas.has(aid)) this._snapAreas.delete(aid);
-        else this._snapAreas.add(aid);
-        this._render();
-      })
-    );
-    r.getElementById("snap-lock")?.addEventListener("change", (e) => {
-      this._snapLock = e.target.checked;
-    });
-    r.getElementById("snap-presets")?.addEventListener("change", (e) => {
-      this._snapIncludePresets = e.target.checked;
-    });
-    r.getElementById("snap-off")?.addEventListener("change", (e) => {
-      this._snapIncludeOff = e.target.checked;
-    });
-    r.getElementById("snap-skip-groups")?.addEventListener("change", (e) => {
-      this._snapSkipGroups = e.target.checked;
-    });
-    r.getElementById("btn-snap-preview")?.addEventListener("click", () => this._loadPreview());
-    r.getElementById("btn-snap-save")?.addEventListener("click", () => this._saveSnapshot());
 
     // Editor tab bindings
     if (this._editProfile && this._tab === "editor") {
@@ -2406,45 +2140,7 @@ class IQLightPanel extends HTMLElement {
     }
 
     // Settings tab bindings
-    if (this._tab === "settings") {
-      if (!this._settingsDraft) {
-        this._settingsDraft = JSON.parse(JSON.stringify(this._state?.settings || {}));
-      }
-      const s = this._settingsDraft;
-      r.getElementById("set-trans")?.addEventListener("input", (e) => {
-        s.default_transition = Number(e.target.value || 0);
-      });
-      r.getElementById("set-reset")?.addEventListener("change", (e) => {
-        s.default_auto_reset_entity = e.target.value || null;
-      });
-      r.getElementById("set-backup")?.addEventListener("change", (e) => {
-        s.auto_backup_before_activate = e.target.checked;
-      });
-      r.getElementById("set-sync-en")?.addEventListener("change", (e) => {
-        s.sync_blockers_enabled = e.target.checked;
-        this._render();
-      });
-      r.querySelectorAll("[data-sync-blocker]").forEach((el) =>
-        el.addEventListener("click", () => {
-          const eid = el.dataset.syncBlocker;
-          const list = new Set(s.global_sync_blockers || []);
-          if (list.has(eid)) list.delete(eid);
-          else list.add(eid);
-          s.global_sync_blockers = Array.from(list);
-          this._render();
-        })
-      );
-      r.getElementById("btn-set-save")?.addEventListener("click", () => {
-        const next = {
-          default_transition: Number(r.getElementById("set-trans")?.value || 1),
-          auto_backup_before_activate: Boolean(r.getElementById("set-backup")?.checked),
-          sync_blockers_enabled: Boolean(r.getElementById("set-sync-en")?.checked),
-          global_sync_blockers: s.global_sync_blockers || [],
-          default_auto_reset_entity: r.getElementById("set-reset")?.value || null,
-        };
-        this._saveSettings(next);
-      });
-    }
+
   }
 }
 
