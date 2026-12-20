@@ -18,7 +18,7 @@ A mode has *room defaults*; a room inside a mode either uses them or has its own
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 _ID_RE = re.compile(r"[^a-z0-9_]+")
@@ -166,6 +166,49 @@ class Room:
     windows: list[str] = field(default_factory=list)
     lux_sensor: str | None = None
     sort_order: int = 100
+    # Missing key = entire room (also future lights). An empty list means no lights.
+    motion_targets: dict[str, list[str]] = field(default_factory=dict)
+    switch_targets: dict[str, list[str]] = field(default_factory=dict)
+
+    @property
+    def has_targets(self) -> bool:
+        return bool(self.motion_targets or self.switch_targets)
+
+    def control_groups(self) -> list[Room]:
+        """Partition the lights by their controlling inputs, keeping the real room ID.
+
+        Overlapping selections share timers only for their common lights. Traditional
+        rooms stay intact, including their scene, preset and group behaviour.
+        """
+        if not self.has_targets:
+            return [self]
+        groups: dict[tuple[tuple[str, ...], tuple[str, ...]], list[str]] = {}
+        for light in self.lights:
+            if _domain(light) not in ("light", "switch"):
+                continue
+            sensors = tuple(
+                s for s in self.motion_sensors if light in self.motion_targets.get(s, self.lights)
+            )
+            switches = tuple(
+                s for s in self.switches if light in self.switch_targets.get(s, self.lights)
+            )
+            groups.setdefault((sensors, switches), []).append(light)
+        return [
+            replace(self, lights=lights, motion_sensors=list(sensors), switches=list(switches))
+            for (sensors, switches), lights in groups.items()
+        ]
+
+    def replace_lights(self, old: set[str], new: str | None = None) -> None:
+        """Keep assignments when merging warm/cold channels or removing a light."""
+
+        def update(ids: list[str]) -> list[str]:
+            replaced = (new if e in old else e for e in ids)
+            return list(dict.fromkeys(e for e in replaced if e is not None))
+
+        self.lights = update(self.lights)
+        for mapping in (self.motion_targets, self.switch_targets):
+            for source, targets in mapping.items():
+                mapping[source] = update(targets)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -178,6 +221,8 @@ class Room:
             "power_switches": list(self.power_switches),
             "switches": list(self.switches),
             "motion_sensors": list(self.motion_sensors),
+            "motion_targets": {s: list(ids) for s, ids in self.motion_targets.items()},
+            "switch_targets": {s: list(ids) for s, ids in self.switch_targets.items()},
             "windows": list(self.windows),
             "lux_sensor": self.lux_sensor,
             "sort_order": self.sort_order,
@@ -206,6 +251,21 @@ class Room:
             for eid in _entity_list(raw.get("lights"), LIGHT_DOMAINS)
             if eid not in power_switches
         ]
+        switches = _entity_list(raw.get("switches"), SWITCH_DOMAINS)
+        sensors = _entity_list(raw.get("motion_sensors"), MOTION_DOMAINS)
+
+        def targets(key: str, inputs: list[str]) -> dict[str, list[str]]:
+            mapping = raw.get(key)
+            if not isinstance(mapping, dict):
+                return {}
+            return {
+                source: [
+                    e for e in _entity_list(mapping[source], ("light", "switch")) if e in lights
+                ]
+                for source in inputs
+                if source in mapping
+            }
+
         return cls(
             id=rid,
             name=name,
@@ -214,8 +274,10 @@ class Room:
             area_id=area_id,
             lights=lights,
             power_switches=power_switches,
-            switches=_entity_list(raw.get("switches"), SWITCH_DOMAINS),
-            motion_sensors=_entity_list(raw.get("motion_sensors"), MOTION_DOMAINS),
+            switches=switches,
+            motion_sensors=sensors,
+            motion_targets=targets("motion_targets", sensors),
+            switch_targets=targets("switch_targets", switches),
             windows=_entity_list(raw.get("windows"), WINDOW_DOMAINS),
             lux_sensor=_optional_entity(raw.get("lux_sensor"), LUX_DOMAINS),
             sort_order=sort_order,

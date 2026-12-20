@@ -1,9 +1,9 @@
-/* IQLight 0.12.1 · combined CCT lights tab · zero dependencies */
+/* IQLight 0.14.0 · combined CCT lights tab · zero dependencies */
 import {
   brightnessToPercent,
   escapeHtml,
   itemSwatchColor,
-} from "./iqlight-utils.js?v=0.12.1";
+} from "./iqlight-utils.js?v=0.14.0";
 
 const CAL_TEST_KELVINS = [2700, 3500, 4000, 5000, 6500];
 
@@ -118,7 +118,7 @@ function renderEditorCard(panel) {
   const cat = panel._catalog || {};
   const isNew = !ed.id;
   return `
-    <div class="section" id="cl-editor" style="border-left:4px solid #14b8a6;">
+    <div class="section" id="cl-editor">
       <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-bottom:12px;">
         <h2 style="margin:0;">${isNew ? "Neue Kombi-Leuchte" : `Kombi-Leuchte bearbeiten: ${escapeHtml(ed.name)}`}</h2>
         <div style="display:flex;gap:8px;flex-wrap:wrap;">
@@ -180,7 +180,7 @@ export function renderCombinedTab(panel) {
   const editorHtml = renderEditorCard(panel);
 
   const candidatesHtml = candidates.length
-    ? `<div class="section" id="cl-candidates" style="border-left:4px solid #14b8a6;">
+    ? `<div class="section" id="cl-candidates">
         <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-bottom:8px;">
           <div>
             <h2 style="margin:0;">Automatisch erkannte Kombi-Leuchten (${candidates.length})</h2>
@@ -200,7 +200,7 @@ export function renderCombinedTab(panel) {
           ${candidates
             .map(
               (c, idx) => `
-              <div class="card" style="border-left:3px solid #14b8a6;gap:8px;">
+              <div class="card">
                 <div class="card-head">
                   <div>
                     <div class="card-name">${escapeHtml(c.name)}</div>
@@ -229,14 +229,18 @@ export function renderCombinedTab(panel) {
         <div>
           <h2 style="margin:0;">Deine Kombi-Leuchten (${combined.length})</h2>
           <div class="item-meta" style="margin-top:2px;">
-            Jede Kombi-Leuchte erscheint in Home Assistant als eigene <code>light.iqlight_…</code>-Entität mit Helligkeit &amp; Kelvin – ideal für Räume, Szenen und Modi.
+            Steuere zwei Kanäle für Warm- und Kaltweiß gemeinsam über Helligkeit und Farbtemperatur.
           </div>
         </div>
         <button type="button" class="btn btn-primary" id="btn-cl-new"><ha-icon icon="mdi:plus"></ha-icon> Manuell anlegen</button>
       </div>
       ${
         combined.length === 0
-          ? `<div class="item-meta">Noch keine Kombi-Leuchten angelegt.${candidates.length ? " Übernimm oben die automatisch erkannten Paare oder lege manuell eine an." : " Lege über „Manuell anlegen“ ein Warmweiß-/Kaltweiß-Paar an."}</div>`
+          ? `<div class="empty-state">
+              <ha-icon icon="mdi:lightbulb-multiple-outline"></ha-icon>
+              <strong>Noch keine Kombi-Leuchten</strong>
+              ${candidates.length ? "Übernimm ein erkanntes Paar oder lege selbst eines an." : "Wähle „Manuell anlegen“, um zwei Lichtkanäle zu verbinden."}
+            </div>`
           : `<div class="grid">
               ${combined
                 .map((cl) => {
@@ -256,7 +260,7 @@ export function renderCombinedTab(panel) {
                     Math.min(100, Math.round((Number(draft?.test_brightness_pct || 80) * Number(draft?.brightness_scale ?? 100)) / 100))
                   );
                   return `
-                  <div class="card" style="border-left:4px solid #14b8a6;gap:8px;">
+                  <div class="card">
                     <div class="card-head">
                       <div class="card-title-row">
                         <span class="swatch" style="width:18px;height:18px;background:${live.swatch};"></span>

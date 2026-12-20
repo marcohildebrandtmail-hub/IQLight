@@ -1,4 +1,4 @@
-/* IQLight 0.12.1 · rooms tab and per-mode room rules · zero dependencies */
+/* IQLight 0.14.0 · rooms tab and per-mode room rules · zero dependencies */
 import {
   LIGHT_KIND_META,
   brightnessToPercent,
@@ -8,8 +8,8 @@ import {
   itemSwatchColor,
   percentToBrightness,
   roomKindMeta,
-} from "./iqlight-utils.js?v=0.12.1";
-import { formatCalibrationBadge } from "./iqlight-combined.js?v=0.12.1";
+} from "./iqlight-utils.js?v=0.14.0";
+import { formatCalibrationBadge } from "./iqlight-combined.js?v=0.14.0";
 
 const ROOM_CAL_KELVINS = [2700, 3500, 4000, 5000, 6500];
 
@@ -505,7 +505,7 @@ function roomKindSummaryBadges(room, catalog) {
     counts.set(pm.label, { color: pm.color, count: powerCount });
   }
   if (!counts.size) return "";
-  return `<div class="chips" style="margin-top:4px;">${Array.from(counts.entries())
+  return `<div class="chips">${Array.from(counts.entries())
     .map(
       ([label, info]) =>
         `<span class="kind-tag" style="--kc:${info.color}">${escapeHtml(label)} · ${info.count}</span>`
@@ -569,7 +569,7 @@ function buildSlotSelectOptionsHtml(cat, slotKey, areaId, selected, filter) {
   const opts = filterSlotOptions(cat, slotKey, areaId, filter).filter(
     (e) => !selectedSet.has(e.entity_id)
   );
-  const head = `<option value="">Hinzufügen… (${opts.length} verfügbar)</option>`;
+  const head = `<option value="">${opts.length ? "Gerät auswählen" : "Keine Treffer"}</option>`;
   const body = opts
     .slice(0, 300)
     .map((e) => {
@@ -705,7 +705,7 @@ function renderRoomsGlobalCard(panel) {
         ${profiles
           .map(
             (p) =>
-              `<button type="button" class="chip ${p.id === prof.id ? "selected" : ""}" style="${p.id === prof.id ? `background:${escapeHtml(p.color)};border-color:transparent;` : ""}" data-rg-mode="${escapeHtml(p.id)}"><ha-icon icon="${escapeHtml(p.icon)}" style="--mdc-icon-size:15px;"></ha-icon> ${escapeHtml(p.name)}</button>`
+              `<button type="button" class="chip ${p.id === prof.id ? "selected" : ""}" aria-pressed="${p.id === prof.id}" data-rg-mode="${escapeHtml(p.id)}"><ha-icon icon="${escapeHtml(p.icon)}" style="--mdc-icon-size:15px;"></ha-icon> ${escapeHtml(p.name)}</button>`
           )
           .join("")}
       </div>
@@ -748,7 +748,7 @@ export function renderRoomsTab(panel) {
   return `
     ${editor}
     ${globalCard}
-    <div class="section" id="rooms-list">
+    <div id="rooms-list" class="room-overview">
       <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;">
         <h2 style="margin:0;">Räume (${rooms.length})</h2>
         <div style="display:flex;gap:8px;flex-wrap:wrap;">
@@ -761,7 +761,7 @@ export function renderRoomsTab(panel) {
         </div>
       </div>
       <div class="item-meta" style="margin-top:6px;">
-        Jeder Raum bündelt Hue-Gruppen, Einzellampen, WLED (+ Presets), Shelly, Matter, Lichtschalter, Bewegungsmelder und Fenster. Was in welchem Modus passiert, stellst du direkt über <b>„Modus-Regeln“</b> am Raum oder im Modus-Editor ein.
+        ${rooms.length ? "Über „Modus-Regeln“ legst du fest, wie ein Raum auf Bewegung, Schalter und Fenster reagiert." : "Lege deinen ersten Raum an und ordne ihm Lichter, Taster und Sensoren zu."}
       </div>
       ${
         (cat.combined_candidates || []).length
@@ -784,10 +784,10 @@ export function renderRoomsTab(panel) {
               : "";
           const hideDisabledBadge = st.enabled === false && !s.room_switch && s.status === "disabled";
           return `
-          <div class="card room-card" data-room-card="${escapeHtml(room.id)}" style="border-left:4px solid ${escapeHtml(color)};--accent:${escapeHtml(color)};">
+          <div class="card room-card" data-room-card="${escapeHtml(room.id)}" style="--accent:${escapeHtml(color)};">
             <div class="card-head">
               <div class="card-title-row">
-                <div class="pill-icon" style="background:${s.lights_on ? "#f59e0b" : escapeHtml(color)}">
+                <div class="iq-icon ${s.lights_on ? "lit" : ""}">
                   <ha-icon icon="${escapeHtml(room.icon)}"></ha-icon>
                 </div>
                 <div>
@@ -795,10 +795,18 @@ export function renderRoomsTab(panel) {
                   <div class="item-meta">${escapeHtml(areaName(room.area_id) || "kein HA-Bereich")} · Licht ${s.lights_on ? "an" : "aus"}${s.motion ? " · Bewegung" : ""}</div>
                 </div>
               </div>
-              <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;justify-content:flex-end;">
+              <details class="more" data-menu-id="${escapeHtml(room.id)}">
+                <summary aria-label="Aktionen für ${escapeHtml(room.name)}" title="Raum verwalten"><ha-icon icon="mdi:dots-horizontal"></ha-icon></summary>
+                <div class="more-actions">
+                  <button class="btn" data-room-edit="${escapeHtml(room.id)}"><ha-icon icon="mdi:pencil-outline"></ha-icon> Bearbeiten</button>
+                  <button class="btn btn-danger" data-room-del="${escapeHtml(room.id)}"><ha-icon icon="mdi:delete-outline"></ha-icon> Löschen</button>
+                </div>
+              </details>
+            </div>
+            <div class="room-status">
                 ${
                   st.enabled === false
-                    ? `<button class="room-switch ${s.room_switch ? "on" : "off"}" data-room-switch="${escapeHtml(room.id)}" data-on="${s.room_switch ? "1" : "0"}" title="Raumschalter (nur bei Hauptschalter AUS)">
+                    ? `<button class="room-switch ${s.room_switch ? "on" : "off"}" data-room-switch="${escapeHtml(room.id)}" data-on="${s.room_switch ? "1" : "0"}" aria-pressed="${Boolean(s.room_switch)}" title="Raumschalter (nur bei Hauptschalter AUS)">
                         <ha-icon icon="${s.room_switch ? "mdi:power" : "mdi:power-off"}" style="--mdc-icon-size:14px;"></ha-icon>
                         Raumschalter ${s.room_switch ? "AN" : "AUS"}
                       </button>`
@@ -814,18 +822,23 @@ export function renderRoomsTab(panel) {
                     ? `<span class="badge badge-info" title="${escapeHtml(s.pending_entities.join(", "))}"><ha-icon icon="mdi:progress-clock" style="--mdc-icon-size:14px;"></ha-icon> Warte auf ${s.pending_entities.length} ${s.pending_entities.length === 1 ? "Gerät" : "Geräte"}</span>`
                     : ""
                 }
-              </div>
+              ${s.partially_paused ? '<span class="badge badge-lock">Teilweise pausiert</span>' : ""}
+              ${roomKindSummaryBadges(room, cat)}
             </div>
-            ${roomKindSummaryBadges(room, cat)}
             <div class="room-slots">
               ${ROOM_SLOTS.map(
                 (slot) => `
                 <div class="room-slot">
                   <ha-icon icon="${slot.icon}" style="--mdc-icon-size:16px;"></ha-icon>
-                  <span>${slot.shortLabel || (slot.key === "lights" ? "Lichter" : slot.label.split(" /")[0])}</span>
+                  <span>${slot.key === "motion_sensors" ? "Bewegung" : slot.shortLabel}</span>
                   <b>${(room[slot.key] || []).length}</b>
                 </div>`
               ).join("")}
+              <div class="room-slot">
+                <ha-icon icon="mdi:brightness-6" style="--mdc-icon-size:16px;"></ha-icon>
+                <span>Helligkeit</span>
+                <b>${room.lux_sensor ? 1 : 0}</b>
+              </div>
             </div>
             ${
               s.last_event
@@ -834,15 +847,13 @@ export function renderRoomsTab(panel) {
             }
             <div class="card-actions">
               <button class="btn btn-sm btn-primary" data-room-rules="${escapeHtml(room.id)}"><ha-icon icon="mdi:tune"></ha-icon> Modus-Regeln</button>
-              <button class="btn btn-sm" data-room-edit="${escapeHtml(room.id)}"><ha-icon icon="mdi:pencil-outline"></ha-icon> Bearbeiten</button>
               ${
-                s.status === "paused"
+                s.status === "paused" || s.partially_paused
                   ? `<button class="btn btn-sm" data-room-resume="${escapeHtml(room.id)}"><ha-icon icon="mdi:play"></ha-icon> Fortsetzen</button>`
                   : s.status === "motion"
-                    ? `<button class="btn btn-sm" data-room-pause="${escapeHtml(room.id)}"><ha-icon icon="mdi:pause"></ha-icon> 30 min</button>`
+                    ? `<button class="btn btn-sm" title="Bewegungsmelder 30 Minuten pausieren" data-room-pause="${escapeHtml(room.id)}"><ha-icon icon="mdi:pause"></ha-icon> 30 min</button>`
                     : ""
               }
-              <button class="btn btn-sm btn-danger" data-room-del="${escapeHtml(room.id)}"><ha-icon icon="mdi:delete-outline"></ha-icon></button>
             </div>
           </div>${room.id === panel._roomRulesId ? `<div class="room-rules-slot">${rulesDrawer}</div>` : ""}`;
         })
@@ -851,15 +862,112 @@ export function renderRoomsTab(panel) {
   `;
 }
 
+const TARGET_INPUTS = [
+  ["motion_sensors", "motion_targets", "Bewegungsmelder", "mdi:motion-sensor"],
+  ["switches", "switch_targets", "Lichtschalter / Taster", "mdi:light-switch"],
+];
+
+function targetLights(room) {
+  return (room.lights || []).filter(
+    (id) => /^(light|switch)\./.test(id) && !room.power_switches?.includes(id)
+  );
+}
+
+function targetSummary(room, cat) {
+  const lights = targetLights(room);
+  const rows = TARGET_INPUTS.flatMap(([slot, key, , icon]) =>
+    (room[slot] || []).filter((id) => room[key]?.[id]).map((id) => {
+      const names = lights.filter((e) => room[key][id].includes(e)).map((e) => nameOf(cat, e));
+      return `<div><ha-icon icon="${icon}"></ha-icon> <b>${escapeHtml(nameOf(cat, id))}</b>
+        → ${escapeHtml(names.join(", ") || "Keine Leuchte")}</div>`;
+    })
+  );
+  return rows.length ? `<div class="target-summary">
+    <strong>Leuchtenzuordnung · alle Modi</strong>
+    ${rows.join("")}
+    <span class="item-meta">Ändern unter Räume → ⋯ → Bearbeiten.</span>
+  </div>` : "";
+}
+
+function renderTargets(room, cat) {
+  const lights = targetLights(room);
+  if (!lights.length || !TARGET_INPUTS.some(([slot]) => room[slot]?.length)) return "";
+  return `
+    <section class="targets">
+      <h3>Leuchten zuweisen</h3>
+      <p>Wähle pro Melder und Taste eine oder mehrere Leuchten. Die Auswahl gilt für alle Modi.
+        „Alle im Raum“ schließt auch später hinzugefügte Leuchten ein.</p>
+      ${TARGET_INPUTS.map(([slot, key, label, icon]) => {
+        if (!room[slot]?.length) return "";
+        return `<h4><ha-icon icon="${icon}"></ha-icon> ${label}</h4>
+          ${room[slot].map((id) => {
+            const selected = room[key]?.[id];
+            const count = lights.filter((e) => selected?.includes(e)).length;
+            const source = escapeHtml(nameOf(cat, id));
+            return `<div class="target-row" role="group" aria-label="${source}" data-target-map="${key}" data-source="${escapeHtml(id)}">
+              <div class="target-source" title="${escapeHtml(id)}">${source}
+                <span class="item-meta">${targetCount(selected, count, lights.length)}</span>
+              </div>
+              <div class="chips">
+                <button type="button" class="target-choice" data-target="" aria-pressed="${!selected}">
+                  <ha-icon icon="mdi:lightbulb-group-outline"></ha-icon> Alle im Raum
+                </button>
+                ${lights.map((eid) => `<button type="button" class="target-choice" data-target="${escapeHtml(eid)}"
+                    aria-pressed="${!!selected?.includes(eid)}" title="${escapeHtml(eid)}">
+                    <ha-icon icon="mdi:check"></ha-icon><ha-icon icon="mdi:plus"></ha-icon>
+                    ${escapeHtml(nameOf(cat, eid))}
+                  </button>`).join("")}
+              </div>
+            </div>`;
+          }).join("")}`;
+      }).join("")}
+      <p class="item-meta">Vorschalt-Schalter gelten für den ganzen Raum. Bei eigener Auswahl werden nur passende Szenen ausgeführt. Sonst schaltet IQLight die gewählten Leuchten direkt ein oder aus. Beim Wiederherstellen werden unpassende Szenen übersprungen.</p>
+      <button class="btn btn-primary" type="button" data-save-targets><ha-icon icon="mdi:content-save-outline"></ha-icon> Raum speichern</button>
+    </section>`;
+}
+
+function targetCount(selected, count, total) {
+  if (!selected) return "Alle im Raum";
+  return count ? `${count} von ${total} gewählt` : "Keine Leuchte";
+}
+
+function bindTargets(root, room) {
+  root.querySelectorAll(".target-row").forEach((row) => {
+    const { targetMap, source } = row.dataset;
+    const buttons = row.querySelectorAll("[data-target]");
+    buttons.forEach((button) => button.addEventListener("click", () => {
+      const id = button.dataset.target;
+      const map = room[targetMap] ||= {};
+      if (!id) {
+        delete map[source];
+      } else {
+        const ids = new Set(map[source]);
+        if (ids.has(id)) ids.delete(id);
+        else ids.add(id);
+        map[source] = targetLights(room).filter((eid) => ids.has(eid));
+      }
+      const selected = map[source];
+      for (const option of buttons) {
+        const eid = option.dataset.target;
+        option.setAttribute("aria-pressed", String(eid ? !!selected?.includes(eid) : !selected));
+      }
+      row.querySelector(".item-meta").textContent = targetCount(selected, selected?.length, buttons.length - 1);
+    }));
+  });
+}
+
 function renderRoomEditor(panel) {
   const room = panel._editRoom;
   const cat = panel._catalog || {};
   const isNew = !room.id || !(panel._state.rooms || []).some((r) => r.id === room.id);
   const color = room.color || ROOM_COLORS[0];
   return `
-    <div class="section" id="room-editor" style="border-left:4px solid ${escapeHtml(color)};">
+    <div class="section" id="room-editor" style="--accent:${escapeHtml(color)};">
       <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-bottom:12px;">
-        <h2 style="margin:0;">${isNew ? "Neuer Raum" : `Raum bearbeiten: ${escapeHtml(room.name)}`}</h2>
+        <div class="card-title-row">
+          <div class="iq-icon"><ha-icon icon="${escapeHtml(room.icon || "mdi:sofa-outline")}"></ha-icon></div>
+          <h2 style="margin:0;">${isNew ? "Neuer Raum" : `Raum bearbeiten · ${escapeHtml(room.name)}`}</h2>
+        </div>
         <div style="display:flex;gap:8px;">
           <button class="btn btn-primary" id="btn-room-save"><ha-icon icon="mdi:content-save"></ha-icon> Speichern</button>
           <button class="btn" id="btn-room-cancel">Abbrechen</button>
@@ -878,12 +986,12 @@ function renderRoomEditor(panel) {
           <div class="swatch-picker">
             ${ROOM_COLORS.map(
               (c) =>
-                `<button type="button" class="color-dot ${color === c ? "selected" : ""}" style="background:${c}" data-room-color="${c}"></button>`
+                `<button type="button" class="color-dot ${color === c ? "selected" : ""}" style="background:${c}" aria-label="Farbe ${c}" data-room-color="${c}"></button>`
             ).join("")}
           </div>
         </label>
         <label class="field">Home-Assistant-Bereich
-          <div style="display:flex;gap:6px;">
+          <div class="room-area-field">
             <select id="room-area">
               <option value="">Kein Bereich</option>
               ${(cat.areas || [])
@@ -893,7 +1001,7 @@ function renderRoomEditor(panel) {
             <button class="btn btn-sm" id="btn-room-fill" title="Lichter, Melder und Fenster aus dem Bereich übernehmen"><ha-icon icon="mdi:auto-fix"></ha-icon> Übernehmen</button>
           </div>
         </label>
-        <label class="field">Standard-Helligkeitssensor des Raums (Fallback, wenn im Modus kein globaler Sensor gewählt ist)
+        <label class="field">Helligkeitssensor des Raums
           <select id="room-lux">
             <option value="">Keiner (Modus-Vorgabe nutzen)</option>
             ${slotOptions(cat, "lux_sensor", room.area_id)
@@ -902,6 +1010,7 @@ function renderRoomEditor(panel) {
           </select>
         </label>
       </div>
+      ${renderTargets(room, cat)}
       <div class="room-editor-slots">
         ${ROOM_SLOTS.map((slot) => {
           const selected = room[slot.key] || [];
@@ -910,21 +1019,30 @@ function renderRoomEditor(panel) {
             (e) => !selected.includes(e.entity_id)
           ).length;
           return `
-          <div class="room-box">
-            <div style="${LABEL_CSS}"><ha-icon icon="${slot.icon}" style="--mdc-icon-size:16px;"></ha-icon> ${slot.label} <span class="item-meta">(${selected.length}) · ${slot.hint}</span></div>
-            <div class="chips" style="margin-bottom:8px;">
+          <div class="room-box device-group">
+            <div class="device-heading">
+              <ha-icon icon="${slot.icon}"></ha-icon> ${slot.label}
+              <span class="device-count">${selected.length}</span>
+            </div>
+            <div class="item-meta">${slot.hint}</div>
+            <div class="device-list">
               ${
                 selected.length
                   ? selected
                       .map(
                         (eid) =>
-                          `<span class="chip selected" title="${escapeHtml(eid)}" style="display:inline-flex;align-items:center;gap:4px;">${
+                          `<div class="device-entry" title="${escapeHtml(eid)}">${
                             slot.key === "lights"
                               ? kindTagHtml(eid, cat)
                               : slot.key === "power_switches"
                                 ? kindTagHtml({ entity_id: eid, kind: "power_switch" }, cat)
                                 : ""
-                          }${escapeHtml(nameOf(cat, eid))} <button class="chip-x" data-room-rm="${slot.key}|${escapeHtml(eid)}">×</button></span>`
+                          }
+                            <span>${escapeHtml(nameOf(cat, eid))}</span>
+                            <button class="device-remove" aria-label="${escapeHtml(nameOf(cat, eid))} entfernen" data-room-rm="${slot.key}|${escapeHtml(eid)}">
+                              <ha-icon icon="mdi:close"></ha-icon>
+                            </button>
+                          </div>`
                       )
                       .join("")
                   : `<span class="item-meta">Noch nichts zugeordnet</span>`
@@ -933,24 +1051,27 @@ function renderRoomEditor(panel) {
             <div class="filter-row">
               ${
                 room.area_id
-                  ? `<button type="button" class="chip chip-sm ${filter.onlyArea ? "selected" : ""}" data-room-filter-area="${slot.key}">Nur Bereich</button>`
+                  ? `<button type="button" class="chip chip-sm ${filter.onlyArea ? "selected" : ""}" aria-pressed="${filter.onlyArea}" data-room-filter-area="${slot.key}">Nur Bereich</button>`
                   : ""
               }
               ${
                 slot.key === "lights"
                   ? LIGHT_FILTER_CHIPS.map(
                       ([k, lbl]) =>
-                        `<button type="button" class="chip chip-sm ${filter.kind === k ? "selected" : ""}" data-room-filter-kind="${slot.key}|${k}">${lbl}</button>`
+                        `<button type="button" class="chip chip-sm ${filter.kind === k ? "selected" : ""}" aria-pressed="${filter.kind === k}" data-room-filter-kind="${slot.key}|${k}">${lbl}</button>`
                     ).join("")
                   : ""
               }
             </div>
-            <div style="display:flex;gap:6px;margin-top:6px;align-items:center;">
-              <input type="text" data-room-search="${slot.key}" value="${escapeHtml(filter.query)}" placeholder="Suchen…" style="max-width:160px;" />
-              <select data-room-add-sel="${slot.key}" style="flex:1;">
+            <div class="device-picker">
+              <label class="search">
+                <ha-icon icon="mdi:magnify"></ha-icon>
+                <input type="search" data-room-search="${slot.key}" value="${escapeHtml(filter.query)}" aria-label="${slot.label} durchsuchen" placeholder="Name oder Entität suchen" />
+              </label>
+              <select data-room-add-sel="${slot.key}" aria-label="${slot.label} auswählen">
                 ${buildSlotSelectOptionsHtml(cat, slot.key, room.area_id, selected, filter)}
               </select>
-              <button class="btn btn-sm" data-room-add="${slot.key}"><ha-icon icon="mdi:plus"></ha-icon></button>
+              <button disabled class="btn btn-primary" data-room-add="${slot.key}" aria-label="${slot.label} hinzufügen"><ha-icon icon="mdi:plus"></ha-icon></button>
             </div>
             <div class="item-meta" data-room-count="${slot.key}" style="margin-top:4px;">${filteredCount} passende Einträge${filteredCount > 300 ? " (erste 300 angezeigt – Suche nutzen)" : ""}</div>
           </div>`;
@@ -1032,7 +1153,7 @@ function renderRoomRulesDrawer(panel) {
         ${profiles
           .map(
             (p) =>
-              `<button type="button" class="chip ${p.id === draft.id ? "selected" : ""}" style="${p.id === draft.id ? `background:${escapeHtml(p.color)};border-color:transparent;` : ""}" data-rr-mode="${escapeHtml(p.id)}"><ha-icon icon="${escapeHtml(p.icon)}" style="--mdc-icon-size:15px;"></ha-icon> ${escapeHtml(p.name)}</button>`
+              `<button type="button" class="chip ${p.id === draft.id ? "selected" : ""}" aria-pressed="${p.id === draft.id}" data-rr-mode="${escapeHtml(p.id)}"><ha-icon icon="${escapeHtml(p.icon)}" style="--mdc-icon-size:15px;"></ha-icon> ${escapeHtml(p.name)}</button>`
           )
           .join("")}
       </div>
@@ -1442,11 +1563,13 @@ export function bindRoomsTab(panel) {
 
   const room = panel._editRoom;
   if (!room) return;
+  bindTargets(r, room);
   r.getElementById("room-name")?.addEventListener("input", (e) => {
     room.name = e.target.value;
   });
   r.getElementById("room-icon")?.addEventListener("change", (e) => {
     room.icon = e.target.value;
+    r.querySelector("#room-editor .iq-icon ha-icon")?.setAttribute("icon", room.icon);
   });
   r.querySelectorAll("[data-room-color]").forEach((el) =>
     el.addEventListener("click", () => {
@@ -1496,6 +1619,7 @@ export function bindRoomsTab(panel) {
       const sel = r.querySelector(`[data-room-add-sel="${slotKey}"]`);
       const selected = room[slotKey] || [];
       if (sel) {
+        r.querySelector(`[data-room-add="${slotKey}"]`).disabled = true;
         sel.innerHTML = buildSlotSelectOptionsHtml(
           panel._catalog || {},
           slotKey,
@@ -1514,6 +1638,11 @@ export function bindRoomsTab(panel) {
         ).filter((e) => !selected.includes(e.entity_id)).length;
         cntEl.textContent = `${filteredCount} passende Einträge${filteredCount > 300 ? " (erste 300 angezeigt – Suche nutzen)" : ""}`;
       }
+    })
+  );
+  r.querySelectorAll("[data-room-add-sel]").forEach((el) =>
+    el.addEventListener("change", () => {
+      r.querySelector(`[data-room-add="${el.dataset.roomAddSel}"]`).disabled = !el.value;
     })
   );
   r.querySelectorAll("[data-room-add]").forEach((el) =>
@@ -1543,7 +1672,7 @@ export function bindRoomsTab(panel) {
     panel._editRoom = null;
     panel._render();
   });
-  r.getElementById("btn-room-save")?.addEventListener("click", async () => {
+  const saveRoom = async () => {
     if (!String(room.name || "").trim()) {
       panel._showToast("Bitte einen Raumnamen eingeben", true);
       return;
@@ -1554,7 +1683,9 @@ export function bindRoomsTab(panel) {
       panel._editRoom = null;
       panel._render();
     }
-  });
+  };
+  r.getElementById("btn-room-save")?.addEventListener("click", saveRoom);
+  r.querySelector("[data-save-targets]")?.addEventListener("click", saveRoom);
 
   // Room editor: per-light calibration & live room kelvin comparison
   const calDetails = r.getElementById("room-cal-details");
@@ -2186,6 +2317,7 @@ export function renderSingleRoomModeBody(profile, room, cat, openSubPanels = nul
   }
 
   return `
+    ${targetSummary(room, cat)}
     ${
       powerList.length
         ? `<div class="power-note">

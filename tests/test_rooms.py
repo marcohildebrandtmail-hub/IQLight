@@ -1408,6 +1408,201 @@ if __name__ == "__main__":
     unittest.main()
 
 
+class LightAssignmentTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self) -> None:
+        self.ceiling, self.left, self.right = "light.ceiling", "light.left", "light.right"
+        self.a, self.b = "binary_sensor.motion_a", "binary_sensor.motion_b"
+        self.one, self.two, self.both = "event.one", "event.two", "event.both"
+        self.cfg, self.room = _config_with_room(
+            name="HWR",
+            lights=[self.ceiling, self.left, self.right],
+            motion_sensors=[self.a, self.b],
+            motion_targets={self.a: [self.ceiling], self.b: [self.left]},
+            switches=[self.one, self.two, self.both],
+            switch_targets={
+                self.one: [self.left], self.two: [self.right], self.both: [self.left, self.right]
+            },
+        )
+        self.h = Harness(self.cfg)
+        for eid in self.room.lights + self.room.motion_sensors + self.room.switches:
+            self.h.hass.states.set(eid, "off")
+
+    def assert_lit(self, *expected) -> None:
+        self.assertEqual(
+            {e for e in self.room.lights if self.h.hass.states.get(e).state == "on"},
+            set(expected),
+        )
+
+    def test_roundtrip_invalid_targets_and_combined_light_replacement(self) -> None:
+        raw = self.room.to_dict()
+        raw["motion_targets"][self.a] += [self.ceiling, "switch.power", "light.unrelated"]
+        raw["motion_targets"]["binary_sensor.unknown"] = [self.left]
+        raw["switch_targets"][self.two] = ["select.preset", "switch.power"]
+        raw["power_switches"] = ["switch.power"]
+        room = room_models.Room.from_dict(raw)
+        self.assertEqual(room.motion_targets, self.room.motion_targets)
+        self.assertEqual(room.switch_targets[self.two], [])
+        room.replace_lights({self.left, self.right}, "light.combined")
+        self.assertEqual(room.switch_targets[self.both], ["light.combined"])
+        self.assertEqual(room.motion_targets[self.b], ["light.combined"])
+        room.replace_lights({"light.combined"})
+        self.assertEqual(room_models.Room.from_dict(room.to_dict()).motion_targets[self.b], [])
+
+    async def test_hwr_independent_buttons_and_motion_timeout(self) -> None:
+        h = self.h
+        await h.change(self.two, "press")
+        await h.change(self.a, "on")
+        self.assert_lit(self.ceiling, self.right)
+        await h.change(self.a, "off")
+        await h.change(self.one, "press")
+        self.assert_lit(self.ceiling, self.left, self.right)
+        self.assertTrue(h.engine.room_status(self.room)["partially_paused"])
+        await h.clock.advance(300)
+        self.assert_lit(self.left, self.right)
+        await h.change(self.two, "press2")
+        self.assert_lit(self.left)
+        await h.change(self.two, "press3")  # debounce
+        self.assert_lit(self.left)
+        await h.clock.advance(300)
+        await h.clock.advance(300)
+        self.assert_lit()
+
+    async def test_switch_only_lights_never_adopted_by_motion(self) -> None:
+        h = self.h
+        await h.change(self.both, "press")
+        self.assert_lit(self.left, self.right)
+        await h.clock.advance(600)
+        await h.clock.advance(300)
+        self.assert_lit(self.right)
+        await h.engine.async_mode_activated(self.cfg.profiles["normal"])
+        await h.clock.advance(300)
+        self.assert_lit(self.right)
+
+    async def test_overlapping_sensors_independent_timers_and_manual_takeover(self) -> None:
+        self.room.motion_targets[self.a].append(self.left)
+        h = self.h
+        await h.change(self.a, "on")
+        await h.change(self.b, "on")
+        await h.change(self.a, "off")
+        await h.clock.advance(300)
+        self.assert_lit(self.left)
+        await h.change(self.b, "off")
+        await h.change(self.one, "press")
+        await h.clock.advance(300)
+        self.assert_lit(self.left)
+        await h.change(self.a, "on")
+        self.assert_lit(self.ceiling, self.left)
+
+    async def test_empty_assignment_and_unassigned_button(self) -> None:
+        self.room.motion_targets[self.a] = []
+        self.room.switch_targets[self.one] = []
+        del self.room.switch_targets[self.both]
+        self.room.power_switches = ["switch.relay"]
+        self.h.hass.states.set("switch.relay", "off")
+        await self.h.change(self.a, "on")
+        await self.h.change(self.one, "press")
+        self.assertEqual(self.h.services(), [])
+        await self.h.change(self.both, "press")
+        self.assert_lit(self.ceiling, self.left, self.right)
+
+    async def test_toggles_and_off_use_selected_lights_only(self) -> None:
+        h = self.h
+        defaults = self.cfg.profiles["normal"].room_defaults
+        defaults.switch_action = "instant"
+        defaults.switch_kelvin = 3200
+        defaults.switch_brightness_pct = 57
+        await h.change(self.a, "on")
+        await h.change(self.both, "press")
+        self.assert_lit(self.ceiling, self.left, self.right)
+        self.assertEqual(h.hass.services.calls[-1][2]["color_temp_kelvin"], 3200)
+        self.assertEqual(h.hass.services.calls[-1][2]["brightness_pct"], 57)
+        await h.change(self.one, "press")
+        self.assert_lit(self.ceiling, self.right)
+        defaults.switch_action = "off"
+        await h.change(self.two, "press")
+        self.assert_lit(self.ceiling)
+
+    async def test_no_room_scene_leak_and_scoped_restore(self) -> None:
+        h = self.h
+        profile = self.cfg.profiles["normal"]
+        profile.rooms[self.room.id] = room_models.ModeRoomSettings(
+            motion_scene="scene.all",
+            motion_off_scene="scene.all",
+            on_activate="items",
+            items=[{"entity_id": eid, "state": "on"} for eid in self.room.lights],
+        )
+        profile.room_defaults.motion_off_action = "scene"
+        profile.room_defaults.switch_action = "restore"
+        h.hass.states.set("scene.all", "unknown", entity_id=self.room.lights)
+        await h.change(self.a, "on")
+        self.assert_lit(self.ceiling)
+        await h.change(self.a, "off")
+        await h.clock.advance(300)
+        self.assert_lit()
+        await h.change(self.one, "press")
+        self.assert_lit(self.left)
+        self.assertNotIn(("scene", "turn_on"), h.services())
+
+    async def test_scene_within_selection_and_unknown_scene_fallback(self) -> None:
+        h = self.h
+        profile = self.cfg.profiles["normal"]
+        profile.rooms[self.room.id] = room_models.ModeRoomSettings(
+            motion_scene="scene.ceiling", switch_scene="scene.unknown"
+        )
+        profile.room_defaults.switch_action = "scene"
+        h.hass.states.set("scene.ceiling", "unknown", entity_id=[self.ceiling])
+        await h.change(self.a, "on")
+        self.assertEqual(h.hass.services.calls, [
+            ("scene", "turn_on", {"entity_id": "scene.ceiling"})
+        ])
+        await h.change(self.two, "press")
+        self.assertEqual(h.hass.services.calls[-1][2]["entity_id"], [self.right])
+        self.assertEqual(h.services().count(("scene", "turn_on")), 1)
+
+    async def test_full_pause_and_reset_include_every_group(self) -> None:
+        h = self.h
+        h.engine.pause(self.room, 5)
+        self.assertTrue(h.engine.is_paused(self.room.id))
+        await h.change(self.a, "on")
+        await h.change(self.b, "on")
+        self.assert_lit()
+        await h.engine.async_resume(self.room)
+        self.assertFalse(h.engine.is_paused(self.room.id))
+        await h.change(self.a, "off")
+        await h.change(self.a, "on")
+        self.assert_lit(self.ceiling)
+
+    async def test_button_supersedes_only_its_own_pending_mode_lights(self) -> None:
+        h = self.h
+        profile = self.cfg.profiles["normal"]
+        profile.rooms[self.room.id] = room_models.ModeRoomSettings(
+            on_activate="items",
+            items=[{"entity_id": eid, "state": "on"} for eid in (self.left, self.right)],
+        )
+        profile.room_defaults.switch_action = "off"
+        for eid in (self.left, self.right):
+            h.hass.states.set(eid, "unavailable")
+        await h.engine.async_mode_activated(profile)
+        await h.change(self.one, "press")
+        self.assertEqual(h.engine.room_status(self.room)["pending_entities"], [self.right])
+        await h.change(self.left, "off")
+        await h.change(self.right, "off")
+        self.assert_lit(self.right)
+
+    async def test_pending_delivery_survives_other_button_and_cancels_on_reset(self) -> None:
+        h = self.h
+        h.hass.states.set(self.ceiling, "unavailable")
+        await h.change(self.a, "on")
+        await h.change(self.two, "press")
+        self.assertEqual(h.engine.room_status(self.room)["pending_entities"], [self.ceiling])
+        await h.change(self.ceiling, "off")
+        self.assert_lit(self.ceiling, self.right)
+        await h.change(self.a, "off")
+        h.engine.reset_room(self.room.id)
+        await h.clock.advance(300)
+        self.assert_lit(self.ceiling, self.right)
+
+
 class BugfixTests(unittest.TestCase):
     def test_legacy_room_off_action_does_not_hide_global_change(self) -> None:
         prof = models.LightProfile.from_dict(

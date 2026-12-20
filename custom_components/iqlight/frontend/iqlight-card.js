@@ -1,99 +1,70 @@
-/* IQLight 0.12.1 · custom Lovelace card · zero dependencies */
-import { escapeHtml } from "./iqlight-utils.js?v=0.12.1";
+/* IQLight 0.14.0 · custom Lovelace card · zero dependencies */
+import { escapeHtml } from "./iqlight-utils.js?v=0.14.0";
+import { DESIGN_CSS, LOGO, masterSwitch } from "./iqlight-design.js?v=0.14.0";
 
 const CARD_CSS = `
-ha-card { padding: 14px; }
-.head {
+${DESIGN_CSS}
+ha-card {
+  display: block;
+  container: controls / inline-size;
+  color: var(--iq-ink);
+  padding: 16px;
+}
+.head, .foot button, .tile, .status {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  margin-bottom: 12px;
+  gap: 10px;
 }
-.title { font-size: 15px; font-weight: 700; display: flex; align-items: center; gap: 8px; }
-.badge {
-  font-size: 11px;
-  font-weight: 600;
-  padding: 2px 8px;
-  border-radius: 999px;
-}
-.badge.lock { background: rgba(245,158,11,0.18); color: #f59e0b; }
-.badge.open { background: rgba(16,185,129,0.18); color: #10b981; }
-.badge.off { background: rgba(239,68,68,0.18); color: #ef4444; }
-.head-right { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
-.master-btn {
-  appearance: none;
-  border: 1px solid transparent;
-  border-radius: 999px;
-  padding: 3px 10px;
-  font-size: 11px;
-  font-weight: 700;
-  cursor: pointer;
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-}
-.master-btn.on { background: rgba(16,185,129,0.2); color: #10b981; border-color: rgba(16,185,129,0.45); }
-.master-btn.off { background: rgba(239,68,68,0.2); color: #ef4444; border-color: rgba(239,68,68,0.45); }
-.grid.disabled { opacity: 0.45; }
-.tile:disabled { cursor: not-allowed; }
-.rooms-head { font-size: 12px; font-weight: 700; opacity: 0.8; margin: 4px 0 6px; }
-.room-switches { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
-.room-switch {
-  appearance: none;
-  border: 1px solid transparent;
-  border-radius: 999px;
-  padding: 4px 10px;
-  font-size: 12px;
-  font-weight: 600;
-  cursor: pointer;
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-}
-.room-switch.on { background: rgba(16,185,129,0.2); color: #10b981; border-color: rgba(16,185,129,0.45); }
-.room-switch.off { background: rgba(107,114,128,0.18); color: var(--secondary-text-color, #9ca3af); border-color: rgba(107,114,128,0.4); }
+.head { margin-bottom: 14px; }
+.title { font-size: 17px; font-weight: 600; line-height: 1.3; letter-spacing: -.3px; }
+.status { font-size: 12px; line-height: 1.4; color: var(--iq-muted); margin-top: 2px; gap: 5px; }
+.status ha-icon { --mdc-icon-size: 15px; }
+.master-btn { margin-left: auto; }
+.master-btn span { display: none; }
 .grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 135px), 1fr));
   gap: 8px;
 }
 .tile {
-  appearance: none;
-  border: 1px solid var(--divider-color, rgba(255,255,255,0.12));
-  background: var(--secondary-background-color, rgba(128,128,128,0.08));
-  color: var(--primary-text-color);
-  border-radius: 12px;
-  padding: 10px 8px;
-  cursor: pointer;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 5px;
-  font-size: 12px;
-  font-weight: 600;
-  text-align: center;
+  text-align: left;
+  border-radius: 14px;
+  padding: 10px;
+  min-height: 62px;
+  background: var(--iq-soft);
+  border: 1px solid transparent;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.35;
 }
-.tile.active {
-  background: var(--accent, #3b82f6);
-  border-color: transparent;
-  color: #fff;
-}
-.foot {
-  margin-top: 10px;
-  display: flex;
-  justify-content: flex-end;
-  gap: 8px;
-}
+.tile .iq-icon { width: 34px; height: 34px; border-radius: 11px; }
+.tile ha-icon { --mdc-icon-size: 21px; }
+.tile .check { --mdc-icon-size: 17px; margin-left: auto; color: var(--iq-link); }
+.tile.active { background: var(--iq-tint); border-color: var(--iq-link); font-weight: 600; }
+.tile:not(:disabled):hover, .room-switch:hover { border-color: var(--iq-link); }
+.rooms-head { font-size: 13px; font-weight: 500; margin-bottom: 6px; }
+.room-switches { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 14px; }
+.foot { padding-top: 12px; }
 .foot button {
-  appearance: none;
-  border: 1px solid var(--divider-color, rgba(255,255,255,0.14));
+  justify-content: center;
+  width: 100%;
+  color: var(--iq-link);
+  font-size: 13px;
+  font-weight: 500;
+  border: none;
+  border-radius: 10px;
+  padding: 8px;
   background: transparent;
-  color: var(--primary-text-color);
-  border-radius: 8px;
-  padding: 5px 10px;
-  font-size: 11px;
-  cursor: pointer;
+}
+.foot button:hover { background: var(--iq-tint); }
+@container controls (min-width: 470px) {
+  .master-btn span { display: inline; }
+}
+@container controls (max-width: 355px) {
+  .tile { gap: 6px; padding: 8px; }
+  .tile .iq-icon { width: 28px; height: 30px; border-radius: 9px; }
+  .tile .check { display: none; }
+  .tile.active .iq-icon { background: var(--iq-primary); color: white; }
 }
 `;
 
@@ -207,19 +178,15 @@ class IQLightCard extends HTMLElement {
       <style>${CARD_CSS}</style>
       <ha-card>
         <div class="head">
-          <div class="title">
-            <ha-icon icon="mdi:lightbulb-group"></ha-icon>
-            ${escapeHtml(title)}
+          ${LOGO}
+          <div>
+            <div class="title">${escapeHtml(title)}</div>
+            <div class="status">
+              <ha-icon icon="mdi:${!enabled ? "power" : st.automations_locked ? "lock-outline" : "lock-open-variant-outline"}"></ha-icon>
+              ${partialActive ? `${activeRoomCount}/${rooms.length} Räume aktiv` : !enabled ? "Pausiert" : st.automations_locked ? "Externe Automatik gesperrt" : "Externe Automatik frei"}
+            </div>
           </div>
-          <div class="head-right">
-            <button id="master-btn" class="master-btn ${enabled ? "on" : "off"}" title="IQLight Hauptschalter">
-              <ha-icon icon="${enabled ? "mdi:power" : "mdi:power-off"}" style="--mdc-icon-size:14px;"></ha-icon>
-              ${enabled ? "AN" : "AUS"}
-            </button>
-            <span class="badge ${partialActive ? "lock" : !enabled ? "off" : st.automations_locked ? "lock" : "open"}">
-              ${partialActive ? `${activeRoomCount}/${rooms.length} Räume aktiv` : !enabled ? "Pausiert" : st.automations_locked ? "Automatik gesperrt" : "Automatik aktiv"}
-            </span>
-          </div>
+          ${masterSwitch("master-btn", enabled)}
         </div>
         ${
           !enabled && (st.rooms || []).length
@@ -228,29 +195,30 @@ class IQLightCard extends HTMLElement {
                 ${(st.rooms || [])
                   .map((room) => {
                     const on = Boolean(st.room_status?.[room.id]?.room_switch);
-                    return `<button class="room-switch ${on ? "on" : "off"}" data-room-switch="${escapeHtml(room.id)}" data-on="${on ? "1" : "0"}">
+                    return `<button class="room-switch ${on ? "on" : "off"}" data-room-switch="${escapeHtml(room.id)}" aria-pressed="${on}" data-on="${on ? "1" : "0"}">
                       <ha-icon icon="${escapeHtml(room.icon || "mdi:sofa-outline")}" style="--mdc-icon-size:14px;"></ha-icon>
-                      ${escapeHtml(room.name)}
+                      ${escapeHtml(room.name)} · ${on ? "An" : "Aus"}
                     </button>`;
                   })
                   .join("")}
               </div>`
             : ""
         }
-        <div class="grid ${enabled ? "" : "disabled"}">
+        <div class="grid">
           ${st.profiles
             .map(
               (p) => `
-              <button class="tile ${p.id === st.active_profile_id ? "active" : ""}" style="--accent:${escapeHtml(p.color)}" data-id="${escapeHtml(p.id)}" ${enabled ? "" : "disabled"}>
-                <ha-icon icon="${escapeHtml(p.icon)}"></ha-icon>
+              <button class="tile ${p.id === st.active_profile_id ? "active" : ""}" style="--accent:${escapeHtml(p.color)}" data-id="${escapeHtml(p.id)}" aria-pressed="${p.id === st.active_profile_id}" ${enabled ? "" : "disabled"}>
+                <span class="iq-icon"><ha-icon icon="${escapeHtml(p.icon)}"></ha-icon></span>
                 <span>${escapeHtml(p.name)}</span>
+                ${p.id === st.active_profile_id ? '<ha-icon class="check" icon="mdi:check-circle"></ha-icon>' : ""}
               </button>`
             )
             .join("")}
         </div>
         ${
           enabled && st.undo_available
-            ? `<div class="foot"><button id="undo-btn">Vorherigen Zustand wiederherstellen</button></div>`
+            ? `<div class="foot"><button id="undo-btn"><ha-icon icon="mdi:undo"></ha-icon> Vorherigen Zustand wiederherstellen</button></div>`
             : ""
         }
       </ha-card>
@@ -269,7 +237,7 @@ class IQLightCard extends HTMLElement {
   }
 
   getCardSize() {
-    return 3;
+    return 1 + Math.ceil((this._state?.profiles?.length || 8) / 2);
   }
 }
 

@@ -720,7 +720,20 @@ class IQLightRuntime:
             rid = rid or new_room_id(name, self.config.rooms)
             if "sort_order" not in raw_room:
                 raw_room = {**raw_room, "sort_order": 10 * (len(self.config.rooms) + 1)}
+        previous = self.config.rooms.get(rid)
+        if previous:
+            # Clients predating light assignments do not send these fields.
+            raw_room = {
+                "motion_targets": previous.motion_targets,
+                "switch_targets": previous.switch_targets,
+                **raw_room,
+            }
         room = Room.from_dict({**raw_room, "id": rid})
+        if previous and any(
+            getattr(previous, key) != getattr(room, key)
+            for key in ("lights", "switches", "motion_sensors", "motion_targets", "switch_targets")
+        ):
+            self.rooms.reset_room(rid)
         self.config.rooms[room.id] = room
         await self.store.async_save(config=self.config)
         self._refresh_room_listener()
@@ -730,17 +743,12 @@ class IQLightRuntime:
     async def delete_room(self, room_id: str) -> None:
         self.get_room(room_id)
         del self.config.rooms[room_id]
-        self.delivery.cancel_scope(room_id, notify=False)
+        self.rooms.reset_room(room_id)
         self.config.settings.enabled_rooms = [
             r for r in self.config.settings.enabled_rooms if r != room_id
         ]
         for profile in self.config.profiles.values():
             profile.rooms.pop(room_id, None)
-        rs = self.rooms.states.pop(room_id, None)
-        if rs is not None:
-            for cancel in (rs.off_cancel, rs.pause_cancel):
-                if cancel is not None:
-                    cancel()
         await self.store.async_save(config=self.config)
         self._refresh_room_listener()
         self.publish()
@@ -786,27 +794,15 @@ class IQLightRuntime:
         for room in self.config.rooms.values():
             if cl.warm_entity_id in room.lights or cl.cold_entity_id in room.lights:
                 replaced_anywhere = True
-                next_lights: list[str] = []
-                inserted = False
-                for existing_eid in room.lights:
-                    if existing_eid in (cl.warm_entity_id, cl.cold_entity_id):
-                        if not inserted and eid not in next_lights:
-                            next_lights.append(eid)
-                            inserted = True
-                    elif existing_eid == eid:
-                        if eid not in next_lights:
-                            next_lights.append(eid)
-                        inserted = True
-                    else:
-                        next_lights.append(existing_eid)
-                if next_lights != room.lights:
-                    room.lights = next_lights
-                    updated.append(room.id)
+                self.rooms.reset_room(room.id)
+                room.replace_lights({cl.warm_entity_id, cl.cold_entity_id}, eid)
+                updated.append(room.id)
         if not replaced_anywhere and cl.area_id:
             matching_rooms = [
                 room for room in self.config.rooms.values() if room.area_id == cl.area_id
             ]
             if len(matching_rooms) == 1 and eid not in matching_rooms[0].lights:
+                self.rooms.reset_room(matching_rooms[0].id)
                 matching_rooms[0].lights.append(eid)
                 updated.append(matching_rooms[0].id)
         return updated
@@ -890,7 +886,8 @@ class IQLightRuntime:
         del self.config.combined_lights[light_id]
         for room in self.config.rooms.values():
             if eid in room.lights:
-                room.lights = [x for x in room.lights if x != eid]
+                self.rooms.reset_room(room.id)
+                room.replace_lights({eid})
         await self.store.async_save(config=self.config)
         self._refresh_room_listener()
         self.publish()

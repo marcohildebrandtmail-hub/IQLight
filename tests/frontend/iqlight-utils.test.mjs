@@ -51,7 +51,7 @@ test("groupItemsByArea groups and sorts areas with fallback last", () => {
 });
 
 test("profileStatsText handles builtins and custom profiles", () => {
-  assert.equal(profileStatsText({ id: "normal", items: [] }), "Alltags-Automatik aktiv");
+  assert.equal(profileStatsText({ id: "normal", items: [] }), "Standardmodus");
   assert.equal(profileStatsText({ id: "party", items: [1, 2, 3] }), "3 Elemente");
   assert.equal(
     profileStatsText({
@@ -59,7 +59,7 @@ test("profileStatsText handles builtins and custom profiles", () => {
       items: [],
       rooms: { kueche: { on_activate: "keep", motion_scene: "scene.kueche" } },
     }),
-    "1 Raum · Bewegung aktiv"
+    "Standardmodus · 1 Raum"
   );
   assert.equal(
     profileStatsText({

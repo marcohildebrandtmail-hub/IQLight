@@ -131,6 +131,31 @@ class RoomEngine:
     def _rs(self, room_id: str) -> RoomRuntimeState:
         return self.states.setdefault(room_id, RoomRuntimeState())
 
+    @staticmethod
+    def _scope(group: Room) -> str:
+        """Groups are disjoint, so the first light identifies the group's timers."""
+        return f"{group.id}:{group.lights[0]}" if group.has_targets else group.id
+
+    def _room_scopes(self, room_id: str) -> list[str]:
+        return [room_id, *(k for k in self.states if k.startswith(f"{room_id}:"))]
+
+    def _control(self, group: Room) -> RoomRuntimeState:
+        return self._rs(self._scope(group))
+
+    def _cancel_room_delivery(self, room_id: str) -> None:
+        for scope in self._room_scopes(room_id):
+            self.delivery.cancel_scope(scope, notify=False)
+
+    def _prepare_delivery(self, room: Room, *, grouped: bool) -> str:
+        if grouped and room.has_targets:
+            # Supersede only these lights in any pending room-wide mode command.
+            self.delivery.cancel_items(room.id, room.lights)
+            scope = self._scope(room)
+            self.delivery.cancel_scope(scope, notify=False)
+            return scope
+        self._cancel_room_delivery(room.id)
+        return room.id
+
     def _note(self, room: Room, text: str) -> None:
         rs = self._rs(room.id)
         rs.last_event = text
@@ -140,7 +165,7 @@ class RoomEngine:
 
     def record_delivery_note(self, scope: str, text: str) -> None:
         """Store Smart Delivery status notes on the matching room card."""
-        room = self._get_config().rooms.get(scope)
+        room = self._get_config().rooms.get(scope.partition(":")[0])
         if room is not None:
             self._note(room, text)
 
@@ -200,7 +225,23 @@ class RoomEngine:
             in ("block_motion", "lights_off_and_block")
         ]
 
+    def _pause_status(self, room: Room) -> tuple[float | None, bool]:
+        """Full pause ends when the first controlled light becomes available again."""
+        controls = [
+            self._scope(g) for g in room.control_groups() if g.motion_sensors or not g.has_targets
+        ]
+        until = [
+            rs.paused_until for key in controls
+            if (rs := self.states.get(key)) and rs.paused_until and rs.paused_until > self._now()
+        ]
+        if until and len(until) == len(controls):
+            return min(until), False
+        return None, bool(until)
+
     def is_paused(self, room_id: str) -> bool:
+        room = self._get_config().rooms.get(room_id)
+        if room and room.has_targets:
+            return self._pause_status(room)[0] is not None
         rs = self.states.get(room_id)
         return bool(rs and rs.paused_until and rs.paused_until > self._now())
 
@@ -249,9 +290,10 @@ class RoomEngine:
         brightness_pct: int | None = None,
         transition: float | None = None,
         kelvin: int | None = None,
+        *,
+        grouped: bool = True,
     ) -> tuple[int, list[str]]:
-        # Always cancel pending ON/scene/verify work for this room (last write wins).
-        self.delivery.cancel_scope(room.id, notify=False)
+        scope = self._prepare_delivery(room, grouped=grouped)
         lights = [e for e in room.lights if e.startswith("light.")]
         switches = [e for e in room.lights if e.startswith("switch.")]
         service = "turn_on" if on else "turn_off"
@@ -365,7 +407,7 @@ class RoomEngine:
                 applied += len(online_switches)
 
         self.delivery.queue_room_items(
-            room.id,
+            scope,
             offline_items,
             verify_items=verify_items,
             power_switched_on=power_switched_on,
@@ -395,28 +437,57 @@ class RoomEngine:
             action = "off"
         return action, off_scene
 
-    async def _scene(self, room: Room, scene: str) -> tuple[int, list[str]]:
-        res = await self.delivery.deliver_scene(
-            room.id,
-            scene,
-            watch_candidates=room.lights,
-            power_switches=room.power_switches,
+    def _scene_fits(self, lights: list[str], scene: str) -> bool:
+        """HA scenes are atomic. Never fire an unknown or wider scene for a subset."""
+        state = self.hass.states.get(scene)
+        members = (getattr(state, "attributes", None) or {}).get("entity_id")
+        return bool(
+            isinstance(members, (list, tuple))
+            and members
+            and all(e in lights for e in members)
         )
-        return res.applied, res.errors
+
+    async def _input_scene(
+        self, room: Room, groups: list[Room], scene: str, source: str, *, unrestricted: bool
+    ) -> bool:
+        """Apply one scene across eligible groups only if it cannot escape the selection."""
+        lights = [eid for group in groups for eid in group.lights]
+        scope = room.id
+        if unrestricted:
+            self._cancel_room_delivery(room.id)
+        else:
+            if not self._scene_fits(lights, scene):
+                return False
+            for group in groups:
+                self._prepare_delivery(group, grouped=True)
+            if len(groups) == 1:
+                scope = self._scope(groups[0])
+        self._note(room, f"{source} → Szene {scene}")
+        await self.delivery.deliver_scene(
+            scope,
+            scene,
+            watch_candidates=room.lights if unrestricted else lights,
+            power_switches=room.power_switches,
+            cancel_existing=False,
+        )
+        return True
 
     async def _apply_mode_light(
-        self, room: Room, settings: ModeRoomSettings, transition: float
+        self, room: Room, settings: ModeRoomSettings, transition: float, *, grouped: bool = False
     ) -> tuple[str | None, ExecutionResult]:
         """Apply what the mode defines for this room. Returns (description, result)."""
         res = ExecutionResult(profile_id=f"room:{room.id}")
+        restricted = grouped and room.has_targets
         if settings.on_activate == "off":
-            applied, errors = await self._lights(room, on=False)
+            applied, errors = await self._lights(room, on=False, grouped=grouped)
             res.applied += applied
             res.errors.extend(errors)
             return "Licht aus", res
         if settings.on_activate == "scene" and settings.activate_scene:
+            if restricted and not self._scene_fits(room.lights, settings.activate_scene):
+                return "Szene außerhalb der Leuchtenauswahl", res
             res = await self.delivery.deliver_scene(
-                room.id,
+                self._prepare_delivery(room, grouped=grouped),
                 settings.activate_scene,
                 watch_candidates=room.lights,
                 power_switches=room.power_switches,
@@ -424,13 +495,17 @@ class RoomEngine:
             return f"Szene {settings.activate_scene}", res
         if settings.on_activate == "items" and settings.items:
             items = [ProfileItem.from_dict(i) for i in settings.items]
+            if restricted:
+                items = [i for i in items if i.entity_id in room.lights]
+                if not items:
+                    return None, res
             need_power = any(
                 i.domain in ("scene", "select", "input_select")
                 or (i.domain == "light" and i.state == "on")
                 for i in items
             )
             res = await self.delivery.deliver_items(
-                room.id,
+                self._prepare_delivery(room, grouped=grouped),
                 items,
                 power_switches=room.power_switches if need_power else None,
                 transition=transition,
@@ -473,28 +548,17 @@ class RoomEngine:
     ) -> ExecutionResult:
         """Reset room timers and apply each room's 'on activate' action of the new mode."""
         for room in self._get_config().ordered_rooms():
-            rs = self._rs(room.id)
-            self._cancel_off(rs)
-            self._cancel_pause(rs)
-            self.delivery.cancel_scope(room.id, notify=False)
-            rs.paused_until = None
-            rs.auto_on = False
-            rs.switch_on = False
-            rs.active_off_minutes = None
-            rs.active_off_action = None
-            rs.active_off_scene = None
-            rs.mode_on = False
-            rs.last_switch_press.clear()
+            self.reset_room(room.id)
         total = (
             await self.async_apply_mode_lights(mode, transition)
             if apply_lights
             else ExecutionResult(profile_id=mode.id)
         )
         for room in self._get_config().ordered_rooms():
-            rs = self._rs(room.id)
             settings = mode.room_settings(room.id)
             if apply_lights and settings.on_activate in ("scene", "items"):
-                rs.mode_on = True
+                for group in room.control_groups():
+                    self._control(group).mode_on = True
             elif settings.on_activate == "keep":
                 # Lights left on by the previous mode (e.g. party → Natürliches Licht)
                 # are handed to motion control so they do not stay on forever.
@@ -503,9 +567,17 @@ class RoomEngine:
         return total
 
     def adopt_leftover_light(self, room: Room, mode: LightProfile) -> None:
+        for group in room.control_groups():
+            self._adopt_group(group, mode)
+
+    def _adopt_group(self, room: Room, mode: LightProfile) -> None:
         behavior = mode.room_behavior(room.id)
+        settings = mode.room_settings(room.id)
         if (
-            not room.motion_sensors
+            not any(
+                (ov := settings.sensor_overrides.get(eid)) is None or ov.enabled
+                for eid in room.motion_sensors
+            )
             or not behavior.motion_enabled
             or behavior.motion_off_minutes <= 0
             or not self.lights_on(room)
@@ -514,7 +586,7 @@ class RoomEngine:
         off_action, off_scene = self._effective_motion_off(room, mode)
         if off_action == "keep":
             return
-        rs = self._rs(room.id)
+        rs = self._control(room)
         rs.auto_on = True
         rs.active_off_minutes = behavior.motion_off_minutes
         rs.active_off_action = off_action
@@ -532,7 +604,7 @@ class RoomEngine:
                 if new_s == "on" and old_s != "on":
                     await self.async_motion_detected(room, entity_id)
                 elif old_s == "on" and new_s != "on":
-                    await self.async_motion_cleared(room)
+                    await self.async_motion_cleared(room, entity_id)
             elif role == "switch":
                 if is_switch_press(entity_id, old, new):
                     await self.async_switch_pressed(room, entity_id)
@@ -544,26 +616,47 @@ class RoomEngine:
                     await self.async_window_closed(room)
 
     async def async_motion_detected(self, room: Room, sensor: str) -> None:
-        if not self.is_enabled(room.id):
+        groups = room.control_groups()
+        ready = []
+        for group in groups:
+            if sensor in group.motion_sensors and self._prepare_motion(group, sensor):
+                ready.append(group)
+        if not ready:
             return
+        settings = self._get_mode().room_settings(room.id)
+        override = settings.sensor_overrides.get(sensor)
+        scene = (override.scene if override else None) or settings.motion_scene
+        unrestricted = sensor not in room.motion_targets and len(ready) == len(groups)
+        if scene and await self._input_scene(
+            room, ready, scene, "Bewegung", unrestricted=unrestricted
+        ):
+            return
+        self._note(room, "Bewegung → Licht an")
+        for group in ready:
+            await self._lights(group, on=True)
+
+    def _prepare_motion(self, room: Room, sensor: str) -> bool:
+        """Update ownership/timers and tell the caller whether to switch this group on."""
+        if not self.is_enabled(room.id):
+            return False
         mode = self._get_mode()
         behavior = mode.room_behavior(room.id)
         settings = mode.room_settings(room.id)
-        rs = self._rs(room.id)
+        rs = self._control(room)
 
         if not behavior.motion_enabled:
             self._note(room, f"Bewegung ignoriert ({mode.name}: Bewegungsmelder aus)")
-            return
+            return False
         override = settings.sensor_overrides.get(sensor)
         if override is not None and not override.enabled:
             self._note(room, f"Bewegung ignoriert ({sensor} in {mode.name} deaktiviert)")
-            return
-        if self.is_paused(room.id):
+            return False
+        if self.is_paused(self._scope(room)):
             self._note(room, "Bewegung ignoriert (nach Lichtschalter pausiert)")
-            return
+            return False
         if self.blocking_windows_open(room, mode):
             self._note(room, "Bewegung ignoriert (Fenster offen)")
-            return
+            return False
 
         eff_off = (
             override.off_minutes
@@ -583,9 +676,9 @@ class RoomEngine:
                 if rs.active_off_action is None:
                     rs.active_off_action = eff_off_action
                     rs.active_off_scene = eff_off_scene
-                return
+                return False
             if rs.switch_on:
-                return
+                return False
             if eff_off_action in ("scene", "restore"):
                 # Scene A -> Scene B / boost-and-restore must still fire even when
                 # the room's base light (e.g. Scene B) is already on.
@@ -598,26 +691,21 @@ class RoomEngine:
                 rs.active_off_action = eff_off_action
                 rs.active_off_scene = eff_off_scene
                 self._note(room, "Bewegung erkannt, Licht war schon an → Bewegung übernimmt")
-                return
+                return False
             else:
-                return
+                return False
         reason = self._motion_criteria_reason(room, behavior, override)
         if reason is not None:
             self._note(room, f"Bewegung ignoriert ({reason})")
-            return
+            return False
 
-        scene = (override.scene if override and override.scene else None) or settings.motion_scene
         rs.auto_on = True
         rs.switch_on = False
         rs.mode_on = False
         rs.active_off_minutes = eff_off
         rs.active_off_action = eff_off_action
         rs.active_off_scene = eff_off_scene
-        self._note(room, f"Bewegung → {'Szene ' + scene if scene else 'Licht an'}")
-        if scene:
-            await self._scene(room, scene)
-        else:
-            await self._lights(room, on=True)
+        return True
 
     def _motion_criteria_reason(
         self, room: Room, behavior: RoomBehavior, override: SensorOverride | None
@@ -654,12 +742,17 @@ class RoomEngine:
                 return "hell genug"
         return None
 
-    async def async_motion_cleared(self, room: Room) -> None:
+    async def async_motion_cleared(self, room: Room, sensor: str | None = None) -> None:
+        for group in room.control_groups():
+            if sensor is None or sensor in group.motion_sensors:
+                self._motion_cleared(group)
+
+    def _motion_cleared(self, room: Room) -> None:
         if not self.is_enabled(room.id):
             return
         mode = self._get_mode()
         behavior = mode.room_behavior(room.id)
-        rs = self._rs(room.id)
+        rs = self._control(room)
         off_min = (
             rs.active_off_minutes
             if rs.active_off_minutes is not None
@@ -674,7 +767,7 @@ class RoomEngine:
         self._on_change()
 
     def _schedule_off(self, room: Room, minutes: float) -> None:
-        rs = self._rs(room.id)
+        rs = self._control(room)
         self._cancel_off(rs)
 
         async def _off() -> None:
@@ -682,7 +775,7 @@ class RoomEngine:
             if (
                 not self.is_enabled(room.id)
                 or not rs.auto_on
-                or self.is_paused(room.id)
+                or self.is_paused(self._scope(room))
                 or self.motion_active(room)
             ):
                 return
@@ -697,14 +790,21 @@ class RoomEngine:
             if off_action == "keep":
                 self._on_change()
                 return
-            if off_action == "scene" and off_scene:
+            if off_action == "scene" and off_scene and (
+                not room.has_targets or self._scene_fits(room.lights, off_scene)
+            ):
                 self._note(room, f"Keine Bewegung mehr → Szene {off_scene}")
-                await self._scene(room, off_scene)
+                await self.delivery.deliver_scene(
+                    self._prepare_delivery(room, grouped=True),
+                    off_scene,
+                    watch_candidates=room.lights,
+                    power_switches=room.power_switches,
+                )
             elif off_action == "restore":
                 settings = mode.room_settings(room.id)
-                done, _res = await self._apply_mode_light(room, settings, 1.0)
+                done, _res = await self._apply_mode_light(room, settings, 1.0, grouped=True)
                 rs.mode_on = settings.on_activate in ("scene", "items")
-                if not self.delivery.pending_for_scope(room.id):
+                if not self.delivery.pending_for_scope(self._scope(room)):
                     self._note(
                         room, f"Keine Bewegung mehr → Modus-Licht ({done or 'nichts hinterlegt'})"
                     )
@@ -756,71 +856,76 @@ class RoomEngine:
             self._note(room, f"Lichtschalter gesperrt ({mode.name})")
             return
 
-        self._cancel_off(rs)
+        groups = [g for g in room.control_groups() if switch in g.switches]
+        if not groups:
+            self._note(room, "Lichtschalter ohne zugewiesene Leuchten")
+            return
+
+        # A button toggles its whole selection together, even if a second button
+        # or sensor controls a subset. Never look at other lights in the room.
+        toggle = action in ("toggle", "instant")
+        turn_off = action == "off" or any(
+            self.lights_on(group) and (toggle or self._control(group).switch_on)
+            for group in groups
+        )
+        whole_room = switch not in room.switch_targets
+        for group in groups:
+            state = self._control(group)
+            self._cancel_off(state)
+            state.auto_on = False
+            state.switch_on = not turn_off and action != "restore"
+            state.mode_on = action == "restore" and settings.on_activate in ("scene", "items")
+            state.active_off_minutes = None
+            state.active_off_action = None
+            state.active_off_scene = None
+
         if action == "restore":
-            done, _res = await self._apply_mode_light(room, settings, 1.0)
-            if not self.delivery.pending_for_scope(room.id):
+            for target in [room] if whole_room else groups:
+                done, _res = await self._apply_mode_light(
+                    target, settings, 1.0, grouped=not whole_room
+                )
                 self._note(room, f"Lichtschalter → {done or 'nichts hinterlegt'} ({mode.name})")
-        elif action == "off":
-            await self._lights(room, on=False)
-            rs.switch_on = False
-            self._note(room, "Lichtschalter → aus")
-        elif action in ("toggle", "instant"):
-            # "instant" = like an old house: hard on/off, no fade at all.
+        elif not (
+            action == "scene"
+            and sw_scene
+            and not turn_off
+            and await self._input_scene(
+                room, groups, sw_scene, "Lichtschalter", unrestricted=whole_room
+            )
+        ):
             fade = 0.0 if action == "instant" else None
             suffix = " (ohne Fade)" if action == "instant" else ""
-            if self.lights_on(room):
-                await self._lights(room, on=False, transition=fade)
-                rs.switch_on = False
-                self._note(room, f"Lichtschalter → aus{suffix}")
-            else:
-                rs.switch_on = True
-                self._note(room, f"Lichtschalter → an{suffix}")
-                await self._lights(
-                    room,
-                    on=True,
-                    brightness_pct=bri_pct,
-                    transition=fade,
-                    kelvin=sw_kelvin,
-                )
-        else:  # bright / scene: first press on, second press off
-            if rs.switch_on and self.lights_on(room):
-                await self._lights(room, on=False)
-                rs.switch_on = False
-                self._note(room, "Lichtschalter → aus")
-            elif action == "scene" and sw_scene:
-                rs.switch_on = True
-                self._note(room, f"Lichtschalter → Szene {sw_scene}")
-                await self._scene(room, sw_scene)
-            else:
-                rs.switch_on = True
-                self._note(room, f"Lichtschalter → hell ({bri_pct} %)")
-                await self._lights(
-                    room, on=True, brightness_pct=bri_pct, kelvin=sw_kelvin
-                )
-        rs.auto_on = False
-        rs.mode_on = action == "restore" and settings.on_activate in ("scene", "items")
-        rs.active_off_minutes = None
-        rs.active_off_action = None
-        rs.active_off_scene = None
+            for group in groups:
+                if turn_off:
+                    await self._lights(group, on=False, transition=fade)
+                    self._note(room, f"Lichtschalter → aus{suffix}")
+                else:
+                    label = f"an{suffix}" if toggle else f"hell ({bri_pct} %)"
+                    self._note(room, f"Lichtschalter → {label}")
+                    await self._lights(
+                        group, on=True, brightness_pct=bri_pct, transition=fade, kelvin=sw_kelvin
+                    )
 
         if pause_min > 0 and behavior.motion_enabled:
-            self.pause(room, pause_min)
+            for group in groups:
+                if group.motion_sensors or not group.has_targets:
+                    self._pause_group(group, pause_min)
 
     async def async_window_opened(self, room: Room, window: str) -> None:
         if not self.is_enabled(room.id):
             return
         action = self.window_action_for(room, window)
         if action in ("lights_off", "lights_off_and_block"):
-            rs = self._rs(room.id)
-            self._cancel_off(rs)
-            await self._lights(room, on=False)
-            rs.auto_on = False
-            rs.switch_on = False
-            rs.mode_on = False
-            rs.active_off_minutes = None
-            rs.active_off_action = None
-            rs.active_off_scene = None
+            for group in room.control_groups():
+                rs = self._control(group)
+                self._cancel_off(rs)
+                rs.auto_on = False
+                rs.switch_on = False
+                rs.mode_on = False
+                rs.active_off_minutes = None
+                rs.active_off_action = None
+                rs.active_off_scene = None
+            await self._lights(room, on=False, grouped=False)
             self._note(room, "Fenster offen → Licht aus")
         elif action == "block_motion":
             self._note(room, "Fenster offen → Bewegungsmelder pausiert")
@@ -835,10 +940,12 @@ class RoomEngine:
             return
         mode = self._get_mode()
         if not self.blocking_windows_open(room, mode):
-            sensor = self._active_motion_sensor(room, mode)
-            if sensor is not None and not self.is_paused(room.id):
-                await self.async_motion_detected(room, sensor)
-                return
+            sensors = dict.fromkeys(
+                self._active_motion_sensor(group, mode) for group in room.control_groups()
+            )
+            for sensor in sensors:
+                if sensor is not None:
+                    await self.async_motion_detected(room, sensor)
         self._on_change()
 
     def _active_motion_sensor(self, room: Room, mode: LightProfile) -> str | None:
@@ -853,7 +960,12 @@ class RoomEngine:
 
     # ------------------------------------------------------------- pause/resume
     def pause(self, room: Room, minutes: float) -> None:
-        rs = self._rs(room.id)
+        for group in room.control_groups():
+            if group.motion_sensors or not group.has_targets:
+                self._pause_group(group, minutes)
+
+    def _pause_group(self, room: Room, minutes: float) -> None:
+        rs = self._control(room)
         self._cancel_pause(rs)
         rs.paused_until = self._now() + minutes * 60.0
 
@@ -861,33 +973,26 @@ class RoomEngine:
             rs.pause_cancel = None
             if not self.is_enabled(room.id):
                 return
-            await self.async_resume(room, note="Pause vorbei, Bewegungsmelder wieder aktiv")
+            self._resume_group(room)
+            self._note(room, "Pause vorbei, Bewegungsmelder wieder aktiv")
 
         rs.pause_cancel = self._call_later(minutes * 60.0, _resume)
         self._on_change()
 
     async def async_resume(self, room: Room, note: str = "Bewegungsmelder wieder aktiv") -> None:
-        rs = self._rs(room.id)
+        for group in room.control_groups():
+            if not group.has_targets or self._control(group).paused_until is not None:
+                self._resume_group(group)
+        self._note(room, note)
+
+    def _resume_group(self, room: Room) -> None:
+        rs = self._control(room)
         self._cancel_pause(rs)
         rs.paused_until = None
-        mode = self._get_mode()
-        behavior = mode.room_behavior(room.id)
-        off_action, off_scene = self._effective_motion_off(room, mode)
-        # Hand the room back to motion control: lights left on time out like motion light.
-        if (
-            behavior.motion_enabled
-            and behavior.motion_off_minutes > 0
-            and off_action != "keep"
-            and self.lights_on(room)
-        ):
-            rs.auto_on = True
+        # Only lights assigned to motion can be handed back after a button pause.
+        self._adopt_group(room, self._get_mode())
+        if rs.auto_on:
             rs.switch_on = False
-            rs.active_off_minutes = behavior.motion_off_minutes
-            rs.active_off_action = off_action
-            rs.active_off_scene = off_scene
-            if not self.motion_active(room):
-                self._schedule_off(room, behavior.motion_off_minutes)
-        self._note(room, note)
 
     def rules_changed(self) -> None:
         """The active mode's rules were edited: running motion timers follow at once.
@@ -897,8 +1002,9 @@ class RoomEngine:
         new values right away instead of after the next motion.
         """
         mode = self._get_mode()
-        for room in self._get_config().ordered_rooms():
-            rs = self.states.get(room.id)
+        groups = (g for r in self._get_config().ordered_rooms() for g in r.control_groups())
+        for room in groups:
+            rs = self.states.get(self._scope(room))
             if rs is None or not rs.auto_on or not self.is_enabled(room.id):
                 continue
             behavior = mode.room_behavior(room.id)
@@ -930,39 +1036,23 @@ class RoomEngine:
 
     def reset_room(self, room_id: str) -> None:
         """Cancel one room's timers and forget its runtime light ownership flags."""
-        self.delivery.cancel_scope(room_id, notify=False)
-        rs = self.states.get(room_id)
-        if rs is None:
-            return
-        self._cancel_off(rs)
-        self._cancel_pause(rs)
-        rs.paused_until = None
-        rs.auto_on = False
-        rs.switch_on = False
-        rs.mode_on = False
-        rs.active_off_minutes = None
-        rs.active_off_action = None
-        rs.active_off_scene = None
-        rs.last_switch_press.clear()
+        for scope in self._room_scopes(room_id):
+            self.delivery.cancel_scope(scope, notify=False)
+            rs = self.states.pop(scope, None)
+            if rs is not None:
+                self._cancel_off(rs)
+                self._cancel_pause(rs)
 
     def reset_disabled(self) -> None:
         """Reset every room IQLight no longer controls (master off and room switch off)."""
-        for room_id in list(self.states):
+        for room_id in self._get_config().rooms:
             if not self.is_enabled(room_id):
                 self.reset_room(room_id)
 
     def reset_all(self) -> None:
         """Cancel all timers and forget runtime light ownership flags."""
         self.stop()
-        for rs in self.states.values():
-            rs.paused_until = None
-            rs.auto_on = False
-            rs.switch_on = False
-            rs.mode_on = False
-            rs.active_off_minutes = None
-            rs.active_off_action = None
-            rs.active_off_scene = None
-            rs.last_switch_press.clear()
+        self.states.clear()
 
     # ------------------------------------------------------------------- status
     def room_status(self, room: Room) -> dict[str, Any]:
@@ -970,7 +1060,9 @@ class RoomEngine:
         behavior = mode.room_behavior(room.id)
         rs = self._rs(room.id)
         enabled = self.is_enabled(room.id)
-        paused = enabled and self.is_paused(room.id)
+        scopes = self._room_scopes(room.id)
+        paused_until, partial = self._pause_status(room)
+        paused = enabled and paused_until is not None
         if not enabled:
             status = "disabled"
         elif not behavior.motion_enabled:
@@ -986,12 +1078,15 @@ class RoomEngine:
             "status": status,
             "enabled": enabled,
             "room_switch": self.room_switch_on(room.id),
-            "paused_until": rs.paused_until if paused else None,
+            "paused_until": paused_until if paused else None,
+            "partially_paused": enabled and partial,
             "lights_on": self.lights_on(room),
             "motion": self.motion_active(room, mode),
             "windows_open": self.windows_open(room),
-            "auto_on": rs.auto_on,
-            "pending_entities": self.delivery.pending_for_scope(room.id),
+            "auto_on": any(self.states[k].auto_on for k in scopes),
+            "pending_entities": sorted({
+                eid for scope in scopes for eid in self.delivery.pending_for_scope(scope)
+            }),
             "last_event": rs.last_event,
             "last_event_at": rs.last_event_at,
         }

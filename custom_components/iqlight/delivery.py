@@ -264,6 +264,22 @@ class SmartDelivery:
         if notify:
             self._on_change()
 
+    def cancel_items(self, scope: str, entities: list[str]) -> None:
+        """Supersede part of a pending room action without losing unrelated lights."""
+        sc = self._scopes.get(scope)
+        if sc is None:
+            return
+        # A pending scene cannot be replayed for just the remaining lights.
+        sc.pending_scene = None
+        sc.scene_watch.clear()
+        for eid in entities:
+            sc.pending_items.pop(eid, None)
+            sc.verify_items.pop(eid, None)
+        if sc.has_work():
+            self._refresh_watch(scope, sc)
+        else:
+            self.cancel_scope(scope, notify=False)
+
     def cancel_all(self) -> None:
         """Cancel all pending deliveries across every scope."""
         had_any = bool(self._scopes)
@@ -598,6 +614,8 @@ class SmartDelivery:
         need_next = False
         watch_changed = False
         for eid, item in targets:
+            if eid not in sc.verify_items:
+                continue
             st = self.hass.states.get(eid)
             cal_item = self._apply_calibration(item)
             if _item_matches_state(cal_item, st):
@@ -612,6 +630,8 @@ class SmartDelivery:
             applied, _err = await apply_item(self.hass, cal_item, sc.transition)
             if self._scopes.get(scope) is not sc or sc.generation != generation:
                 return
+            if eid not in sc.verify_items:
+                continue
             if applied:
                 name = _friendly_name(self.hass, eid)
                 self._emit_note(scope, f"Soll-Zustand nachgezogen: {name}")

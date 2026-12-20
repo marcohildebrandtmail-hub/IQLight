@@ -1,4 +1,4 @@
-/* IQLight 0.12.1 · pure frontend utilities · zero dependencies */
+/* IQLight 0.14.0 · pure frontend utilities · zero dependencies */
 
 export const PRESET_ICONS = [
   "mdi:lightbulb-group",
@@ -191,8 +191,8 @@ export function profileStatsText(profile) {
   const roomsCount = countConfiguredRooms(profile);
   if (profile?.id === "normal") {
     return roomsCount > 0
-      ? `${roomsCount} ${roomsCount === 1 ? "Raum" : "Räume"} · Bewegung aktiv`
-      : "Alltags-Automatik aktiv";
+      ? `Standardmodus · ${roomsCount} ${roomsCount === 1 ? "Raum" : "Räume"}`
+      : "Standardmodus";
   }
   if (profile?.id === "free_design" && count === 0 && roomsCount === 0) {
     return "Sperrt Automatik ohne Lichtwechsel";

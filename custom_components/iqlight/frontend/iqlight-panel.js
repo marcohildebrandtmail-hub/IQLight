@@ -1,4 +1,5 @@
-/* IQLight 0.12.1 · native ES module sidebar panel · zero build step */
+/* IQLight 0.14.0 · native ES module sidebar panel · zero build step */
+import { DESIGN_CSS, LOGO, masterSwitch } from "./iqlight-design.js?v=0.14.0";
 import {
   PRESET_COLORS,
   PRESET_ICONS,
@@ -10,87 +11,259 @@ import {
   itemSwatchColor,
   percentToBrightness,
   profileStatsText,
-} from "./iqlight-utils.js?v=0.12.1";
-import { bindCombinedTab, renderCombinedTab } from "./iqlight-combined.js?v=0.12.1";
-import { bindModeRooms, bindRoomsTab, renderModeRooms, renderRoomsTab } from "./iqlight-rooms.js?v=0.12.1";
+} from "./iqlight-utils.js?v=0.14.0";
+import { bindCombinedTab, renderCombinedTab } from "./iqlight-combined.js?v=0.14.0";
+import { bindModeRooms, bindRoomsTab, renderModeRooms, renderRoomsTab } from "./iqlight-rooms.js?v=0.14.0";
 
-const FRONTEND_VERSION = "0.12.1";
-const PANEL_TAG = "iqlight-panel-0-12-1";
+const FRONTEND_VERSION = "0.14.0";
+const PANEL_TAG = "iqlight-panel-0-14-0";
 
 const PANEL_CSS = `
+${DESIGN_CSS}
 :host {
   display: block;
+  container: panel / inline-size;
   overflow-anchor: none;
   min-height: 100vh;
-  background: var(--primary-background-color, #111827);
-  color: var(--primary-text-color, #f3f4f6);
-  font-family: var(--paper-font-body1_-_font-family, system-ui, -apple-system, sans-serif);
+  background: color-mix(in srgb, var(--primary-background-color, #fafafa) 95%, #719aca);
+  font: 14px/1.45 var(--paper-font-body1_-_font-family, system-ui, sans-serif);
+  accent-color: var(--iq-primary);
 }
-* { box-sizing: border-box; }
-.wrap {
-  max-width: 1120px;
+.wrap, .ha-nav {
+  max-width: 1200px;
   margin: 0 auto;
-  padding: 16px 16px 48px;
+  padding-inline: clamp(14px, 3.5cqi, 40px);
 }
-.topbar {
+.wrap { padding-block: 24px calc(48px + env(safe-area-inset-bottom, 0px)); }
+#iq-nav {
+  position: sticky;
+  top: 0;
+  z-index: 10;
+  padding-top: env(safe-area-inset-top, 0px);
+  background: var(--iq-surface);
+  border-bottom: 1px solid var(--iq-line);
+}
+.ha-nav, .ha-nav-brand, .ha-nav-btn { display: flex; align-items: center; }
+.ha-nav { gap: 18px; min-height: 68px; }
+.ha-nav-brand { gap: 10px; margin-right: auto; }
+.ha-nav-title { font-size: 22px; letter-spacing: -.7px; font-weight: 700; }
+.ha-nav-btn, .more summary {
+  border: none;
+  background: transparent;
+  border-radius: 10px;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  color: var(--iq-muted);
+}
+.ha-nav-btn:hover, .more summary:hover, .more[open] summary { background: var(--iq-soft); color: var(--iq-ink); }
+#btn-ha-menu { margin-left: -10px; }
+#btn-ha-home { margin-right: -8px; }
+.ha-nav .master-btn { border-right: 1px solid var(--iq-line); padding-right: 22px; border-radius: 0; min-height: 30px; }
+.status-banner {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  border-radius: 22px;
+  background: #101222;
+  color: white;
+  padding: 28px 36px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  min-height: clamp(174px, 17cqi, 210px);
+}
+.status-banner::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 0 auto;
+  width: 78%;
+  z-index: -1;
+  background: var(--shade, linear-gradient(90deg, #101222, #101222aa 15%, transparent 46%)),
+    url("${new URL("./lounge.webp", import.meta.url)}") center 48% / cover no-repeat;
+}
+.status-banner.paused::before { filter: saturate(.35); opacity: .7; }
+.status-label, .status-meta, .status-meta span, .status-actions {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 12px;
   flex-wrap: wrap;
-  margin-bottom: 16px;
+  gap: 8px;
 }
-.brand {
-  display: flex;
-  align-items: center;
-  gap: 10px;
+.status-label {
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 1.65px;
+  text-transform: uppercase;
+  color: #e2e8f4;
 }
-.brand-icon {
-  width: 38px;
-  height: 38px;
-  border-radius: 12px;
-  background: linear-gradient(135deg, #3b82f6, #8b5cf6);
+.status-label::before {
+  content: "";
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #59e4bc;
+  box-shadow: 0 0 0 4px #59e4bc21;
+  margin: 0 4px;
+}
+.paused .status-label::before { background: #ffd78c; box-shadow: 0 0 0 4px #ffd78c21; }
+.status-title {
+  max-width: 56%;
+  font-size: clamp(28px, 3.5cqi, 40px);
+  line-height: 1.14;
+  letter-spacing: -.035em;
+  font-weight: 600;
+  margin: 10px 0 16px;
+  text-shadow: 0 1px 8px #11152688;
+}
+.status-meta { font-size: 14px; color: #e2e8f4; column-gap: 22px; }
+.status-meta ha-icon { --mdc-icon-size: 17px; }
+.status-actions { margin-top: 16px; }
+.status-actions .btn { color: white; background: #17192dcc; border-color: #ffffff52; }
+.status-actions .btn:hover { background: #32364c; }
+.status-banner .room-switches { margin-top: 14px; }
+.compact-status { padding: 18px 24px; min-height: auto; border-radius: 16px; }
+.compact-status .status-title { font-size: 22px; margin: 4px 0; }
+.compact-status .status-label { font-size: 10px; }
+.compact-status::before { width: 55%; }
+.tabs {
   display: flex;
+  align-items: stretch;
+  gap: clamp(12px, 2.3cqi, 30px);
+  margin: 8px 0 26px;
+  border-bottom: 1px solid var(--iq-line);
+}
+.tab {
+  appearance: none;
+  border: none;
+  border-bottom: 3px solid transparent;
+  background: transparent;
+  color: var(--iq-muted);
+  padding: 16px 3px 14px;
+  margin-bottom: -1px;
+  font-size: 14px;
+  font-weight: 500;
+  white-space: nowrap;
+  display: inline-flex;
   align-items: center;
   justify-content: center;
-  color: #fff;
+  gap: 8px;
 }
-.brand h1 {
-  margin: 0;
-  font-size: 20px;
-  font-weight: 700;
-  letter-spacing: -0.01em;
-}
-.brand small {
-  color: var(--secondary-text-color, #9ca3af);
+.tab:hover { color: var(--iq-ink); }
+.tab.active { color: var(--iq-link); border-color: currentColor; font-weight: 600; }
+.tab-short { display: none; }
+.tab-count {
+  padding: 1px 6px;
+  background: color-mix(in srgb, currentColor 9%, transparent);
   font-size: 12px;
+  font-weight: 600;
+  border-radius: 6px;
 }
-.status-banner {
+.page-head {
   display: flex;
   align-items: center;
-  justify-content: space-between;
   flex-wrap: wrap;
   gap: 12px;
-  padding: 14px 16px;
-  border-radius: 14px;
-  background: var(--card-background-color, #1f2937);
-  border: 1px solid var(--divider-color, rgba(255,255,255,0.09));
-  border-left: 5px solid var(--accent, #10b981);
-  margin-bottom: 16px;
+  margin-bottom: 18px;
 }
-.status-main {
+.page-head h2 { font-size: 24px; letter-spacing: -.025em; margin: 0 auto 0 0; }
+.search {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 8px;
+  padding: 0 12px;
+  height: 40px;
+  border-radius: 11px;
+  border: 1px solid var(--iq-line);
+  background: var(--iq-surface);
+  color: var(--iq-muted);
 }
-.status-title {
-  font-size: 16px;
-  font-weight: 700;
+.search input { background: none; border: 0; padding: 0; width: 158px; color: var(--iq-ink); }
+.search input::placeholder { color: var(--iq-muted); }
+.search:focus-within { outline: 2px solid var(--iq-link); }
+.search input:focus { outline: none; }
+.mode-card[hidden] { display: none; }
+.mode-card.active-card {
+  border-color: var(--iq-link);
+  box-shadow: 0 0 0 .5px var(--iq-link);
+  background: color-mix(in srgb, var(--iq-tint) 42%, var(--iq-surface));
 }
-.status-sub {
-  font-size: 12px;
-  color: var(--secondary-text-color, #9ca3af);
-  margin-top: 2px;
+.mode-card .card-title-row { gap: 13px; }
+.mode-card .card-name { font-size: 17px; letter-spacing: -.015em; }
+.mode-card .item-meta { margin-top: 2px; }
+.mode-selected { color: var(--iq-link); font-weight: 600; }
+.mode-foot {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  margin-top: auto;
+  gap: 8px;
+  padding-top: 13px;
+  border-top: 1px solid var(--iq-line);
+}
+.motion-state { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--iq-muted); }
+.motion-state.on { color: var(--iq-link); }
+.mode-foot .btn { min-height: 36px; padding: 6px 12px; }
+.mode-foot .btn:not(:disabled):hover { background: var(--iq-tint); color: var(--iq-link); border-color: currentColor; }
+.more { position: relative; margin: -4px -8px 0 0; flex: none; }
+.more summary { list-style: none; display: flex; align-items: center; height: 36px; width: 36px; }
+.more summary::-webkit-details-marker { display:none; }
+.more summary ha-icon { --mdc-icon-size: 23px; }
+.more-actions {
+  display: grid;
+  position: absolute;
+  z-index: 3;
+  top: 100%;
+  right: 0;
+  min-width: 164px;
+  padding: 5px;
+  border: 1px solid var(--iq-line);
+  border-radius: 14px;
+  box-shadow: 0 10px 30px #04182726;
+  background: var(--iq-surface);
+}
+.more-actions .btn { border: none; justify-content: flex-start; }
+@container panel (max-width: 980px) {
+  .status-meta { max-width: 66%; }
+  .tab { flex-direction: column; gap: 4px; padding: 12px 0; font-size: 13px; }
+  .tab-count { display: none; }
+  .tabs { justify-content: space-around; gap: 0; }
+  .status-banner::before { width: 85%; --shade: linear-gradient(90deg, #101222, #101222da 45%, transparent 78%); }
+}
+@container panel (max-width: 680px) {
+  .wrap { padding-top: 14px; }
+  .ha-nav { min-height: 58px; gap: 10px; }
+  .ha-nav .master-btn { padding-right: 12px; font-size: 13px; gap: 7px; }
+  .ha-nav-brand { gap: 7px; }
+  .ha-nav-title { font-size: 19px; }
+  .iq-logo { width: 30px; height: 30px; border-radius: 9px; }
+  .iq-logo ha-icon { --mdc-icon-size: 21px; }
+  .status-banner { padding: 20px; border-radius: 16px; }
+  .status-banner::before { width: 100%; background-position: 10% center; --shade: linear-gradient(90deg, #101222f5, #101222bd 45%, #10122222 96%); }
+  .status-title { font-size: 26px; max-width: 92%; margin-block: 8px 12px; }
+  .status-label { font-size: 10px; }
+  .status-meta { max-width: 100%; align-items: start; flex-direction: column; gap: 5px; font-size: 12px; }
+  .status-meta span { text-shadow: 0 1px 4px #000; }
+  .compact-status { padding: 14px 18px; }
+  .compact-status .status-title { font-size: 19px; }
+  .compact-status .status-meta { font-size: 12px; gap: 4px 12px; }
+  .tabs { margin: 6px 0 18px; }
+  .tab { flex: 1; font-size: 11px; }
+  .tab ha-icon { --mdc-icon-size: 21px; }
+  .tab-long { display: none; }
+  .tab-short { display: inline; }
+  .page-head { gap: 10px; margin-bottom: 14px; }
+  .page-head h2 { font-size: 21px; }
+  .search { order: 3; width: 100%; }
+  .search input { flex: 1; }
+}
+@container panel (max-width: 440px) {
+  .ha-nav .master-btn span { display: none; }
+  .ha-nav .master-btn { min-height: 42px; }
+}
+@container panel (max-width: 360px) {
+  .tab { font-size: 10px; }
+  .mode-foot .motion-state { font-size: 12px; }
 }
 .badge {
   display: inline-flex;
@@ -98,12 +271,12 @@ const PANEL_CSS = `
   gap: 4px;
   padding: 3px 9px;
   border-radius: 999px;
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 600;
 }
-.badge-lock { background: rgba(245, 158, 11, 0.18); color: #f59e0b; }
-.badge-open { background: rgba(16, 185, 129, 0.18); color: #10b981; }
-.badge-info { background: rgba(59, 130, 246, 0.16); color: #60a5fa; }
+.badge-lock { background: rgba(245, 158, 11, 0.18); color: color-mix(in srgb, #f59e0b 45%, var(--iq-ink)); }
+.badge-open { background: rgba(16, 185, 129, 0.18); color: var(--iq-link); }
+.badge-info { background: rgba(59, 130, 246, 0.16); color: color-mix(in srgb,#3b82f6 50%,var(--iq-ink)); }
 .tabs,
 .section,
 .room-card {
@@ -115,7 +288,7 @@ const PANEL_CSS = `
   height: 24px;
   border-radius: 50%;
   background: #fff;
-  border: 2px solid var(--primary-color, #3b82f6);
+  border: 2px solid var(--iq-primary);
   box-shadow: 0 1px 4px rgba(0,0,0,0.35);
 }
 .kelvin-range::-moz-range-thumb {
@@ -123,64 +296,36 @@ const PANEL_CSS = `
   height: 22px;
   border-radius: 50%;
   background: #fff;
-  border: 2px solid var(--primary-color, #3b82f6);
+  border: 2px solid var(--iq-primary);
 }
 .room-rules-slot { grid-column: 1 / -1; }
 .room-rules-slot > .section { margin-bottom: 0; }
-.tabs {
-  display: flex;
-  gap: 6px;
-  overflow-x: auto;
-  padding-bottom: 6px;
-  margin-bottom: 16px;
-  border-bottom: 1px solid var(--divider-color, rgba(255,255,255,0.09));
-}
-.tab {
-  appearance: none;
-  border: none;
-  background: transparent;
-  color: var(--secondary-text-color, #9ca3af);
-  padding: 9px 14px;
-  border-radius: 10px;
-  font-size: 13px;
-  font-weight: 600;
-  cursor: pointer;
-  white-space: nowrap;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-}
-.tab:hover { background: rgba(128,128,128,0.12); color: var(--primary-text-color); }
-.tab.active {
-  background: var(--primary-color, #3b82f6);
-  color: #fff;
-}
 .grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(270px, 1fr));
-  gap: 14px;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 315px), 1fr));
+  gap: 18px;
 }
 .card {
-  background: var(--card-background-color, #1f2937);
-  border: 1px solid var(--divider-color, rgba(255,255,255,0.09));
-  border-radius: 14px;
-  padding: 16px;
+  min-width: 0;
+  box-shadow: var(--iq-shadow);
+  background: var(--iq-surface);
+  border: 1px solid var(--iq-line);
+  border-radius: 18px;
+  padding: 20px;
   display: flex;
   flex-direction: column;
   gap: 10px;
   position: relative;
 }
-.card.active-card {
-  border-color: var(--accent, #3b82f6);
-  box-shadow: 0 0 0 1px var(--accent, #3b82f6);
-}
 .card-head {
   display: flex;
+  flex-wrap: wrap;
   align-items: flex-start;
   justify-content: space-between;
   gap: 10px;
 }
 .card-title-row {
+  min-width: 0;
   display: flex;
   align-items: center;
   gap: 10px;
@@ -197,8 +342,8 @@ const PANEL_CSS = `
 }
 .card-name { font-size: 15px; font-weight: 700; }
 .card-desc {
-  font-size: 12px;
-  color: var(--secondary-text-color, #9ca3af);
+  font-size: 14px;
+  color: var(--iq-muted);
   line-height: 1.4;
 }
 .card-actions {
@@ -210,69 +355,75 @@ const PANEL_CSS = `
 }
 .btn {
   appearance: none;
-  border: 1px solid var(--divider-color, rgba(255,255,255,0.14));
+  border: 1px solid var(--iq-line);
   background: transparent;
-  color: var(--primary-text-color);
-  padding: 8px 12px;
-  border-radius: 10px;
-  font-size: 12px;
+  color: var(--iq-ink);
+  padding: 8px 14px;
+  min-height: 40px;
+  justify-content: center;
+  border-radius: 11px;
+  font-size: 14px;
   font-weight: 600;
   cursor: pointer;
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 7px;
 }
-.btn:hover { background: rgba(128,128,128,0.14); }
+.btn:hover { background: var(--iq-soft); }
 .btn-primary {
-  background: var(--primary-color, #3b82f6);
+  background: var(--iq-primary);
   border-color: transparent;
   color: #fff;
 }
-.btn-primary:hover { filter: brightness(1.08); background: var(--primary-color, #3b82f6); }
-.btn-danger { color: #ef4444; border-color: rgba(239,68,68,0.35); }
+.btn-primary:hover { filter: brightness(1.08); background: var(--iq-primary); }
+.btn-danger { color: var(--iq-danger); border-color: rgba(239,68,68,0.35); }
 .btn-danger:hover { background: rgba(239,68,68,0.12); }
-.btn-sm { padding: 6px 9px; font-size: 11px; }
+.btn-sm { padding: 6px 10px; min-height: 35px; font-size: 13px; }
 .section {
-  background: var(--card-background-color, #1f2937);
-  border: 1px solid var(--divider-color, rgba(255,255,255,0.09));
-  border-radius: 14px;
-  padding: 16px;
+  box-shadow: var(--iq-shadow);
+  background: var(--iq-surface);
+  border: 1px solid var(--iq-line);
+  border-radius: 18px;
+  padding: 20px;
   margin-bottom: 14px;
 }
 .section h2 {
   margin: 0 0 12px;
-  font-size: 15px;
-  font-weight: 700;
+  font-size: 18px;
+  font-weight: 600;
 }
 .form-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
   gap: 12px;
 }
 label.field {
   display: flex;
   flex-direction: column;
   gap: 5px;
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--secondary-text-color, #9ca3af);
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--iq-muted);
 }
 input[type="text"], input[type="number"], input[type="time"], select, textarea {
+  max-width: 100%;
+  min-height: 40px;
+  font-weight: 400;
   width: 100%;
   padding: 9px 11px;
   border-radius: 9px;
-  border: 1px solid var(--divider-color, rgba(255,255,255,0.16));
-  background: var(--primary-background-color, #111827);
-  color: var(--primary-text-color, #f3f4f6);
-  font-size: 13px;
+  border: 1px solid var(--iq-line);
+  background: var(--iq-soft);
+  color: var(--iq-ink);
+  font-size: 14px;
 }
 input[type="color"] {
   width: 36px;
   height: 32px;
   padding: 2px;
   border-radius: 7px;
-  border: 1px solid var(--divider-color, rgba(255,255,255,0.16));
-  background: var(--primary-background-color, #111827);
+  border: 1px solid var(--iq-line);
+  background: var(--iq-soft);
   cursor: pointer;
 }
 .chips {
@@ -281,16 +432,17 @@ input[type="color"] {
   gap: 6px;
 }
 .chip {
-  border: 1px solid var(--divider-color, rgba(255,255,255,0.16));
+  min-height: 34px;
+  border: 1px solid var(--iq-line);
   background: transparent;
-  color: var(--primary-text-color);
+  color: var(--iq-ink);
   border-radius: 999px;
   padding: 5px 11px;
   font-size: 12px;
   cursor: pointer;
 }
 .chip.selected {
-  background: var(--primary-color, #3b82f6);
+  background: var(--iq-primary);
   border-color: transparent;
   color: #fff;
 }
@@ -308,7 +460,7 @@ input[type="color"] {
   justify-content: space-between;
   gap: 10px;
   padding: 9px 10px;
-  border-bottom: 1px solid var(--divider-color, rgba(255,255,255,0.07));
+  border-bottom: 1px solid var(--iq-line);
   flex-wrap: wrap;
 }
 .item-row:last-child { border-bottom: none; }
@@ -316,7 +468,7 @@ input[type="color"] {
   display: flex;
   align-items: center;
   gap: 9px;
-  min-width: 180px;
+  min-width: min(100%, 180px);
   flex: 1;
 }
 .swatch {
@@ -326,7 +478,7 @@ input[type="color"] {
   border: 1px solid rgba(255,255,255,0.28);
   flex-shrink: 0;
 }
-.item-meta { font-size: 11px; color: var(--secondary-text-color, #9ca3af); }
+.item-meta { font-size: 13px; color: var(--iq-muted); }
 .toast {
   position: fixed;
   right: 16px;
@@ -344,9 +496,9 @@ input[type="color"] {
 .notice {
   padding: 10px 12px;
   border-radius: 10px;
-  background: rgba(59,130,246,0.12);
-  border: 1px solid rgba(59,130,246,0.28);
-  font-size: 12px;
+  background: var(--iq-tint);
+  color: var(--iq-ink);
+  font-size: 14px;
   line-height: 1.45;
   margin-bottom: 12px;
 }
@@ -362,26 +514,144 @@ input[type="color"] {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 6px;
-  margin-top: 10px;
+  margin-top: 4px;
 }
 .room-slot {
   display: flex;
   align-items: center;
   gap: 6px;
   font-size: 12px;
-  padding: 6px 8px;
+  padding: 8px;
   border-radius: 8px;
   background: rgba(128,128,128,0.08);
 }
 .room-slot b { margin-left: auto; }
+@container panel (max-width: 360px) {
+  .room-slot { padding: 6px; gap: 4px; }
+  .room-area-field { flex-wrap: wrap; }
+}
+@container panel (min-width: 760px) {
+  #room-editor > .form-grid { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+  #room-editor > .form-grid > .field { grid-column: span 2; }
+  #room-editor > .form-grid > .field:nth-child(n+4) { grid-column: span 3; }
+}
+.room-area-field { display: flex; gap: 6px; }
+.room-area-field .btn { flex: none; }
+.targets {
+  margin-top: 24px;
+  padding-top: 20px;
+  border-top: 1px solid var(--iq-line);
+}
+.targets h3 { font-size: 18px; margin: 0; }
+.targets p { color: var(--iq-muted); margin: 6px 0 14px; }
+.targets h4 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 20px 0 8px;
+  color: var(--iq-link);
+  font-size: 14px;
+}
+.target-row {
+  display: grid;
+  grid-template-columns: minmax(175px, 24%) 1fr;
+  align-items: center;
+  gap: 14px;
+  padding: 14px;
+  border-radius: 12px;
+  background: var(--iq-soft);
+  margin-bottom: 8px;
+}
+.target-source { font-weight: 600; }
+.target-source span { display: block; font-weight: 400; }
+.target-choice {
+  display: inline-flex;
+  align-items: center;
+  text-align: left;
+  gap: 6px;
+  padding: 7px 11px;
+  border-radius: 10px;
+  border: 1px solid var(--iq-line);
+  min-height: 38px;
+  background: var(--iq-surface);
+  font-size: 13px;
+}
+.target-choice ha-icon { --mdc-icon-size: 17px; }
+.target-choice:hover { border-color: var(--iq-link); }
+.target-choice[aria-pressed="true"] { background: var(--iq-primary); color: white; }
+.target-choice[aria-pressed="false"] ha-icon[icon="mdi:check"],
+.target-choice[aria-pressed="true"] ha-icon[icon="mdi:plus"] { display: none; }
+.target-summary { display: grid; gap: 6px; padding: 14px; background: var(--iq-tint); border-radius: 12px; margin-bottom: 12px; }
+.target-summary ha-icon { color: var(--iq-link); }
+@container panel (max-width: 700px) {
+  .target-row { grid-template-columns: minmax(0, 1fr); gap: 10px; padding: 12px; }
+  .target-choice { min-height: 42px; }
+}
 .room-editor-slots {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
-  gap: 12px;
-  margin-top: 14px;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 360px), 1fr));
+  gap: 16px;
+  margin-top: 24px;
 }
+.room-box.device-group {
+  padding: clamp(12px, 1.6cqi, 18px);
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  border-radius: 16px;
+}
+.device-heading, .device-entry {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.device-heading { font-size: 15px; font-weight: 600; }
+.device-heading ha-icon { color: var(--iq-link); --mdc-icon-size: 21px; }
+.device-count {
+  margin-left: auto;
+  padding: 2px 8px;
+  font-size: 13px;
+  border-radius: 8px;
+  color: var(--iq-link);
+  background: var(--iq-tint);
+}
+.device-list { display: grid; gap: 4px; padding-block: 4px; }
+.device-entry {
+  font-size: 13px;
+  padding: 4px 4px 4px 10px;
+  background: var(--iq-soft);
+  border-radius: 10px;
+}
+.device-entry .kind-tag { font-size: 11px; }
+.device-remove {
+  border: none;
+  background: transparent;
+  color: var(--iq-muted);
+  margin-left: auto;
+  border-radius: 8px;
+  padding: 0;
+  display: grid;
+  place-items: center;
+  flex: 0 0 34px;
+  height: 34px;
+}
+.device-remove:hover { color: var(--iq-danger); background: var(--iq-surface); }
+.device-group .filter-row { margin: auto 0 0; gap: 6px; }
+.device-group .chip { font-size: 12px; min-height: 31px; padding: 4px 10px; }
+.device-picker {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 42px;
+  gap: 8px;
+}
+.device-picker .search { grid-column: 1 / -1; order: 0; width: auto; }
+.device-picker input { flex: 1; }
+.device-picker select { background: var(--iq-surface); border-radius: 11px; }
+.device-picker .btn { padding: 0; }
+.device-picker .btn:disabled { background: var(--iq-soft); color: var(--iq-muted); opacity: 1; }
+.device-picker .btn ha-icon { --mdc-icon-size: 22px; }
 .room-box {
-  border: 1px solid var(--divider-color, rgba(255,255,255,0.12));
+  border: 1px solid var(--iq-line);
   border-radius: 12px;
   padding: 12px;
   margin-bottom: 10px;
@@ -398,21 +668,12 @@ details.room-box > summary::-webkit-details-marker { display: none; }
 details.room-box[open] > summary { margin-bottom: 10px; }
 .room-box-body { padding-top: 4px; }
 .form-grid.compact { margin-top: 8px; }
-.chip-x {
-  border: none;
-  background: transparent;
-  color: inherit;
-  cursor: pointer;
-  font-size: 14px;
-  padding: 0 0 0 4px;
-}
-.color-dot.selected { border-color: #fff; transform: scale(1.1); }
 .pill-icon.sm { width: 28px; height: 28px; border-radius: 8px; }
 .room-mode-box { background: rgba(128,128,128,0.04); }
 .pill-badges { display: inline-flex; flex-wrap: wrap; gap: 5px; margin-left: auto; }
 .sub-card {
   background: rgba(128,128,128,0.06);
-  border: 1px solid var(--divider-color, rgba(255,255,255,0.08));
+  border: 1px solid var(--iq-line);
   border-radius: 10px;
   padding: 11px 12px;
   margin-top: 10px;
@@ -433,7 +694,7 @@ details.room-box[open] > summary { margin-bottom: 10px; }
   gap: 8px;
   flex-wrap: wrap;
   padding: 7px 0;
-  border-bottom: 1px solid var(--divider-color, rgba(255,255,255,0.07));
+  border-bottom: 1px solid var(--iq-line);
   font-size: 12px;
 }
 .override-row:last-child { border-bottom: none; }
@@ -455,7 +716,7 @@ details.room-box[open] > summary { margin-bottom: 10px; }
   font-weight: 700;
   letter-spacing: 0.01em;
   background: color-mix(in srgb, var(--kc, #6b7280) 22%, transparent);
-  color: var(--kc, #d1d5db);
+  color: color-mix(in srgb, var(--kc, #64748b) 38%, var(--iq-ink));
   border: 1px solid color-mix(in srgb, var(--kc, #6b7280) 45%, transparent);
   white-space: nowrap;
 }
@@ -465,52 +726,7 @@ details.room-box[open] > summary { margin-bottom: 10px; }
 .mode-pills .chip { display: inline-flex; align-items: center; gap: 5px; }
 .kelvin-btns { display: inline-flex; gap: 3px; }
 .kelvin-btns .btn-sm { padding: 4px 6px; font-size: 10px; }
-.master-btn {
-  appearance: none;
-  border: 1px solid transparent;
-  border-radius: 999px;
-  padding: 8px 14px;
-  font-size: 13px;
-  font-weight: 700;
-  cursor: pointer;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-}
-.master-btn.on { background: rgba(16,185,129,0.2); color: #10b981; border-color: rgba(16,185,129,0.45); }
-.master-btn.off { background: rgba(239,68,68,0.2); color: #ef4444; border-color: rgba(239,68,68,0.45); }
-.master-off-banner {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 10px;
-  padding: 12px 15px;
-  border-radius: 12px;
-  background: rgba(239,68,68,0.12);
-  border: 1px solid rgba(239,68,68,0.38);
-  color: var(--primary-text-color, #f3f4f6);
-  font-size: 13px;
-  line-height: 1.4;
-  margin-bottom: 14px;
-}
-.btn:disabled { opacity: 0.45; cursor: not-allowed; }
 .room-switches { display: flex; flex-wrap: wrap; gap: 6px; width: 100%; }
-.room-switch {
-  appearance: none;
-  border: 1px solid transparent;
-  border-radius: 999px;
-  padding: 6px 12px;
-  font-size: 12px;
-  font-weight: 700;
-  cursor: pointer;
-  white-space: nowrap;
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-}
-.room-switch.on { background: rgba(16,185,129,0.2); color: #10b981; border-color: rgba(16,185,129,0.45); }
-.room-switch.off { background: rgba(107,114,128,0.18); color: var(--secondary-text-color, #9ca3af); border-color: rgba(107,114,128,0.4); }
 .motion-flow {
   display: flex;
   align-items: center;
@@ -524,7 +740,7 @@ details.room-box[open] > summary { margin-bottom: 10px; }
   margin-bottom: 10px;
 }
 .motion-flow b { font-weight: 700; }
-.motion-flow .arrow { color: var(--primary-color, #3b82f6); font-weight: 700; }
+.motion-flow .arrow { color: var(--iq-primary); font-weight: 700; }
 .power-note {
   display: flex;
   align-items: center;
@@ -540,7 +756,7 @@ details.room-box[open] > summary { margin-bottom: 10px; }
 .seg-toggle {
   display: inline-flex;
   align-items: center;
-  border: 1px solid var(--divider-color, rgba(128, 128, 128, 0.35));
+  border: 1px solid var(--iq-line);
   border-radius: 999px;
   overflow: hidden;
   background: rgba(128, 128, 128, 0.08);
@@ -550,7 +766,7 @@ details.room-box[open] > summary { margin-bottom: 10px; }
   appearance: none;
   border: none;
   background: transparent;
-  color: var(--secondary-text-color, #9ca3af);
+  color: var(--iq-muted);
   font-size: 11px;
   font-weight: 700;
   padding: 4px 10px;
@@ -558,12 +774,12 @@ details.room-box[open] > summary { margin-bottom: 10px; }
   line-height: 1.2;
 }
 .seg-btn.active {
-  background: var(--primary-color, #3b82f6);
+  background: var(--iq-primary);
   color: #fff;
 }
 .global-hint {
   font-size: 12px;
-  color: var(--secondary-text-color, #9ca3af);
+  color: var(--iq-muted);
   padding: 6px 10px;
   border-radius: 8px;
   background: rgba(128, 128, 128, 0.08);
@@ -583,9 +799,9 @@ details.room-box[open] > summary { margin-bottom: 10px; }
   flex-wrap: wrap;
   padding: 7px 10px;
   border-radius: 8px;
-  border: 1px dashed var(--divider-color, rgba(128, 128, 128, 0.35));
+  border: 1px dashed var(--iq-line);
   background: rgba(128, 128, 128, 0.06);
-  color: var(--primary-text-color, #f3f4f6);
+  color: var(--iq-ink);
   font-size: 12px;
   font-weight: 600;
   cursor: pointer;
@@ -594,7 +810,7 @@ details.room-box[open] > summary { margin-bottom: 10px; }
 .subpanel-toggle:hover { background: rgba(128, 128, 128, 0.14); }
 .warn-hint {
   font-size: 12px;
-  color: #f59e0b;
+  color: color-mix(in srgb, #f59e0b 45%, var(--iq-ink));
   padding: 6px 10px;
   border-radius: 8px;
   background: rgba(245, 158, 11, 0.12);
@@ -612,7 +828,7 @@ details.room-box[open] > summary { margin-bottom: 10px; }
   flex-wrap: wrap;
   margin-top: 14px;
   padding-top: 12px;
-  border-top: 1px solid var(--divider-color, rgba(255, 255, 255, 0.09));
+  border-top: 1px solid var(--iq-line);
 }
 .cal-box {
   margin-top: 8px;
@@ -637,7 +853,7 @@ details.room-box[open] > summary { margin-bottom: 10px; }
   padding: 9px 10px;
   border-radius: 9px;
   background: rgba(128, 128, 128, 0.06);
-  border: 1px solid var(--divider-color, rgba(255, 255, 255, 0.08));
+  border: 1px solid var(--iq-line);
   display: flex;
   flex-direction: column;
   gap: 7px;
@@ -663,6 +879,42 @@ details.room-box[open] > summary { margin-bottom: 10px; }
   font-size: 12px;
   white-space: nowrap;
 }
+
+.mode-card .card-head, .room-card .card-head { flex-wrap: nowrap; }
+.room-overview { margin: 24px 0 16px; }
+.room-overview h2 { font-size: 22px; letter-spacing: -.025em; }
+.room-status { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.room-card .iq-icon.lit { --accent: #ec9700; }
+.room-card .card-actions { justify-content: space-between; }
+.empty-state {
+  margin-top: 20px;
+  padding: 30px 16px;
+  display: grid;
+  justify-items: center;
+  text-align: center;
+  gap: 8px;
+  color: var(--iq-muted);
+  background: var(--iq-soft);
+  border-radius: 14px;
+}
+.empty-state ha-icon { --mdc-icon-size: 36px; color: var(--iq-link); }
+.empty-state strong { color: var(--iq-ink); font-size: 16px; }
+.check-row input { flex: none; width: 18px; height: 18px; }
+.check-row { min-height: 32px; }
+.color-dot.selected { outline: 2px solid var(--iq-ink); outline-offset: 1px; }
+.mode-card .btn { font-size: 13px; }
+.card:not(.mode-card) .card-head { align-items: center; }
+.card:not(.mode-card) .card-name { font-size: 17px; }
+.form-grid > *, .room-editor-slots > *, .room-rules-slot, .cal-slider-row > * { min-width: 0; }
+.toast { max-width: calc(100% - 32px); bottom: calc(16px + env(safe-area-inset-bottom, 0px)); }
+@container panel (max-width: 680px) {
+  .grid { gap: 14px; }
+  .card, .section { padding: 16px; }
+  .section h2 { font-size: 17px; }
+  .room-overview .btn { font-size: 13px; }
+  .mode-foot .btn { font-size: 12px; padding-inline: 9px; }
+  input[type="text"], select, textarea, .search input { font-size: 16px; }
+}
 `;
 
 class IQLightPanel extends HTMLElement {
@@ -673,9 +925,23 @@ class IQLightPanel extends HTMLElement {
     this._unsub = null;
     this._state = null;
     this._catalog = null;
+    this._modeFilter = "";
     this._tab = "profiles";
     this._toast = null;
     this._toastTimer = null;
+    this._closeMenu = (event) => {
+      const open = this.shadowRoot.querySelector(".more[open]");
+      if (!open || event.composedPath().includes(open)) return;
+      open.open = false;
+    };
+    this.shadowRoot.addEventListener("keydown", (event) => {
+      if (event.key !== "Escape") return;
+      const menu = this.shadowRoot.querySelector(".more[open]");
+      if (menu) {
+        menu.open = false;
+        menu.querySelector("summary").focus();
+      }
+    });
 
     // Snapshot tab state
     this._snapName = "";
@@ -747,7 +1013,7 @@ class IQLightPanel extends HTMLElement {
   _contentRoot() {
     let content = this.shadowRoot.getElementById("iq-content");
     if (!content) {
-      this.shadowRoot.innerHTML = `<div id="iq-nav"></div><div id="iq-content"></div>`;
+      this.shadowRoot.innerHTML = `<style>${PANEL_CSS}</style><div id="iq-nav"></div><div id="iq-content"></div>`;
       content = this.shadowRoot.getElementById("iq-content");
     }
     this._renderNav();
@@ -756,75 +1022,16 @@ class IQLightPanel extends HTMLElement {
 
   _renderNav() {
     const nav = this.shadowRoot.getElementById("iq-nav");
-    if (!nav || nav.dataset.ready === "1") return;
+    if (!nav) return;
+    const enabled = this._state?.enabled !== false;
+    if (nav.dataset.ready) {
+      const master = nav.querySelector("#btn-master-toggle");
+      master.setAttribute("aria-checked", String(enabled));
+      master.disabled = !this._state;
+      return;
+    }
     nav.dataset.ready = "1";
     nav.innerHTML = `
-      <style>
-        .ha-nav {
-          position: sticky;
-          top: 0;
-          z-index: 10;
-          display: flex;
-          align-items: center;
-          gap: 10px;
-          min-height: 58px;
-          padding: 6px 10px;
-          padding-top: calc(6px + env(safe-area-inset-top, 0px));
-          background: var(--card-background-color, #1e293b);
-          color: var(--primary-text-color, #f3f4f6);
-          border-bottom: 1px solid var(--divider-color, rgba(128, 128, 128, 0.22));
-          box-sizing: border-box;
-        }
-        .ha-nav-btn {
-          width: 42px;
-          height: 42px;
-          flex-shrink: 0;
-          border: none;
-          border-radius: 50%;
-          background: transparent;
-          color: inherit;
-          display: flex;
-          align-items: center;
-          justify-content: center;
-          cursor: pointer;
-          -webkit-tap-highlight-color: transparent;
-        }
-        .ha-nav-btn:hover { background: rgba(128, 128, 128, 0.14); }
-        .ha-nav-btn:active { background: rgba(128, 128, 128, 0.24); }
-        .ha-nav-brand {
-          display: flex;
-          align-items: center;
-          gap: 10px;
-          flex: 1;
-          min-width: 0;
-        }
-        .ha-nav-logo {
-          width: 36px;
-          height: 36px;
-          flex-shrink: 0;
-          border-radius: 10px;
-          background: linear-gradient(135deg, #3b82f6, #8b5cf6);
-          color: #fff;
-          display: flex;
-          align-items: center;
-          justify-content: center;
-          box-shadow: 0 3px 10px rgba(99, 102, 241, 0.35);
-        }
-        .ha-nav-copy { min-width: 0; }
-        .ha-nav-title {
-          font-size: 17px;
-          font-weight: 700;
-          line-height: 1.15;
-          letter-spacing: -0.01em;
-        }
-        .ha-nav-sub {
-          font-size: 11px;
-          color: var(--secondary-text-color, #9ca3af);
-          white-space: nowrap;
-          overflow: hidden;
-          text-overflow: ellipsis;
-        }
-      </style>
       <header class="ha-nav">
         <button class="ha-nav-btn" id="btn-ha-menu" title="Seitenmenü öffnen" aria-label="Seitenmenü öffnen">
           <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
@@ -833,13 +1040,11 @@ class IQLightPanel extends HTMLElement {
             <line x1="3" y1="18" x2="21" y2="18"></line>
           </svg>
         </button>
-        <div class="ha-nav-brand">
-          <div class="ha-nav-logo"><ha-icon icon="mdi:lightbulb-group" style="--mdc-icon-size:20px;"></ha-icon></div>
-          <div class="ha-nav-copy">
-            <div class="ha-nav-title">IQLight</div>
-            <div class="ha-nav-sub">Lichtmodi, Räume &amp; Bewegungsmelder · v${FRONTEND_VERSION}</div>
-          </div>
+        <div class="ha-nav-brand" title="IQLight v${FRONTEND_VERSION}">
+          ${LOGO}
+          <span class="ha-nav-title">IQLight</span>
         </div>
+        ${masterSwitch("btn-master-toggle", enabled)}
         <button class="ha-nav-btn" id="btn-ha-home" title="Zur Startseite" aria-label="Zur Startseite">
           <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="M3 10.5L12 3l9 7.5"></path>
@@ -847,6 +1052,9 @@ class IQLightPanel extends HTMLElement {
           </svg>
         </button>
       </header>`;
+    const master = nav.querySelector("#btn-master-toggle");
+    master.disabled = !this._state;
+    master.addEventListener("click", () => this._setEnabled(this._state?.enabled === false));
     nav.querySelector("#btn-ha-menu").addEventListener("click", () => this._toggleHaMenu());
     nav.querySelector("#btn-ha-home").addEventListener("click", () => this._navigateHome());
   }
@@ -868,6 +1076,8 @@ class IQLightPanel extends HTMLElement {
   }
 
   connectedCallback() {
+    document.addEventListener("pointerdown", this._closeMenu, true);
+    document.addEventListener("focusin", this._closeMenu, true);
     this._renderNav();
     // Lovelace views and HA panels detach and re-attach elements; resubscribe so
     // live updates keep working after the element comes back.
@@ -877,6 +1087,8 @@ class IQLightPanel extends HTMLElement {
   }
 
   disconnectedCallback() {
+    document.removeEventListener("pointerdown", this._closeMenu, true);
+    document.removeEventListener("focusin", this._closeMenu, true);
     if (this._unsub) {
       this._unsub();
       this._unsub = null;
@@ -886,6 +1098,7 @@ class IQLightPanel extends HTMLElement {
   async _connect() {
     this._connecting = true;
     try {
+      if (!this._state) this._render();
       const sub = await this._hass.connection.subscribeMessage(
         (msg) => {
           this._state = msg;
@@ -903,7 +1116,6 @@ class IQLightPanel extends HTMLElement {
       this._render();
     } catch (err) {
       this._showToast(`Verbindungsfehler: ${err?.message || err}`, true);
-      this._render();
     } finally {
       this._connecting = false;
     }
@@ -912,7 +1124,8 @@ class IQLightPanel extends HTMLElement {
   // Live pushes (e.g. motion in a room) must not steal focus while typing.
   _renderUnlessTyping() {
     const active = this.shadowRoot.activeElement;
-    if (active && ["INPUT", "SELECT", "TEXTAREA"].includes(active.tagName)) {
+    if (active && active.id !== "mode-search" && ["INPUT", "SELECT", "TEXTAREA"].includes(active.tagName)) {
+      this._renderNav();
       if (!this._deferredRender) {
         this._deferredRender = true;
         active.addEventListener(
@@ -930,6 +1143,7 @@ class IQLightPanel extends HTMLElement {
   }
 
   _newMode() {
+    this._modeFilter = "";
     this._editProfile = {
       name: "Neuer Modus",
       icon: "mdi:party-popper",
@@ -1006,7 +1220,7 @@ class IQLightPanel extends HTMLElement {
     clearTimeout(this._toastTimer);
     this._toastTimer = setTimeout(() => {
       this._toast = null;
-      this._render();
+      this.shadowRoot.querySelector(".toast")?.remove();
     }, 4200);
     this._render();
   }
@@ -1194,7 +1408,7 @@ class IQLightPanel extends HTMLElement {
     return `<div class="room-switches">${rooms
       .map((room) => {
         const on = Boolean(status[room.id]?.room_switch);
-        return `<button class="room-switch ${on ? "on" : "off"}" data-room-switch="${escapeHtml(room.id)}" data-on="${on ? "1" : "0"}" title="Raumschalter ${escapeHtml(room.name)}">
+        return `<button class="room-switch ${on ? "on" : "off"}" data-room-switch="${escapeHtml(room.id)}" data-on="${on ? "1" : "0"}" aria-pressed="${on}" title="Raumschalter ${escapeHtml(room.name)}">
           <ha-icon icon="${escapeHtml(room.icon || "mdi:sofa-outline")}" style="--mdc-icon-size:14px;"></ha-icon>
           ${escapeHtml(room.name)}: ${on ? "AN" : "AUS"}
         </button>`;
@@ -1217,58 +1431,70 @@ class IQLightPanel extends HTMLElement {
   }
 
   _renderProfilesTab() {
-    const profiles = this._state?.profiles || [];
-    const activeId = this._state?.active_profile_id;
-    const enabled = this._state?.enabled !== false;
+    const { profiles, active_profile_id: activeId, enabled = true } = this._state;
     return `
-      <div style="display:flex;justify-content:flex-end;margin-bottom:10px;">
+      <div class="page-head">
+        <h2>Lichtmodi</h2>
+        <label class="search">
+          <ha-icon icon="mdi:magnify"></ha-icon>
+          <input id="mode-search" type="search" placeholder="Modi suchen" aria-label="Modi suchen" value="${escapeHtml(this._modeFilter)}" />
+        </label>
         <button class="btn btn-primary" id="btn-new-mode"><ha-icon icon="mdi:plus"></ha-icon> Neuer Modus</button>
       </div>
       <div class="grid">
-        ${profiles
-          .map((p) => {
-            const isActive = p.id === activeId;
-            return `
-            <div class="card ${isActive ? "active-card" : ""}" style="--accent:${escapeHtml(p.color)}">
+        ${profiles.map((p) => {
+          const selected = p.id === activeId;
+          const motion = p.room_defaults?.motion_enabled;
+          const id = escapeHtml(p.id);
+          const name = escapeHtml(p.name);
+          const action = selected && enabled ? "Erneut anwenden" : "Aktivieren";
+          return `
+            <article class="card mode-card ${selected ? "active-card" : ""}" style="--accent:${escapeHtml(p.color)}">
               <div class="card-head">
                 <div class="card-title-row">
-                  <div class="pill-icon" style="background:${escapeHtml(p.color)}">
-                    <ha-icon icon="${escapeHtml(p.icon)}"></ha-icon>
-                  </div>
+                  <div class="iq-icon"><ha-icon icon="${escapeHtml(p.icon)}"></ha-icon></div>
                   <div>
-                    <div class="card-name">${escapeHtml(p.name)}</div>
-                    <div class="item-meta">${escapeHtml(profileStatsText(p))}</div>
+                    <div class="card-name">${name}</div>
+                    <div class="item-meta">
+                      ${selected ? `<span class="mode-selected">${enabled ? "Aktiv" : "Gewählt"}</span> · ` : ""}${escapeHtml(profileStatsText(p))}
+                    </div>
                   </div>
                 </div>
-                <span class="badge ${p.room_defaults?.motion_enabled ? "badge-open" : "badge-lock"}">
-                  <ha-icon icon="${p.room_defaults?.motion_enabled ? "mdi:motion-sensor" : "mdi:motion-sensor-off"}" style="--mdc-icon-size:14px;"></ha-icon>
-                  ${p.room_defaults?.motion_enabled ? "Bewegung" : "Ohne Bewegung"}
-                </span>
+                <details class="more" data-menu-id="${id}">
+                  <summary aria-label="Aktionen für ${name}" title="Modus verwalten"><ha-icon icon="mdi:dots-horizontal"></ha-icon></summary>
+                  <div class="more-actions">
+                    <button class="btn" data-act="edit" data-id="${id}"><ha-icon icon="mdi:pencil-outline"></ha-icon> Bearbeiten</button>
+                    <button class="btn" data-act="duplicate" data-id="${id}"><ha-icon icon="mdi:content-copy"></ha-icon> Duplizieren</button>
+                    ${p.builtin ? "" : `<button class="btn btn-danger" data-act="delete" data-id="${id}"><ha-icon icon="mdi:delete-outline"></ha-icon> Löschen</button>`}
+                  </div>
+                </details>
               </div>
               ${p.description ? `<div class="card-desc">${escapeHtml(p.description)}</div>` : ""}
-              <div class="card-actions">
-                <button class="btn btn-primary" data-act="activate" data-id="${escapeHtml(p.id)}" ${enabled ? "" : `disabled title="Hauptschalter ist AUS"`}>
-                  <ha-icon icon="mdi:play"></ha-icon> ${isActive ? "Erneut anwenden" : "Aktivieren"}
+              <div class="mode-foot">
+                <span class="motion-state ${motion ? "on" : ""}" title="Globale Vorgabe für Bewegungsmelder">
+                  <ha-icon icon="mdi:motion-sensor${motion ? "" : "-off"}"></ha-icon> Bewegung ${motion ? "an" : "aus"}
+                </span>
+                <button class="btn ${selected ? "btn-primary" : ""}" data-act="activate" data-id="${id}"
+                  aria-pressed="${selected}" aria-label="${name} – ${action}" ${enabled ? "" : 'disabled title="Hauptschalter ist aus"'}>
+                  <ha-icon icon="mdi:${selected && enabled ? "refresh" : "power"}"></ha-icon> ${action}
                 </button>
-                <button class="btn btn-sm" data-act="edit" data-id="${escapeHtml(p.id)}">
-                  <ha-icon icon="mdi:pencil-outline"></ha-icon> Bearbeiten
-                </button>
-                <button class="btn btn-sm" data-act="duplicate" data-id="${escapeHtml(p.id)}" title="Modus duplizieren">
-                  <ha-icon icon="mdi:content-copy"></ha-icon>
-                </button>
-                ${
-                  !p.builtin
-                    ? `<button class="btn btn-sm btn-danger" data-act="delete" data-id="${escapeHtml(p.id)}">
-                        <ha-icon icon="mdi:delete-outline"></ha-icon>
-                       </button>`
-                    : ""
-                }
               </div>
-            </div>`;
-          })
-          .join("")}
+            </article>`;
+        }).join("")}
       </div>
+      <div id="no-modes" class="section" role="status" hidden>Keine passenden Modi gefunden.</div>
     `;
+  }
+
+  _filterModes() {
+    const query = this._modeFilter.trim().toLowerCase();
+    let matches = 0;
+    this.shadowRoot.querySelectorAll(".mode-card").forEach((card, i) => {
+      const mode = this._state.profiles[i];
+      card.hidden = !`${mode.name} ${mode.description || ""}`.toLowerCase().includes(query);
+      if (!card.hidden) matches++;
+    });
+    this.shadowRoot.getElementById("no-modes").hidden = matches > 0;
   }
 
   _renderSnapshotTab() {
@@ -1306,7 +1532,7 @@ class IQLightPanel extends HTMLElement {
       <div class="section">
         <h2>Live-Snapshot als neuen Modus speichern</h2>
         <div class="notice">
-          Stelle dein Haus einfach live so ein, wie es dir gefällt (Hue, Shellys, WLED-Presets) – und speichere den Zustand hier mit einem Klick als Modus. Bestehende Automatisierungen werden dabei nicht verändert.
+          Stelle deine Lichter wie gewünscht ein. Über die Vorschau kannst du vor dem Speichern prüfen, welche Lichter und Presets der Modus übernimmt.
         </div>
         <div class="form-grid">
           <label class="field">Name des Modus
@@ -1327,7 +1553,7 @@ class IQLightPanel extends HTMLElement {
             <div class="swatch-picker">
               ${PRESET_COLORS.map(
                 (c) =>
-                  `<button type="button" class="color-dot ${this._snapColor === c ? "selected" : ""}" style="background:${c}" data-snap-color="${c}"></button>`
+                  `<button type="button" class="color-dot ${this._snapColor === c ? "selected" : ""}" style="background:${c}" aria-label="Farbe ${c}" data-snap-color="${c}"></button>`
               ).join("")}
             </div>
           </label>
@@ -1348,7 +1574,7 @@ class IQLightPanel extends HTMLElement {
         </div>
 
         <div style="margin-top:12px;">
-          <label class="check-row"><input type="checkbox" id="snap-lock" ${this._snapLock ? "checked" : ""} /> Automatik-Sperre aktivieren (<code>binary_sensor.iqlight_automatik_gesperrt = on</code>)</label>
+          <label class="check-row"><input type="checkbox" id="snap-lock" ${this._snapLock ? "checked" : ""} /> Externe Automatik in diesem Modus sperren</label>
           <label class="check-row"><input type="checkbox" id="snap-presets" ${this._snapIncludePresets ? "checked" : ""} /> WLED-/Szenen-Voreinstellungen mit speichern</label>
           <label class="check-row"><input type="checkbox" id="snap-off" ${this._snapIncludeOff ? "checked" : ""} /> Auch ausgeschaltete Lichter mit speichern (werden beim Aktivieren explizit ausgeschaltet)</label>
           <label class="check-row"><input type="checkbox" id="snap-skip-groups" ${this._snapSkipGroups ? "checked" : ""} /> Hue-/Licht-Gruppen überspringen (Einzellichter bevorzugen)</label>
@@ -1372,7 +1598,14 @@ class IQLightPanel extends HTMLElement {
       return `
         <div class="section">
           <h2>Modus-Editor</h2>
-          <p class="card-desc">Wähle im Tab <b>Modi</b> einen Modus über „Bearbeiten“ aus oder lege mit „Neuer Modus“ einen eigenen an.</p>
+          <p class="card-desc">Wähle einen Modus zum Bearbeiten oder erstelle einen neuen.</p>
+          <div class="mode-pills">
+            ${this._state.profiles.map((profile) => `
+              <button class="chip" data-act="edit" data-id="${escapeHtml(profile.id)}">
+                <ha-icon icon="${escapeHtml(profile.icon)}"></ha-icon> ${escapeHtml(profile.name)}
+              </button>`).join("")}
+          </div>
+          <div class="drawer-footer"><button class="btn btn-primary" id="btn-new-mode"><ha-icon icon="mdi:plus"></ha-icon> Neuer Modus</button></div>
         </div>`;
     }
     const p = this._editProfile;
@@ -1423,7 +1656,7 @@ class IQLightPanel extends HTMLElement {
             <div class="swatch-picker">
               ${PRESET_COLORS.map(
                 (c) =>
-                  `<button type="button" class="color-dot ${p.color === c ? "selected" : ""}" style="background:${c}" data-ed-color="${c}"></button>`
+                  `<button type="button" class="color-dot ${p.color === c ? "selected" : ""}" style="background:${c}" aria-label="Farbe ${c}" data-ed-color="${c}"></button>`
               ).join("")}
             </div>
           </label>
@@ -1629,9 +1862,9 @@ class IQLightPanel extends HTMLElement {
 
     return `
       <div class="section">
-        <h2>Globale Einstellungen (non-intrusiv)</h2>
+        <h2>Globale Einstellungen</h2>
         <div class="notice">
-          IQLight greift von sich aus <b>nicht</b> in deine bestehenden Automatisierungen ein. Erst wenn du hier explizit die Blocker-Synchronisation aktivierst oder später Automationen auf <code>binary_sensor.iqlight_automatik_gesperrt</code> umstellst, werden Sperren weitergegeben.
+          Bestehende Automatisierungen laufen weiter. Für Sperren kannst du die Blocker-Synchronisation einschalten oder den Sensor <code>binary_sensor.iqlight_automatik_gesperrt</code> in deinen Automatisierungen verwenden.
         </div>
         <div class="form-grid">
           <label class="field">Standard-Übergangszeit (Sekunden)
@@ -1650,8 +1883,8 @@ class IQLightPanel extends HTMLElement {
           </label>
         </div>
         <div style="margin-top:10px;">
-          <label class="check-row"><input type="checkbox" id="set-backup" ${s.auto_backup_before_activate !== false ? "checked" : ""} /> Vor jedem Moduswechsel automatisch Undo-Backup sichern</label>
-          <label class="check-row"><input type="checkbox" id="set-sync-en" ${s.sync_blockers_enabled ? "checked" : ""} /> Optional: Externe Blocker-Helfer synchronisieren (Standard: AUS)</label>
+          <label class="check-row"><input type="checkbox" id="set-backup" ${s.auto_backup_before_activate !== false ? "checked" : ""} /> Vor dem Moduswechsel den aktuellen Zustand sichern</label>
+          <label class="check-row"><input type="checkbox" id="set-sync-en" ${s.sync_blockers_enabled ? "checked" : ""} /> Externe Blocker-Helfer synchronisieren</label>
         </div>
         ${
           s.sync_blockers_enabled
@@ -1675,7 +1908,7 @@ class IQLightPanel extends HTMLElement {
       </div>
 
       <div class="section">
-        <h2>IQLight Entitäten in Home Assistant</h2>
+        <h2>IQLight-Entitäten in Home Assistant</h2>
         <div class="item-row"><div><b>select.iqlight_profil</b><div class="item-meta">Aktiven Modus per Dropdown oder Automation umschalten</div></div></div>
         <div class="item-row"><div><b>binary_sensor.iqlight_automatik_gesperrt</b><div class="item-meta">AN, wenn das aktive Profil Bewegungs-/Automatiklicht sperrt</div></div></div>
         <div class="item-row"><div><b>binary_sensor.iqlight_automatik_gesperrt_&lt;raum&gt;</b><div class="item-meta">Pro Bereich: AN, wenn das aktive Profil diesen Raum sperrt (gesperrte Bereiche leer = ganzes Haus)</div></div></div>
@@ -1691,10 +1924,13 @@ class IQLightPanel extends HTMLElement {
   _render() {
     const st = this._state;
     if (!st) {
-      this._contentRoot().innerHTML = `<style>${PANEL_CSS}</style><div class="wrap"><div class="section">IQLight wird geladen…</div></div>`;
+      this._contentRoot().innerHTML = `<div class="wrap"><div class="section" role="status">${this._toast?.isErr ? escapeHtml(this._toast.message) : "IQLight wird geladen…"}</div></div>`;
       return;
     }
 
+    const openMenu = this.shadowRoot.querySelector(".more[open]");
+    const focused = this.shadowRoot.activeElement;
+    const search = focused?.id === "mode-search" ? focused : null;
     const keepSelector = this._keepInPlace || null;
     this._keepInPlace = null;
     const keepTop = keepSelector
@@ -1705,22 +1941,16 @@ class IQLightPanel extends HTMLElement {
     const rooms = st.rooms || [];
     const activeRoomCount = rooms.filter((rm) => Boolean(st.room_status?.[rm.id]?.room_switch)).length;
     const partialActive = !enabled && activeRoomCount > 0;
-    const bannerAccent = enabled
-      ? st.active_profile_color || "#10b981"
-      : partialActive
-        ? "#f59e0b"
-        : "#ef4444";
-    const bannerIcon = enabled
-      ? st.active_profile_icon || "mdi:brightness-auto"
-      : partialActive
-        ? "mdi:home-lightning-bolt-outline"
-        : "mdi:power-off";
-    const bannerTitle = enabled
-      ? `Aktiv: ${escapeHtml(st.active_profile_name)}`
-      : partialActive
-        ? `Teilbetrieb: ${activeRoomCount} von ${rooms.length} Räumen aktiv (${escapeHtml(st.active_profile_name)})`
-        : `Pausiert (gewählt: ${escapeHtml(st.active_profile_name)})`;
-    const candCount = (this._catalog?.combined_candidates || []).length;
+    const status = enabled ? "Aktiver Modus" : partialActive ? "Teilbetrieb" : "Pausiert";
+    const tabs = [
+      ["profiles", "view-grid-outline", "Modi", "Modi", st.profiles.length],
+      ["rooms", "floor-plan", "Räume", "Räume", rooms.length],
+      ["combined", "lightbulb-multiple-outline", "Kombi-Leuchten", "Kombi", st.combined_lights?.length],
+      ["snapshot", "camera-outline", "Live-Snapshot", "Snapshot"],
+      ["editor", "tune", "Editor", "Editor"],
+      ["settings", "cog-outline", "Einstellungen", "System"],
+    ];
+    const candidates = this._catalog?.combined_candidates?.length;
     const bodyHtml =
       this._tab === "profiles"
         ? this._renderProfilesTab()
@@ -1735,79 +1965,61 @@ class IQLightPanel extends HTMLElement {
                 : this._renderSettingsTab();
 
     this._contentRoot().innerHTML = `
-      <style>${PANEL_CSS}</style>
       <div class="wrap">
-        <div class="topbar">
-          <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
-            <button class="master-btn ${enabled ? "on" : "off"}" id="btn-master-toggle" title="IQLight Hauptschalter">
-              <ha-icon icon="${enabled ? "mdi:power" : "mdi:power-off"}" style="--mdc-icon-size:18px;"></ha-icon>
-              Hauptschalter: ${enabled ? "AN" : "AUS"}
-            </button>
-            ${
-              st.undo_available
-                ? `<button class="btn" id="btn-undo" ${enabled ? "" : "disabled"}><ha-icon icon="mdi:undo"></ha-icon> Rückgängig</button>`
-                : ""
-            }
-            ${
-              st.active_profile_id !== "normal"
-                ? `<button class="btn btn-primary" id="btn-normal" ${enabled ? "" : "disabled"}><ha-icon icon="mdi:white-balance-sunny"></ha-icon> Zurück zu ${escapeHtml(st.profiles.find((x) => x.id === "normal")?.name || "Normal")}</button>`
-                : ""
-            }
+        <section class="status-banner ${enabled ? "" : "paused"} ${this._tab === "profiles" ? "" : "compact-status"}">
+          <div class="status-label">${status}</div>
+          <h1 class="status-title">${escapeHtml(st.active_profile_name)}</h1>
+          <div class="status-meta">
+            <span><ha-icon icon="mdi:${st.automations_locked ? "lock-outline" : "lock-open-variant-outline"}"></ha-icon>
+              Externe Automatik ${st.automations_locked ? "gesperrt" : "frei"}</span>
+            <span><ha-icon icon="mdi:clock-outline"></ha-icon>
+              ${st.last_applied_at ? `Zuletzt geschaltet um ${formatTimestamp(st.last_applied_at)}` : "Noch nicht geschaltet"}</span>
           </div>
-        </div>
-
-        ${
-          enabled
-            ? ""
-            : `<div class="master-off-banner">
-                <div>${
-                  activeRoomCount > 0
-                    ? `<b>Hauptschalter ist AUS</b> – Teilbetrieb: <b>${activeRoomCount} von ${rooms.length}</b> Räumen per Raumschalter aktiv.`
-                    : `<b>Hauptschalter ist AUS</b> – IQLight pausiert in allen Räumen. Aktiviere einzelne Räume zum Testen oder schalte alles ein.`
-                }</div>
-                <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
-                  <button class="btn btn-primary" id="btn-master-enable"><ha-icon icon="mdi:power"></ha-icon> Alles einschalten</button>
-                  ${
-                    rooms.length
-                      ? `<button type="button" class="btn" id="btn-master-rooms-toggle">Raumschalter (${activeRoomCount}/${rooms.length}) ${this._masterRoomsOpen ? "▴" : "▾"}</button>`
-                      : ""
-                  }
-                </div>
-                ${this._masterRoomsOpen ? this._renderRoomSwitches() : ""}
-              </div>`
-        }
-
-        <div class="status-banner" style="--accent:${escapeHtml(bannerAccent)}">
-          <div class="status-main">
-            <div class="pill-icon" style="background:${escapeHtml(enabled ? st.active_profile_color || "#10b981" : partialActive ? "#f59e0b" : "#6b7280")}">
-              <ha-icon icon="${escapeHtml(bannerIcon)}"></ha-icon>
+          ${!enabled ? `
+            <div class="status-actions">
+              ${rooms.length ? `<button class="btn" id="btn-master-rooms-toggle" aria-expanded="${this._masterRoomsOpen}">
+                Raumschalter · ${activeRoomCount}/${rooms.length} aktiv
+                <ha-icon icon="mdi:chevron-${this._masterRoomsOpen ? "up" : "down"}"></ha-icon>
+              </button>` : ""}
+              <button class="btn" id="btn-master-enable"><ha-icon icon="mdi:power"></ha-icon> IQLight einschalten</button>
             </div>
-            <div>
-              <div class="status-title">${bannerTitle}</div>
-              <div class="status-sub">Zuletzt geschaltet: ${formatTimestamp(st.last_applied_at)}</div>
-            </div>
-          </div>
-          <span class="badge ${st.automations_locked ? "badge-lock" : "badge-open"}">
-            <ha-icon icon="${st.automations_locked ? "mdi:lock" : "mdi:lock-open-variant-outline"}" style="--mdc-icon-size:14px;"></ha-icon>
-            ${st.automations_locked ? "Externe Automatik gesperrt" : "Externe Automatik frei"}
-          </span>
-        </div>
+            ${this._masterRoomsOpen ? this._renderRoomSwitches() : ""}` :
+            st.undo_available || st.active_profile_id !== "normal" ? `
+            <div class="status-actions">
+              ${st.undo_available ? '<button class="btn" id="btn-undo"><ha-icon icon="mdi:undo"></ha-icon> Rückgängig</button>' : ""}
+              ${st.active_profile_id !== "normal" ? `<button class="btn" id="btn-normal"><ha-icon icon="mdi:white-balance-sunny"></ha-icon> Zurück zu ${escapeHtml(st.profiles.find((x) => x.id === "normal")?.name || "Normal")}</button>` : ""}
+            </div>` : ""}
+        </section>
 
-        <div class="tabs">
-          <button class="tab ${this._tab === "profiles" ? "active" : ""}" data-tab="profiles"><ha-icon icon="mdi:view-grid-outline"></ha-icon> Modi (${st.profiles.length})</button>
-          <button class="tab ${this._tab === "rooms" ? "active" : ""}" data-tab="rooms"><ha-icon icon="mdi:floor-plan"></ha-icon> Räume (${(st.rooms || []).length})</button>
-          <button class="tab ${this._tab === "combined" ? "active" : ""}" data-tab="combined"><ha-icon icon="mdi:lightbulb-multiple-outline"></ha-icon> Kombi-Leuchten (${(st.combined_lights || []).length})${candCount ? ` <span class="badge badge-open" style="padding:1px 6px;">+${candCount}</span>` : ""}</button>
-          <button class="tab ${this._tab === "snapshot" ? "active" : ""}" data-tab="snapshot"><ha-icon icon="mdi:camera-outline"></ha-icon> Live-Snapshot</button>
-          <button class="tab ${this._tab === "editor" ? "active" : ""}" data-tab="editor"><ha-icon icon="mdi:tune"></ha-icon> Editor</button>
-          <button class="tab ${this._tab === "settings" ? "active" : ""}" data-tab="settings"><ha-icon icon="mdi:cog-outline"></ha-icon> Einstellungen</button>
-        </div>
+        <nav class="tabs" aria-label="IQLight">
+          ${tabs.map(([id, icon, label, short, count]) => `
+            <button class="tab ${this._tab === id ? "active" : ""}" data-tab="${id}" aria-label="${label}" ${this._tab === id ? 'aria-current="page"' : ""}>
+              <ha-icon icon="mdi:${icon}"></ha-icon>
+              <span class="tab-long">${label}</span><span class="tab-short">${short}</span>
+              ${count ? `<span class="tab-count">${count}</span>` : ""}
+              ${id === "combined" && candidates ? `<span class="tab-count">+${candidates}</span>` : ""}
+            </button>`).join("")}
+        </nav>
 
         ${bodyHtml}
       </div>
-      ${this._toast ? `<div class="toast ${this._toast.isErr ? "err" : ""}">${escapeHtml(this._toast.message)}</div>` : ""}
+      ${this._toast ? `<div role="status" class="toast ${this._toast.isErr ? "err" : ""}">${escapeHtml(this._toast.message)}</div>` : ""}
     `;
 
     this._bindEvents();
+    if (openMenu) {
+      const menu = this.shadowRoot.querySelector(`.more[data-menu-id="${CSS.escape(openMenu.dataset.menuId)}"]`);
+      if (menu) {
+        menu.open = true;
+        const idx = [...openMenu.querySelectorAll("summary, button")].indexOf(focused);
+        menu.querySelectorAll("summary, button")[idx]?.focus({ preventScroll: true });
+      }
+    }
+    if (search && this._tab === "profiles") {
+      const input = this.shadowRoot.getElementById("mode-search");
+      input.focus({ preventScroll: true });
+      input.setSelectionRange(search.selectionStart, search.selectionEnd);
+    }
     this._applyKeepInPlace(keepSelector, keepTop);
     this._applyPendingScroll();
   }
@@ -1886,15 +2098,13 @@ class IQLightPanel extends HTMLElement {
         if (nextTab === "settings") {
           this._settingsDraft = JSON.parse(JSON.stringify(this._state?.settings || {}));
         }
+        this._modeFilter = "";
         this._tab = nextTab;
         this._scrollTo = ".tabs";
         this._render();
       })
     );
 
-    r.getElementById("btn-master-toggle")?.addEventListener("click", () =>
-      this._setEnabled(this._state?.enabled === false)
-    );
     r.getElementById("btn-master-enable")?.addEventListener("click", () => this._setEnabled(true));
     r.getElementById("btn-master-rooms-toggle")?.addEventListener("click", () => {
       this._masterRoomsOpen = !this._masterRoomsOpen;
@@ -1906,11 +2116,22 @@ class IQLightPanel extends HTMLElement {
       )
     );
     r.getElementById("btn-undo")?.addEventListener("click", () => this._undo());
+    const search = r.getElementById("mode-search");
+    if (search) {
+      this._filterModes();
+      search.addEventListener("input", () => {
+        this._modeFilter = search.value;
+        this._filterModes();
+      });
+    }
     r.getElementById("btn-new-mode")?.addEventListener("click", () => this._newMode());
     if (this._tab === "rooms") bindRoomsTab(this);
     if (this._tab === "combined") bindCombinedTab(this);
     r.getElementById("btn-normal")?.addEventListener("click", () => this._activate("normal"));
 
+    r.querySelectorAll(".more-actions button").forEach((el) =>
+      el.addEventListener("click", () => { el.closest("details").open = false; })
+    );
     r.querySelectorAll("[data-act='activate']").forEach((el) =>
       el.addEventListener("click", () => this._activate(el.dataset.id))
     );

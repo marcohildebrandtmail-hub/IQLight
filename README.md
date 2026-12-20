@@ -4,7 +4,33 @@ Lokale Home-Assistant-Integration für **Lichtprofile, Live-Snapshots und Automa
 
 > **Wichtig:** IQLight greift nach der Installation **nicht** in bestehende Home-Assistant-Automatisierungen ein. Alles läuft vollständig lokal und opt-in.
 
-## Funktionen (v0.8.0)
+## Leuchten pro Bewegungsmelder und Taste zuweisen (v0.14.0)
+
+Öffne **Räume → ⋯ → Bearbeiten → Leuchten zuweisen**. Sobald der Raum mindestens eine schaltbare Leuchte und einen Melder oder Taster enthält, erscheint für jeden Auslöser eine eigene Zeile. Wähle eine oder mehrere Leuchten und klicke auf **Raum speichern**. Die Auswahl gilt in allen Modi. Unter **Modus-Regeln** siehst du die Zuordnung und legst weiterhin die jeweilige Aktion fest.
+
+Beispiel für einen Hauswirtschaftsraum mit drei Leuchten:
+
+| Auslöser | Zugewiesene Leuchten |
+|---|---|
+| Bewegungsmelder | Deckenleuchte |
+| Taste 1 | Deckenleuchte |
+| Taste 2 | Beide Nischenleuchten |
+
+Der Nachlauf der Deckenleuchte lässt die Nischen an. Ein Tastendruck pausiert die Bewegungsautomatik nur für die gemeinsam gesteuerten Leuchten. Steuern zwei Melder dieselbe Leuchte, beginnt ihr Nachlauf erst, wenn beide keine Bewegung mehr melden.
+
+- **Alle im Raum** ist die Voreinstellung und umfasst auch später hinzugefügte Leuchten. Ein Klick auf eine einzelne Leuchte startet die eigene Auswahl. Erneutes Anklicken entfernt die Leuchte. Bei **Keine Leuchte** schaltet dieser Auslöser nichts.
+- Zur Auswahl stehen Lichtentitäten und als Licht verwendete Schalter. Eine Home-Assistant-Lichtgruppe schaltet alle ihre Mitglieder. Für einzelne Lampen füge diese separat hinzu. Vorschalt-Schalter, Fensterregeln und der Modusstart bleiben raumweit.
+- Home-Assistant-Szenen lassen sich nur vollständig aufrufen. Bei begrenzter Auswahl führt IQLight eine Szene nur aus, wenn ihre gemeldeten Mitglieder auf die betroffenen Leuchten beschränkt sind. Andernfalls schaltet es bei Bewegung oder Tastendruck direkt ein und bei der Aus-Aktion „Szene“ direkt aus. Beim Wiederherstellen werden nur passende Modus-Einträge übernommen und unpassende Szenen übersprungen.
+
+## Bedienung ab v0.13.0
+
+- Unter **Modi** siehst du den aktiven Modus und den Status der externen Automatik. Die Suche filtert nach Name und Beschreibung.
+- **Aktivieren** wendet einen Modus direkt an. Über das **Dreipunktmenü** einer Karte kannst du den Modus bearbeiten, duplizieren oder eigene Modi löschen.
+- Unter **Räume** öffnet **Modus-Regeln** die Regeln des Raums. Zum Bearbeiten oder Löschen des Raums öffnest du das Dreipunktmenü.
+- Der **Hauptschalter** bleibt beim Scrollen oben rechts erreichbar. Ist er aus, kannst du über **Raumschalter** einzelne Räume freigeben.
+- Auf schmalen Bildschirmen heißen die Tabs für Kombi-Leuchten, Live-Snapshot und Einstellungen **Kombi**, **Snapshot** und **System**.
+
+## Funktionen
 
 ### Globale Vorgaben & Global / Eigene je Kategorie
 
