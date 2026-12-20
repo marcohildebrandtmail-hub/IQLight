@@ -1,0 +1,73 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import {
+  formatCountdown,
+  lightSignature,
+  litRooms,
+  renderOverviewTab,
+} from "../../custom_components/iqlight/frontend/iqlight-overview.js";
+
+const STATE = {
+  enabled: true,
+  active_profile_name: "Natürliches Licht",
+  daylight: { phases: [{ id: "abend", name: "Abend" }] },
+  rooms: [
+    { id: "kueche", name: "Küche", lights: ["light.kueche"] },
+    { id: "bad", name: "Bad", lights: ["light.bad"] },
+  ],
+  room_status: {
+    kueche: {
+      lights_on: true,
+      groups: [{
+        lights: ["light.kueche"], lights_on: ["light.kueche"], source: "motion", motion: false,
+        off_at: Date.now() / 1000 + 125, off_minutes: 5, off_action: "off", paused_until: null,
+        daylight: { brightness_pct: 40, kelvin: 2700, phase: "abend" },
+      }],
+    },
+    bad: { lights_on: false, groups: [{ lights: ["light.bad"], lights_on: [], source: "other" }] },
+  },
+};
+
+const HASS = {
+  states: {
+    "light.kueche": { state: "on", attributes: { friendly_name: "Küche Decke", brightness: 102, color_mode: "color_temp", color_temp_kelvin: 2700 } },
+    "light.bad": { state: "off", attributes: {} },
+  },
+};
+
+test("formatCountdown", () => {
+  assert.equal(formatCountdown(245), "4:05");
+  assert.equal(formatCountdown(3725), "1:02:05");
+  assert.equal(formatCountdown(-3), "0:00");
+});
+
+test("overview lists only rooms with lights on, with source, timer and values", () => {
+  assert.deepEqual(litRooms(STATE).map((x) => x.room.id), ["kueche"]);
+  const html = renderOverviewTab({ _state: STATE, _hass: HASS });
+  assert.match(html, /Küche/);
+  assert.doesNotMatch(html, /Bad/);
+  assert.match(html, /Per Bewegungsmelder an/);
+  assert.match(html, /Aus in <b class="ov-countdown"/);
+  assert.match(html, /Tagesverlauf Abend · 40 % · 2700 K/);
+  assert.match(html, /Küche Decke/);
+  assert.match(html, /40 % · 2700 K/);
+});
+
+test("switch pause shows motion lock countdown; empty state", () => {
+  const st = structuredClone(STATE);
+  st.room_status.kueche.groups[0] = {
+    ...st.room_status.kueche.groups[0], source: "switch", off_at: null,
+    paused_until: Date.now() / 1000 + 600, daylight: null,
+  };
+  const html = renderOverviewTab({ _state: st, _hass: HASS });
+  assert.match(html, /Per Lichtschalter an/);
+  assert.match(html, /Bewegungsmelder gesperrt noch/);
+  st.room_status.kueche.groups[0].lights_on = [];
+  assert.match(renderOverviewTab({ _state: st, _hass: HASS }), /keinem Raum Licht an/);
+});
+
+test("lightSignature changes with light values", () => {
+  const a = lightSignature(STATE, HASS);
+  const b = lightSignature(STATE, { states: { ...HASS.states, "light.bad": { state: "on", attributes: {} } } });
+  assert.notEqual(a, b);
+});

@@ -1,9 +1,9 @@
-/* IQLight 0.20.0 · combined CCT lights tab · zero dependencies */
+/* IQLight 0.21.0 · combined CCT lights tab · zero dependencies */
 import {
   brightnessToPercent,
   escapeHtml,
   itemSwatchColor,
-} from "./iqlight-utils.js?v=0.20.0";
+} from "./iqlight-utils.js?v=0.21.0";
 
 const CAL_TEST_KELVINS = [2700, 3500, 4000, 5000, 6500];
 

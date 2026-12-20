@@ -84,6 +84,8 @@ class RoomRuntimeState:
     active_off_minutes: float | None = None
     active_off_action: str | None = None
     active_off_scene: str | None = None
+    # Unix time the running "no motion → off" timer fires (for the live overview).
+    off_at: float | None = None
     last_switch_press: dict[str, float] = field(default_factory=dict)
     # Tagesverlauf values last sent to this group (brightness %, kelvin, phase id).
     daylight_sent: tuple[int, int, str] | None = None
@@ -251,6 +253,7 @@ class RoomEngine:
         return bool(rs and rs.paused_until and rs.paused_until > self._now())
 
     def _cancel_off(self, rs: RoomRuntimeState) -> None:
+        rs.off_at = None
         if rs.off_cancel is not None:
             rs.off_cancel()
             rs.off_cancel = None
@@ -827,6 +830,7 @@ class RoomEngine:
 
         async def _off() -> None:
             rs.off_cancel = None
+            rs.off_at = None
             if (
                 not self.is_enabled(room.id)
                 or not rs.auto_on
@@ -868,6 +872,7 @@ class RoomEngine:
                 self._note(room, "Keine Bewegung mehr → Licht aus")
 
         rs.off_cancel = self._call_later(minutes * 60.0, _off)
+        rs.off_at = self._now() + minutes * 60.0
 
     async def async_switch_pressed(self, room: Room, switch: str) -> None:
         if not self.is_enabled(room.id):
@@ -1385,4 +1390,40 @@ class RoomEngine:
             }),
             "last_event": rs.last_event,
             "last_event_at": rs.last_event_at,
+            "groups": [self._group_status(room, g, mode) for g in room.control_groups()],
+        }
+
+    def _group_status(self, room: Room, group: Room, mode: LightProfile) -> dict[str, Any]:
+        """Live view of one light group: who switched it on and which timer runs."""
+        rs = self.states.get(self._scope(group)) or RoomRuntimeState()
+        now = self._now()
+        if rs.auto_on:
+            source = "motion"
+        elif rs.switch_on:
+            source = "switch"
+        elif rs.mode_on:
+            source = "mode"
+        else:
+            source = "other"
+        off_minutes = (
+            rs.active_off_minutes
+            if rs.active_off_minutes is not None
+            else mode.room_behavior(room.id).motion_off_minutes
+        )
+        daylight = None
+        if rs.daylight_sent is not None:
+            bri, kelvin, phase = rs.daylight_sent
+            daylight = {"brightness_pct": bri, "kelvin": kelvin, "phase": phase}
+        return {
+            "lights": list(group.lights),
+            "lights_on": [eid for eid in group.lights if self._is_on(eid)],
+            "source": source,
+            "motion": self.motion_active(group, mode),
+            "off_at": rs.off_at if rs.off_at and rs.off_at > now else None,
+            "off_minutes": off_minutes if rs.auto_on else None,
+            "off_action": rs.active_off_action if rs.auto_on else None,
+            "paused_until": (
+                rs.paused_until if rs.paused_until and rs.paused_until > now else None
+            ),
+            "daylight": daylight,
         }
