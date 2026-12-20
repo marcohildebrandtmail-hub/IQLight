@@ -1,5 +1,5 @@
-/* IQLight 0.5.0 · custom Lovelace card · zero dependencies */
-import { escapeHtml } from "./iqlight-utils.js?v=0.5.0";
+/* IQLight 0.5.1 · custom Lovelace card · zero dependencies */
+import { escapeHtml } from "./iqlight-utils.js?v=0.5.1";
 
 const CARD_CSS = `
 ha-card { padding: 14px; }
