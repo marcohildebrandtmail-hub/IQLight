@@ -10,7 +10,7 @@ import asyncio
 import logging
 import time
 from collections.abc import Callable, Coroutine
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 from homeassistant.core import HomeAssistant
@@ -19,7 +19,14 @@ from .daylight import DayMoment, moment_light_values
 from .delivery import SmartDelivery, is_available
 from .device_triggers import DEVICE_TRIGGER_DOMAIN
 from .models import Configuration, ExecutionResult, LightProfile, ProfileItem
-from .room_models import ModeRoomSettings, Room, RoomBehavior, SensorOverride
+from .room_models import (
+    ModeRoomSettings,
+    Room,
+    RoomBehavior,
+    RoomVariant,
+    SensorOverride,
+    VariantCondition,
+)
 from .wled_devices import WLED_DEVICE_PREFIX, device_entities, device_light, device_preset
 
 _LOGGER = logging.getLogger(__name__)
@@ -142,9 +149,46 @@ class RoomEngine:
         return handle.cancel
 
     def _eff(self, room: Room, mode: LightProfile | None = None) -> Room:
-        """The room with the light assignment of `mode` (default: the active mode)."""
+        """The room with the light assignment of `mode` (default: the active mode).
+
+        An active Zustandsvariante with own lights makes every motion sensor of
+        the room switch only those lights.
+        """
         mode = mode or self._get_mode()
-        return room.with_mode_targets(mode.rooms.get(room.id))
+        room = room.with_mode_targets(mode.rooms.get(room.id))
+        variant = self.active_variant(room, mode)
+        if variant is not None and variant.lights and room.motion_sensors:
+            lights = [e for e in variant.lights if e in room.lights]
+            room = replace(
+                room,
+                motion_targets={
+                    **room.motion_targets,
+                    **{s: list(lights) for s in room.motion_sensors},
+                },
+            )
+        return room
+
+    def _condition_holds(self, cond: VariantCondition) -> bool:
+        current = _state(self.hass.states.get(cond.entity_id))
+        if current is None:
+            return False
+        wanted = {w.strip().lower() for w in cond.state.split(",") if w.strip()}
+        return str(current).lower() in wanted
+
+    def active_variant(
+        self, room: Room, mode: LightProfile | None = None
+    ) -> RoomVariant | None:
+        """First enabled Zustandsvariante of the room whose conditions hold."""
+        settings = (mode or self._get_mode()).rooms.get(room.id)
+        if settings is None:
+            return None
+        for variant in settings.variants:
+            if not variant.enabled or not variant.conditions:
+                continue
+            results = [self._condition_holds(c) for c in variant.conditions]
+            if all(results) if variant.match == "all" else any(results):
+                return variant
+        return None
 
     def _rs(self, room_id: str) -> RoomRuntimeState:
         return self.states.setdefault(room_id, RoomRuntimeState())
@@ -797,7 +841,15 @@ class RoomEngine:
         override = settings.sensor_overrides.get(sensor)
         scene = (override.scene if override else None) or settings.motion_scene
         source = "Tür/Fenster auf" if door else "Bewegung"
+        variant = self.active_variant(room, mode)
+        if variant is not None:
+            source = f"{source} ({variant.name})"
         unrestricted = sensor not in room.motion_targets and len(ready) == len(groups)
+        if variant is not None and variant.light_mode == "scene" and variant.scene:
+            door_scene = door_scene or variant.scene
+        if variant is not None and variant.light_mode == "color" and not door_scene:
+            await self._variant_color(room, ready, variant, source)
+            return
         if door_scene and await self._input_scene(
             room, ready, door_scene, source, unrestricted=unrestricted
         ):
@@ -815,6 +867,26 @@ class RoomEngine:
         self._note(room, f"{source} → Licht an")
         for group in ready:
             await self._lights(group, on=True)
+
+    async def _variant_color(
+        self, room: Room, groups: list[Room], variant: RoomVariant, source: str
+    ) -> None:
+        """Zustandsvariante with fixed colour/brightness (e.g. red at 10 %)."""
+        data: dict[str, Any] = {}
+        if variant.rgb_color:
+            data["rgb_color"] = list(variant.rgb_color)
+        if variant.brightness_pct is not None:
+            data["brightness_pct"] = variant.brightness_pct
+        label = f"{variant.brightness_pct} %" if variant.brightness_pct is not None else "an"
+        self._note(room, f"{source} → {'Farbe, ' if variant.rgb_color else ''}{label}")
+        for group in groups:
+            self._prepare_delivery(group, grouped=True)
+            lights = [e for e in group.lights if e.startswith("light.")]
+            others = [e for e in group.lights if e.startswith("switch.")]
+            if lights:
+                await self._call("light", "turn_on", {"entity_id": lights, **data})
+            if others:
+                await self._call("switch", "turn_on", {"entity_id": others})
 
     def _prepare_motion(self, room: Room, sensor: str) -> bool:
         """Update ownership/timers and tell the caller whether to switch this group on."""
@@ -845,6 +917,11 @@ class RoomEngine:
             else behavior.motion_off_minutes
         )
         eff_off_action, eff_off_scene = self._effective_motion_off(room, mode, override)
+        variant = self.active_variant(room, mode)
+        if variant is not None and variant.off_seconds is not None:
+            # 0 = right away (1 s, so a flickering sensor does not toggle the light).
+            eff_off = max(variant.off_seconds, 1.0) / 60.0
+            eff_off_action, eff_off_scene = "off", None
 
         # Motion keeps motion-switched lights alive.
         self._cancel_off(rs)
@@ -875,7 +952,7 @@ class RoomEngine:
                 return False
             else:
                 return False
-        reason = self._motion_criteria_reason(room, behavior, override)
+        reason = self._motion_criteria_reason(room, behavior, override, variant)
         if reason is not None:
             self._note(room, f"Bewegung ignoriert ({reason})")
             return False
@@ -889,7 +966,11 @@ class RoomEngine:
         return True
 
     def _motion_criteria_reason(
-        self, room: Room, behavior: RoomBehavior, override: SensorOverride | None
+        self,
+        room: Room,
+        behavior: RoomBehavior,
+        override: SensorOverride | None,
+        variant: RoomVariant | None = None,
     ) -> str | None:
         only_dark = (
             override.only_when_dark
@@ -899,9 +980,11 @@ class RoomEngine:
         if only_dark and _state(self.hass.states.get("sun.sun")) == "above_horizon":
             return "noch hell / Tag"
 
-        if behavior.motion_time_from and behavior.motion_time_to:
+        t_from, t_to = behavior.motion_time_from, behavior.motion_time_to
+        if variant is not None and variant.motion_time_from and variant.motion_time_to:
+            t_from, t_to = variant.motion_time_from, variant.motion_time_to
+        if t_from and t_to:
             cur = self._now_hm()
-            t_from, t_to = behavior.motion_time_from, behavior.motion_time_to
             in_window = (
                 (t_from <= cur <= t_to) if t_from <= t_to else (cur >= t_from or cur <= t_to)
             )
@@ -1516,7 +1599,12 @@ class RoomEngine:
         mode = self._get_mode()
         for raw_room in self._get_config().ordered_rooms():
             room = self._eff(raw_room, mode)
-            if not self.is_enabled(room.id) or not mode.room_behavior(room.id).motion_daylight:
+            variant = self.active_variant(room, mode)
+            if (
+                not self.is_enabled(room.id)
+                or not mode.room_behavior(room.id).motion_daylight
+                or (variant is not None and variant.light_mode != "normal")
+            ):
                 continue
             settings = mode.room_settings(room.id)
             bri, kelvin = moment_light_values(

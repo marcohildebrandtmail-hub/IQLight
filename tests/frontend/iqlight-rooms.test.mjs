@@ -20,6 +20,7 @@ import {
   renderModeTargets,
   renderTargets,
   renderRoomAutomations,
+  renderVariants,
   renderSingleRoomModeBody,
   slotOptions,
 } from "../../custom_components/iqlight/frontend/iqlight-rooms.js";
@@ -720,4 +721,25 @@ test("Fenster/Tür: Verzögerung im Raum und je Kontakt", () => {
   assert.equal(effectiveRoomBehavior({ window_delay_seconds: 7 }, {}).window_delay_seconds, 7);
   assert.equal(hasActiveWindowOverride({ delay_seconds: 0 }), true);
   assert.equal(hasActiveWindowOverride({ delay_seconds: null }), false);
+});
+
+test("Zustandsvarianten im Modus-Raum", () => {
+  const room = { id: "schlafen", name: "Schlafzimmer", lights: ["light.bett", "light.bett_rechts"], motion_sensors: ["binary_sensor.bett"], switches: [] };
+  const none = renderVariants(room, {}, {});
+  assert.match(none, /Zustandsvarianten/);
+  assert.doesNotMatch(none, /data-mrv-add/); // closed while empty
+  const rs = { variants: [{
+    name: "Im Bett", match: "any",
+    conditions: [{ entity_id: "input_boolean.im_bett", state: "on" }, { entity_id: "alarm_control_panel.iqalarm", state: "armed_night" }],
+    lights: ["light.bett_rechts"], light_mode: "color", rgb_color: [255, 0, 0], brightness_pct: 10, off_seconds: 0,
+  }] };
+  const html = renderVariants(room, rs, { condition_entities: [{ entity_id: "input_boolean.im_bett", name: "Im Bett", state: "off" }] });
+  assert.match(html, /value="Im Bett" data-mrv="schlafen\|0\|name"/);
+  assert.match(html, /value="alarm_control_panel.iqalarm" data-mrv-cond="schlafen\|0\|1\|entity_id"/);
+  assert.match(html, /data-mrv-light="schlafen\|0\|light.bett_rechts"\s+aria-pressed="true"/);
+  assert.match(html, /type="color" value="#ff0000"/);
+  assert.match(html, /value="0" data-mrv="schlafen\|0\|off_seconds"/);
+  assert.match(html, /<datalist id="iq-cond-schlafen"><option value="input_boolean.im_bett">/);
+  const body = renderSingleRoomModeBody({ id: "normal", room_defaults: {}, rooms: { schlafen: rs } }, room, {}, null);
+  assert.match(body, /Zustandsvarianten/);
 });

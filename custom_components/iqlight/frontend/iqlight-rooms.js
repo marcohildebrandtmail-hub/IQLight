@@ -2516,6 +2516,97 @@ function globalDeviceHint(label, devices, cat) {
   return `<div class="item-meta" style="margin-top:8px;">${escapeHtml(label)}: ${names}</div>${more}`;
 }
 
+export const VARIANT_LIGHT_MODES = [
+  ["normal", "Wie normal (Tagesverlauf / Licht an)"],
+  ["scene", "Szene"],
+  ["color", "Farbe & Helligkeit"],
+];
+
+function rgbToHex(rgb) {
+  if (!Array.isArray(rgb) || rgb.length !== 3) return "#ff0000";
+  return `#${rgb.map((v) => Number(v).toString(16).padStart(2, "0")).join("")}`;
+}
+
+/** Zustandsvarianten: special motion behaviour while conditions hold (e.g. "Im Bett"). */
+export function renderVariants(room, rs, cat, openSubPanels = null) {
+  const variants = Array.isArray(rs.variants) ? rs.variants : [];
+  const key = `variants:${room.id}`;
+  const isOpen = isSubPanelOpen(openSubPanels, key, variants.length > 0);
+  const rid = escapeHtml(room.id);
+  const lights = targetLights(room);
+  const condOptions = (cat.condition_entities || [])
+    .map((e) => `<option value="${escapeHtml(e.entity_id)}">${escapeHtml(e.name)} (${escapeHtml(e.state)})</option>`)
+    .join("");
+  const body = variants
+    .map((v, i) => {
+      const ref = `${rid}|${i}`;
+      const conds = (v.conditions || [])
+        .map(
+          (c, j) => `<div class="override-row">
+            <div class="override-fields">
+              <input type="text" list="iq-cond-${rid}" placeholder="Entität, z. B. input_boolean.im_bett" value="${escapeHtml(c.entity_id || "")}" data-mrv-cond="${ref}|${j}|entity_id" style="min-width:220px;" />
+              <span>=</span>
+              <input type="text" placeholder="on" value="${escapeHtml(c.state ?? "on")}" data-mrv-cond="${ref}|${j}|state" style="max-width:150px;" title="Zustand, mehrere mit Komma (z. B. armed_night, armed_away)" />
+              <button type="button" class="btn btn-sm" data-mrv-cdel="${ref}|${j}" title="Bedingung entfernen"><ha-icon icon="mdi:close"></ha-icon></button>
+            </div>
+          </div>`
+        )
+        .join("");
+      const mode = v.light_mode || "normal";
+      return `<div class="room-box variant-box" style="margin-top:8px;">
+        <div class="override-fields" style="align-items:center;">
+          <label class="check-row"><input type="checkbox" data-mrv="${ref}|enabled" ${v.enabled !== false ? "checked" : ""} /></label>
+          <input type="text" value="${escapeHtml(v.name || "Variante")}" data-mrv="${ref}|name" style="min-width:160px;font-weight:600;" />
+          <button type="button" class="btn btn-sm" data-mrv-del="${ref}" style="margin-left:auto;"><ha-icon icon="mdi:delete-outline"></ha-icon> Entfernen</button>
+        </div>
+        <div class="item-meta" style="margin-top:6px;">Gilt, wenn
+          <select data-mrv="${ref}|match">
+            <option value="any" ${v.match !== "all" ? "selected" : ""}>eine Bedingung (ODER)</option>
+            <option value="all" ${v.match === "all" ? "selected" : ""}>alle Bedingungen (UND)</option>
+          </select> zutrifft:</div>
+        ${conds || `<div class="item-meta">Noch keine Bedingung – die Variante ist inaktiv.</div>`}
+        <button type="button" class="btn btn-sm" data-mrv-cadd="${ref}" style="margin-top:4px;"><ha-icon icon="mdi:plus"></ha-icon> Bedingung</button>
+        <div class="item-meta" style="margin-top:8px;">Bewegung schaltet dann:</div>
+        <div class="chips">
+          <button type="button" class="target-choice" data-mrv-light="${ref}|" aria-pressed="${!(v.lights || []).length}">
+            <ha-icon icon="mdi:lightbulb-group-outline"></ha-icon> Wie normal
+          </button>
+          ${lights.map((eid) => `<button type="button" class="target-choice" data-mrv-light="${ref}|${escapeHtml(eid)}"
+              aria-pressed="${(v.lights || []).includes(eid)}" title="${escapeHtml(eid)}">
+              <ha-icon icon="mdi:check"></ha-icon><ha-icon icon="mdi:plus"></ha-icon> ${escapeHtml(nameOf(cat, eid))}
+            </button>`).join("")}
+        </div>
+        <div class="form-grid compact" style="margin-top:8px;">
+          <label class="field">Licht
+            <select data-mrv="${ref}|light_mode">${options(VARIANT_LIGHT_MODES, mode)}</select>
+          </label>
+          ${mode === "scene" ? `<label class="field">Szene ${sceneSelect(`data-mrv="${ref}|scene"`, cat, room, v.scene, "Szene wählen…")}</label>` : ""}
+          ${mode === "color" ? `<label class="field">Farbe <input type="color" value="${rgbToHex(v.rgb_color)}" data-mrv="${ref}|rgb_color" /></label>
+            <label class="field">Helligkeit (%) <input type="number" min="1" max="100" value="${v.brightness_pct ?? 10}" data-mrv="${ref}|brightness_pct" /></label>` : ""}
+          <label class="field">Aus nach … Sekunden ohne Bewegung (leer = normal, 0 = sofort)
+            <input type="number" min="0" max="43200" step="1" value="${v.off_seconds ?? ""}" data-mrv="${ref}|off_seconds" />
+          </label>
+          <label class="field">Nur von (optional) <input type="time" value="${escapeHtml(v.motion_time_from || "")}" data-mrv="${ref}|motion_time_from" /></label>
+          <label class="field">bis <input type="time" value="${escapeHtml(v.motion_time_to || "")}" data-mrv="${ref}|motion_time_to" /></label>
+        </div>
+      </div>`;
+    })
+    .join("");
+  return `<div class="sub-card">
+    <button type="button" class="subpanel-toggle" data-subpanel="${escapeHtml(key)}" data-default-open="${variants.length ? "1" : "0"}">
+      <span><ha-icon icon="mdi:state-machine" style="--mdc-icon-size:17px;"></ha-icon> <strong>Zustandsvarianten</strong> · Sonderfälle wie „Im Bett“</span>
+      ${variants.length ? `<span class="badge badge-info">${variants.length}</span>` : ""}
+      <span style="margin-left:auto;">${isOpen ? "▴" : "▾"}</span>
+    </button>
+    ${isOpen
+      ? `<p class="item-meta">Solange die Bedingungen einer Variante zutreffen (z. B. Schalter „Im Bett“ an oder Alarm „Nacht scharf“), reagiert die Bewegung hier anders. Sonst gilt das normale Verhalten (Global oder Eigene). Die erste zutreffende Variante gewinnt.</p>
+        <datalist id="iq-cond-${rid}">${condOptions}</datalist>
+        ${body}
+        <button type="button" class="btn btn-sm" data-mrv-add="${rid}" style="margin-top:8px;"><ha-icon icon="mdi:plus"></ha-icon> Variante hinzufügen</button>`
+      : ""}
+  </div>`;
+}
+
 function renderMotionTimeWindow(room, rs, defaults, gMotion) {
   const rid = escapeHtml(room.id);
   const hasGlobal = gMotion && defaults.motion_time_from && defaults.motion_time_to;
@@ -3199,6 +3290,8 @@ export function renderSingleRoomModeBody(profile, room, cat, openSubPanels = nul
             }
           </div>`
     }
+
+    ${motionSensors.length > 0 ? renderVariants(room, rs, cat, openSubPanels) : ""}
 
     ${
       motionSensors.length > 0 && b.motion_enabled
@@ -3886,6 +3979,89 @@ function bindSingleRoomModeEvents(panel, p, { onDirty = null, root = null } = {}
       }
       markDirty();
       panel._render();
+    })
+  );
+  const variantAt = (ref) => {
+    const [rid, idx] = ref.split("|");
+    const rs = settingsFor(rid);
+    rs.variants = Array.isArray(rs.variants) ? rs.variants : [];
+    return { rs, rid, list: rs.variants, v: rs.variants[Number(idx)], idx: Number(idx) };
+  };
+  r.querySelectorAll("[data-mrv-add]").forEach((el) =>
+    el.addEventListener("click", () => {
+      const rs = settingsFor(el.dataset.mrvAdd);
+      rs.variants = [
+        ...(Array.isArray(rs.variants) ? rs.variants : []),
+        { name: "Im Bett", match: "any", conditions: [{ entity_id: "", state: "on" }], lights: [],
+          light_mode: "color", rgb_color: [255, 0, 0], brightness_pct: 10, off_seconds: 0, enabled: true },
+      ];
+      markDirty();
+      panel._render();
+    })
+  );
+  r.querySelectorAll("[data-mrv-del]").forEach((el) =>
+    el.addEventListener("click", () => {
+      const { list, idx } = variantAt(el.dataset.mrvDel);
+      list.splice(idx, 1);
+      markDirty();
+      panel._render();
+    })
+  );
+  r.querySelectorAll("[data-mrv-cadd]").forEach((el) =>
+    el.addEventListener("click", () => {
+      const { v } = variantAt(el.dataset.mrvCadd);
+      if (!v) return;
+      v.conditions = [...(v.conditions || []), { entity_id: "", state: "on" }];
+      markDirty();
+      panel._render();
+    })
+  );
+  r.querySelectorAll("[data-mrv-cdel]").forEach((el) =>
+    el.addEventListener("click", () => {
+      const parts = el.dataset.mrvCdel.split("|");
+      const { v } = variantAt(`${parts[0]}|${parts[1]}`);
+      if (!v) return;
+      v.conditions = (v.conditions || []).filter((_, j) => j !== Number(parts[2]));
+      markDirty();
+      panel._render();
+    })
+  );
+  r.querySelectorAll("[data-mrv-cond]").forEach((el) =>
+    el.addEventListener("change", () => {
+      const [rid, idx, j, field] = el.dataset.mrvCond.split("|");
+      const { v } = variantAt(`${rid}|${idx}`);
+      const cond = v?.conditions?.[Number(j)];
+      if (!cond) return;
+      cond[field] = el.value.trim();
+      markDirty();
+    })
+  );
+  r.querySelectorAll("[data-mrv-light]").forEach((el) =>
+    el.addEventListener("click", () => {
+      const [rid, idx, eid] = el.dataset.mrvLight.split("|");
+      const { v } = variantAt(`${rid}|${idx}`);
+      if (!v) return;
+      const set = new Set(v.lights || []);
+      if (!eid) set.clear();
+      else if (set.has(eid)) set.delete(eid);
+      else set.add(eid);
+      v.lights = [...set];
+      markDirty();
+      panel._render();
+    })
+  );
+  r.querySelectorAll("[data-mrv]").forEach((el) =>
+    el.addEventListener("change", () => {
+      const [rid, idx, field] = el.dataset.mrv.split("|");
+      const { v } = variantAt(`${rid}|${idx}`);
+      if (!v) return;
+      if (field === "enabled") v.enabled = el.checked;
+      else if (field === "rgb_color") v.rgb_color = hexToRgb(el.value);
+      else if (field === "brightness_pct") v.brightness_pct = el.value === "" ? null : Number(el.value);
+      else if (field === "off_seconds") v.off_seconds = el.value === "" ? null : Number(el.value);
+      else v[field] = el.value || null;
+      markDirty();
+      if (field === "light_mode") panel._render();
     })
   );
   r.querySelectorAll("[data-mro-reset]").forEach((el) =>
