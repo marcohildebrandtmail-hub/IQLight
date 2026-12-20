@@ -1802,6 +1802,55 @@ class LightAssignmentTests(unittest.IsolatedAsyncioTestCase):
             "light", "turn_on", {"entity_id": [self.right]}
         ))
 
+    async def test_scene_button_also_turns_on_assigned_relays(self) -> None:
+        h = self.h
+        relay = "switch.relay"
+        wrapped = "light.wrapped_relay"
+        self.room.lights.extend([relay, wrapped])
+        self.room.switch_targets[self.one] = [self.ceiling, relay, wrapped]
+        profile = self.cfg.profiles["normal"]
+        profile.rooms[self.room.id] = room_models.ModeRoomSettings.from_dict({
+            "switch_overrides": {
+                self.one: {"action": "scene_on", "scene": "scene.cool"},
+                self.two: {"action": "off"},
+            },
+        }, profile.room_defaults)
+        h.hass.states.set("scene.cool", "unknown", entity_id=[self.ceiling])
+        h.hass.states.set(relay, "off")
+        h.hass.states.set(wrapped, "off", supported_color_modes=["onoff"])
+        await h.change(self.one, "first-press")
+        self.assertIn(("scene", "turn_on", {"entity_id": "scene.cool"}), h.hass.services.calls)
+        self.assertEqual(h.hass.states.get(relay).state, "on")
+        self.assertEqual(h.hass.states.get(wrapped).state, "on")
+        self.assertEqual(h.hass.states.get(self.left).state, "off")
+
+    async def test_mixed_button_saves_and_uses_independent_relay_action(self) -> None:
+        h = self.h
+        relay = "switch.relay"
+        self.room.lights.append(relay)
+        self.room.switch_targets[self.one] = [self.ceiling, relay]
+        profile = self.cfg.profiles["normal"]
+        profile.rooms[self.room.id] = room_models.ModeRoomSettings.from_dict({
+            "switch_overrides": {
+                self.one: {"action": "scene_on", "scene": "scene.cool", "relay_action": "off"},
+            },
+        }, profile.room_defaults)
+        settings = profile.rooms[self.room.id]
+        self.assertEqual(settings.to_dict()["switch_overrides"][self.one]["relay_action"], "off")
+        h.hass.states.set("scene.cool", "unknown", entity_id=[self.ceiling])
+        h.hass.states.set(relay, "on")
+        await h.change(self.one, "first-press")
+        self.assertIn(("scene", "turn_on", {"entity_id": "scene.cool"}), h.hass.services.calls)
+        self.assertEqual(h.hass.states.get(relay).state, "off")
+
+        override = settings.switch_overrides[self.one]
+        override.action, override.relay_action = "off", "on"
+        h.hass.states.set(self.ceiling, "on")
+        await h.clock.advance(2)
+        await h.change(self.one, "second-press")
+        self.assertEqual(h.hass.states.get(self.ceiling).state, "off")
+        self.assertEqual(h.hass.states.get(relay).state, "on")
+
     async def test_hue_scene_fits_matching_hue_group_and_blocks_other_group(self) -> None:
         h = self.h
         profile = self.cfg.profiles["normal"]

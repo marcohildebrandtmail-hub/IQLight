@@ -1,4 +1,4 @@
-/* IQLight 0.24.4 · rooms tab and per-mode room rules · zero dependencies */
+/* IQLight 0.24.5 · rooms tab and per-mode room rules · zero dependencies */
 import {
   LIGHT_KIND_META,
   brightnessToPercent,
@@ -8,8 +8,8 @@ import {
   itemSwatchColor,
   percentToBrightness,
   roomKindMeta,
-} from "./iqlight-utils.js?v=0.24.4";
-import { formatCalibrationBadge } from "./iqlight-combined.js?v=0.24.4";
+} from "./iqlight-utils.js?v=0.24.5";
+import { formatCalibrationBadge } from "./iqlight-combined.js?v=0.24.5";
 
 const ROOM_CAL_KELVINS = [2700, 3500, 4000, 5000, 6500];
 
@@ -839,6 +839,7 @@ export function hasActiveSwitchOverride(ov) {
   return Boolean(
     ov.enabled === false ||
       ov.action ||
+      ov.relay_action ||
       ov.scene ||
       ov.brightness_pct != null ||
       ov.pause_minutes != null ||
@@ -1108,6 +1109,15 @@ function targetLights(room) {
   );
 }
 
+function isRelayTarget(cat, id) {
+  return id.startsWith("switch.") ||
+    (findEntry(cat, id)?.supported_color_modes || []).join() === "onoff";
+}
+
+function targetLabel(cat, id) {
+  return escapeHtml(`${nameOf(cat, id)} · ${isRelayTarget(cat, id) ? "Relais" : "Leuchte"}`);
+}
+
 // Leuchtenzuordnung je Modus: per input "Wie im Raum" (key missing), "all" or a list.
 function modeTargetSelection(room, rs, key, id) {
   const own = rs?.[key]?.[id];
@@ -1145,7 +1155,7 @@ function modeTargetRows(room, rs, cat, attr, refPrefix) {
             ${lights.map((eid) => `<button type="button" class="target-choice" ${attr}="${ref}|${escapeHtml(eid)}"
                 aria-pressed="${own && !!selected?.includes(eid)}" title="${escapeHtml(eid)}">
                 <ha-icon icon="mdi:check"></ha-icon><ha-icon icon="mdi:plus"></ha-icon>
-                ${escapeHtml(nameOf(cat, eid))}
+                ${targetLabel(cat, eid)}
               </button>`).join("")}
           </div>
         </div>`;
@@ -1236,7 +1246,7 @@ export function renderTargets(room, cat, panel = null) {
     <section class="targets">
       <h3>Leuchten zuweisen</h3>
       ${pills}
-      <p>Wähle pro Melder und Taste eine oder mehrere Leuchten. Das ist die Grundeinstellung für alle Modi. Oben kannst du einen Modus wählen und dort abweichend zuweisen.
+      <p>Wähle pro Melder und Taste eine oder mehrere Leuchten und Relais. Das ist die Grundeinstellung für alle Modi. Oben kannst du einen Modus wählen und dort abweichend zuweisen.
         „Alle im Raum“ schließt auch später hinzugefügte Leuchten ein.</p>
       ${TARGET_INPUTS.map(([slot, key, label, icon]) => {
         if (!room[slot]?.length) return "";
@@ -1256,7 +1266,7 @@ export function renderTargets(room, cat, panel = null) {
                 ${lights.map((eid) => `<button type="button" class="target-choice" data-target="${escapeHtml(eid)}"
                     aria-pressed="${!!selected?.includes(eid)}" title="${escapeHtml(eid)}">
                     <ha-icon icon="mdi:check"></ha-icon><ha-icon icon="mdi:plus"></ha-icon>
-                    ${escapeHtml(nameOf(cat, eid))}
+                    ${targetLabel(cat, eid)}
                   </button>`).join("")}
               </div>
             </div>`;
@@ -1291,9 +1301,8 @@ function bindTargets(root, room, panel = null) {
       } else if (target === "*") {
         map[source] = "all";
       } else {
-        const { selected } = modeTargetSelection(room, draft, key, source);
         const lights = targetLights(room);
-        const ids = new Set(selected || lights);
+        const ids = new Set(Array.isArray(map[source]) ? map[source] : []);
         if (ids.has(target)) ids.delete(target);
         else ids.add(target);
         map[source] = lights.filter((eid) => ids.has(eid));
@@ -2804,12 +2813,12 @@ export function renderSingleRoomModeBody(profile, room, cat, openSubPanels = nul
     const effAction = ov.action || b.switch_action;
     const { selected } = modeTargetSelection(room, rs, "switch_targets", eid);
     const targets = targetLights(room).filter((id) => !selected || selected.includes(id));
-    const relayOnly = targets.length > 0 && targets.every((id) =>
-      id.startsWith("switch.") || (findEntry(cat, id)?.supported_color_modes || []).join() === "onoff"
-    );
-    const actions = relayOnly ? [
+    const relayOnly = targets.length > 0 && targets.every((id) => isRelayTarget(cat, id));
+    const mixed = !relayOnly && targets.some((id) => isRelayTarget(cat, id));
+    const relayActions = [
       ["on", "Relais auf AN"], ["off", "Relais auf AUS"], ["toggle", "Relais umschalten"],
-    ] : [
+    ];
+    const actions = relayOnly ? [...relayActions] : [
       ["off", "Licht ausschalten"], ["on", "Einschalten"],
       ["max_on", "Max Hell (100 %, 4.000 K)"], ["max_toggle", "Aus / Max Hell umschalten"],
       ["scene_on", "Hue-Szene aktivieren"],
@@ -2830,10 +2839,18 @@ export function renderSingleRoomModeBody(profile, room, cat, openSubPanels = nul
         ${
           ov.enabled !== false
             ? `<div class="override-fields">
+                ${mixed ? '<label class="field">Leuchtenaktion' : ""}
                 <select aria-label="Aktion für ${escapeHtml(nameOf(cat, eid))}" data-mrsw="${escapeHtml(room.id)}|${escapeHtml(eid)}|action" style="min-width:170px;">
                   <option value="" ${!ov.action ? "selected" : ""}>Wie Raum (${escapeHtml(actionLabel(b.switch_action))})</option>
                   ${options(actions, ov.action)}
                 </select>
+                ${mixed ? `</label>
+                <label class="field">Relaisaktion
+                  <select data-mrsw="${escapeHtml(room.id)}|${escapeHtml(eid)}|relay_action">
+                    <option value="">Wie Leuchtenaktion</option>
+                    ${options(relayActions, ov.relay_action)}
+                  </select>
+                </label>` : ""}
                 ${
                   !relayOnly && ["scene", "scene_on"].includes(effAction)
                     ? sceneSelect(`data-mrsw="${escapeHtml(room.id)}|${escapeHtml(eid)}|scene"`, cat, room, ov.scene, rs.switch_scene ? "Szene: wie Raum" : "Szene auswählen")
@@ -3732,9 +3749,8 @@ function bindSingleRoomModeEvents(panel, p, { onDirty = null, root = null } = {}
       } else if (target === "*") {
         map[source] = "all";
       } else {
-        const { selected } = modeTargetSelection(room, rs, key, source);
         const lights = targetLights(room);
-        const ids = new Set(selected || lights);
+        const ids = new Set(Array.isArray(map[source]) ? map[source] : []);
         if (ids.has(target)) ids.delete(target);
         else ids.add(target);
         map[source] = lights.filter((eid) => ids.has(eid));
@@ -3833,8 +3849,8 @@ function bindSingleRoomModeEvents(panel, p, { onDirty = null, root = null } = {}
         rs.switch_overrides[eid] = ov;
         markDirty();
         if (allowRerender) panel._render();
-      } else if (field === "action") {
-        ov.action = el.value || null;
+      } else if (field === "action" || field === "relay_action") {
+        ov[field] = el.value || null;
         rs.switch_overrides[eid] = ov;
         markDirty();
         if (allowRerender) panel._render();

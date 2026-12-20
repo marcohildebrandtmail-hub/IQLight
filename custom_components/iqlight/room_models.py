@@ -526,6 +526,7 @@ class SwitchOverride:
     enabled: bool = True
     action: str | None = None
     scene: str | None = None
+    relay_action: str | None = None
     brightness_pct: int | None = None
     pause_minutes: float | None = None
     kelvin: int | None = None  # own colour temperature for this switch (None = like room)
@@ -534,6 +535,7 @@ class SwitchOverride:
         return bool(
             not self.enabled
             or self.action
+            or self.relay_action
             or self.scene
             or self.brightness_pct is not None
             or self.pause_minutes is not None
@@ -545,6 +547,7 @@ class SwitchOverride:
             "enabled": self.enabled,
             "action": self.action,
             "scene": self.scene,
+            "relay_action": self.relay_action,
             "brightness_pct": self.brightness_pct,
             "pause_minutes": self.pause_minutes,
             "kelvin": self.kelvin,
@@ -557,6 +560,7 @@ class SwitchOverride:
         return cls(
             enabled=bool(raw.get("enabled", True)),
             action=_optional_choice(raw.get("action"), SWITCH_ACTIONS),
+            relay_action=_optional_choice(raw.get("relay_action"), ("on", "off", "toggle")),
             scene=_optional_entity(raw.get("scene"), ("scene",)),
             brightness_pct=_optional_int(raw.get("brightness_pct"), 1, 100),
             pause_minutes=_optional_float(raw.get("pause_minutes"), 0.0, 720.0),

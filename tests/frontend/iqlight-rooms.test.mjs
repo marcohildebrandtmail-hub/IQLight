@@ -619,7 +619,7 @@ test("button rules recognize relay wrappers and offer dedicated on and off actio
     id: "wc", name: "Gäste WC", lights: ["light.relay", "light.spot"],
     switches: ["event.wall", "event.up", "event.down"],
     switch_targets: {
-      "event.wall": ["light.relay"], "event.up": ["light.spot"], "event.down": ["light.spot"],
+      "event.wall": ["light.relay"], "event.up": ["light.spot", "light.relay"], "event.down": ["light.spot"],
     },
   };
   const rs = {
@@ -636,6 +636,8 @@ test("button rules recognize relay wrappers and offer dedicated on and off actio
   assert.match(html, /Relais umschalten/);
   assert.doesNotMatch(html, /data-mrsw="wc\|event\.wall\|brightness_pct"/);
   assert.match(html, /data-mrsw="wc\|event\.up\|scene"/);
+  assert.match(html, /data-mrsw="wc\|event\.up\|relay_action"/);
+  assert.doesNotMatch(html, /data-mrsw="wc\|event\.down\|relay_action"/);
   assert.match(html, /Max Hell \(100 %, 4\.000 K\)/);
   assert.match(html, /value="off" selected>Licht ausschalten/);
 });

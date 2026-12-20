@@ -326,10 +326,13 @@ class RoomEngine:
         kelvin: int | None = None,
         *,
         grouped: bool = True,
+        targets: list[str] | None = None,
+        append: bool = False,
     ) -> tuple[int, list[str]]:
-        scope = self._prepare_delivery(room, grouped=grouped)
-        lights = [e for e in room.lights if e.startswith("light.")]
-        switches = [e for e in room.lights if e.startswith("switch.")]
+        scope = self._scope(room) if append else self._prepare_delivery(room, grouped=grouped)
+        targets = room.lights if targets is None else targets
+        lights = [e for e in targets if e.startswith("light.")]
+        switches = [e for e in targets if e.startswith("switch.")]
         service = "turn_on" if on else "turn_off"
         applied = 0
         errors: list[str] = []
@@ -353,7 +356,7 @@ class RoomEngine:
             return applied, errors
 
         sw_applied, sw_errors, power_switched_on = await self.delivery.turn_on_power_switches(
-            room.power_switches
+            [] if append else room.power_switches
         )
         applied += sw_applied
         errors.extend(sw_errors)
@@ -517,11 +520,25 @@ class RoomEngine:
                         return True
         return False
 
+    def _is_relay(self, entity_id: str) -> bool:
+        attrs = getattr(self.hass.states.get(entity_id), "attributes", None) or {}
+        return entity_id.startswith("switch.") or set(attrs.get("supported_color_modes") or []) == {
+            "onoff"
+        }
+
     async def _input_scene(
-        self, room: Room, groups: list[Room], scene: str, source: str, *, unrestricted: bool
+        self,
+        room: Room,
+        groups: list[Room],
+        scene: str,
+        source: str,
+        *,
+        unrestricted: bool,
+        with_relays: bool = False,
+        targets: list[str] | None = None,
     ) -> bool:
         """Apply one scene across eligible groups only if it cannot escape the selection."""
-        lights = [eid for group in groups for eid in group.lights]
+        lights = targets if targets is not None else [eid for g in groups for eid in g.lights]
         scope = room.id
         if unrestricted:
             self._cancel_room_delivery(room.id)
@@ -532,6 +549,11 @@ class RoomEngine:
                 self._prepare_delivery(group, grouped=True)
             if len(groups) == 1:
                 scope = self._scope(groups[0])
+        relays = []
+        if with_relays:
+            for eid in lights:
+                if self._is_relay(eid):
+                    relays.append(eid)
         self._note(room, f"{source} → Szene {scene}")
         await self.delivery.deliver_scene(
             scope,
@@ -539,6 +561,7 @@ class RoomEngine:
             watch_candidates=room.lights if unrestricted else lights,
             power_switches=room.power_switches,
             cancel_existing=False,
+            accompanying_relays=relays,
         )
         return True
 
@@ -1014,11 +1037,17 @@ class RoomEngine:
             self._note(room, "Lichtschalter ohne zugewiesene Leuchten")
             return
 
-        # A button toggles its whole selection together, even if a second button
-        # or sensor controls a subset. Never look at other lights in the room.
+        relay_action = sw_ov.relay_action if sw_ov and action != "restore" else None
+        relays = [eid for group in groups for eid in group.lights if self._is_relay(eid)]
+        lights = [eid for group in groups for eid in group.lights if eid not in relays]
+        split = bool(relay_action and relays and lights)
+        relay_on = relay_action == "on" or (
+            relay_action == "toggle" and not any(self._is_on(eid) for eid in relays)
+        )
         toggle = action in ("toggle", "instant", "max_toggle")
         turn_off = action == "off" or any(
-            self.lights_on(group) and (toggle or self._control(group).switch_on)
+            any(self._is_on(eid) for eid in group.lights if not split or eid not in relays)
+            and (toggle or self._control(group).switch_on)
             for group in groups
         )
         if action in ("on", "max_on", "scene_on"):
@@ -1027,13 +1056,13 @@ class RoomEngine:
             bri_pct, sw_kelvin = 100, 4000
         elif action == "on":
             bri_pct = sw_kelvin = None
-        whole_room = switch not in room.switch_targets
+        whole_room = switch not in room.switch_targets and not split
         if action == "scene_on" and (
             not sw_scene
             or (
                 not whole_room
                 and not self._scene_fits(
-                    [eid for group in groups for eid in group.lights], sw_scene
+                    lights if split else [eid for g in groups for eid in g.lights], sw_scene
                 )
             )
         ):
@@ -1061,21 +1090,34 @@ class RoomEngine:
             and sw_scene
             and not turn_off
             and await self._input_scene(
-                room, groups, sw_scene, "Lichtschalter", unrestricted=whole_room
+                room, groups, sw_scene, "Lichtschalter",
+                unrestricted=whole_room, with_relays=not split, targets=lights if split else None,
             )
         ):
             fade = 0.0 if action == "instant" else None
             suffix = " (ohne Fade)" if action == "instant" else ""
             for group in groups:
+                targets = [eid for eid in group.lights if eid in lights] if split else group.lights
+                if not targets:
+                    if split:
+                        self._prepare_delivery(group, grouped=True)
+                    continue
                 if turn_off:
-                    await self._lights(group, on=False, transition=fade)
+                    await self._lights(group, on=False, transition=fade, targets=targets)
                     self._note(room, f"Lichtschalter → aus{suffix}")
                 else:
                     label = f"an{suffix}" if toggle or bri_pct is None else f"hell ({bri_pct} %)"
                     self._note(room, f"Lichtschalter → {label}")
                     await self._lights(
-                        group, on=True, brightness_pct=bri_pct, transition=fade, kelvin=sw_kelvin
+                        group, on=True, brightness_pct=bri_pct, transition=fade,
+                        kelvin=sw_kelvin, targets=targets,
                     )
+
+        if split:
+            for group in groups:
+                targets = [eid for eid in group.lights if eid in relays]
+                if targets:
+                    await self._lights(group, on=relay_on, targets=targets, append=True)
 
         if pause_min > 0 and behavior.motion_enabled:
             for group in groups:

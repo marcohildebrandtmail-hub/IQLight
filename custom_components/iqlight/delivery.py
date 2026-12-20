@@ -473,6 +473,7 @@ class SmartDelivery:
         watch_candidates: list[str] | None = None,
         power_switches: list[str] | None = None,
         cancel_existing: bool = True,
+        accompanying_relays: list[str] | None = None,
     ) -> ExecutionResult:
         """Fire a scene immediately (0 ms) and re-apply if offline devices appear."""
         result = ExecutionResult(profile_id=scope)
@@ -487,6 +488,23 @@ class SmartDelivery:
             result.errors.extend(sw_errors)
             power_switched_on = did_turn_on
 
+        scene_state = self.hass.states.get(scene_id)
+        scene_attrs = getattr(scene_state, "attributes", None) or {}
+        members = scene_attrs.get("entity_id")
+        members = members if isinstance(members, (list, tuple)) else ()
+        relays = [eid for eid in accompanying_relays or [] if eid not in members]
+        for eid in relays:
+            item = ProfileItem(entity_id=eid, state="on")
+            state = self.hass.states.get(eid)
+            if state is not None and not is_available(state):
+                sc.pending_items[eid] = item
+                continue
+            applied, err = await apply_item(self.hass, item, 0.0)
+            if applied:
+                result.applied += 1
+            if err:
+                result.errors.append(err)
+
         try:
             await self.hass.services.async_call(
                 "scene", "turn_on", {"entity_id": scene_id}, blocking=True
@@ -495,18 +513,14 @@ class SmartDelivery:
         except Exception as err:  # noqa: BLE001
             _LOGGER.warning("IQLight scene.turn_on %s fehlgeschlagen: %s", scene_id, err)
             result.errors.append(f"scene.turn_on: {err}")
-            self._cleanup_if_idle(scope, sc)
+            self.cancel_scope(scope)
             return result
 
         # Collect candidate entities that belong to this scene/room.
-        candidates: list[str] = list(watch_candidates or [])
-        scene_state = self.hass.states.get(scene_id)
-        if scene_state is not None:
-            members = (getattr(scene_state, "attributes", None) or {}).get("entity_id")
-            if isinstance(members, (list, tuple)):
-                for eid in members:
-                    if isinstance(eid, str) and eid not in candidates:
-                        candidates.append(eid)
+        candidates = list(dict.fromkeys(
+            [eid for eid in watch_candidates or [] if eid not in relays]
+            + [eid for eid in members if isinstance(eid, str)]
+        ))
 
         offline = [
             eid
@@ -520,8 +534,6 @@ class SmartDelivery:
             sc.scene_watch = set(offline)
             names = ", ".join(_friendly_name(self.hass, eid) for eid in offline)
             self._emit_note(scope, f"Warte auf Gerät ({names})…")
-            self._refresh_watch(scope, sc)
-            self._arm_pending_timers(scope, sc)
         elif power_switched_on and candidates:
             gen = sc.generation
             sc.pending_scene = scene_id
@@ -531,6 +543,9 @@ class SmartDelivery:
                 lambda g=gen: self._run_scene_power_verify(scope, g, list(candidates)),
             )
 
+        if sc.has_pending():
+            self._refresh_watch(scope, sc)
+            self._arm_pending_timers(scope, sc)
         self._cleanup_if_idle_keeping_timers(scope, sc, keep=bool(power_switched_on and candidates))
         self._on_change()
         return result
