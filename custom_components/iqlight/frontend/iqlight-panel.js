@@ -1,4 +1,4 @@
-/* IQLight 0.9.3 · native ES module sidebar panel · zero build step */
+/* IQLight 0.10.0 · native ES module sidebar panel · zero build step */
 import {
   PRESET_COLORS,
   PRESET_ICONS,
@@ -10,11 +10,12 @@ import {
   itemSwatchColor,
   percentToBrightness,
   profileStatsText,
-} from "./iqlight-utils.js?v=0.9.3";
-import { bindModeRooms, bindRoomsTab, renderModeRooms, renderRoomsTab } from "./iqlight-rooms.js?v=0.9.3";
+} from "./iqlight-utils.js?v=0.10.0";
+import { bindCombinedTab, renderCombinedTab } from "./iqlight-combined.js?v=0.10.0";
+import { bindModeRooms, bindRoomsTab, renderModeRooms, renderRoomsTab } from "./iqlight-rooms.js?v=0.10.0";
 
-const FRONTEND_VERSION = "0.9.3";
-const PANEL_TAG = "iqlight-panel-0-9-3";
+const FRONTEND_VERSION = "0.10.0";
+const PANEL_TAG = "iqlight-panel-0-10-0";
 
 const PANEL_CSS = `
 :host {
@@ -643,6 +644,10 @@ class IQLightPanel extends HTMLElement {
     this._roomsGlobalModeId = null;
     this._roomsGlobalDraft = null;
     this._roomsGlobalDirty = false;
+
+    // Combined CCT lights tab state
+    this._editCombined = null;
+    this._clReplaceInRooms = true;
 
     // Banner / settings state
     this._masterRoomsOpen = false;
@@ -1392,6 +1397,15 @@ class IQLightPanel extends HTMLElement {
                 .map((item, idx) => {
                   const pct = brightnessToPercent(item.brightness);
                   const isLight = item.entity_id.startsWith("light.");
+                  const lightMeta = isLight
+                    ? cat.lights.find((l) => l.entity_id === item.entity_id)
+                    : null;
+                  const showColorPicker =
+                    lightMeta?.kind !== "iqlight_cct" &&
+                    (!(lightMeta?.supported_color_modes || []).length ||
+                      lightMeta.supported_color_modes.some((m) =>
+                        ["rgb", "rgbw", "rgbww", "hs", "xy"].includes(String(m).toLowerCase())
+                      ));
                   const isSelect =
                     item.entity_id.startsWith("select.") ||
                     item.entity_id.startsWith("input_select.");
@@ -1420,7 +1434,7 @@ class IQLightPanel extends HTMLElement {
                       ${
                         isLight && item.state === "on"
                           ? `<input type="number" min="1" max="100" value="${pct ?? 100}" style="width:70px;" data-ed-bri="${idx}" title="Helligkeit %" />
-                             <input type="color" value="${hex}" data-ed-color-item="${idx}" title="RGB-Farbe" />
+                             ${showColorPicker ? `<input type="color" value="${hex}" data-ed-color-item="${idx}" title="RGB-Farbe" />` : ""}
                              <input type="number" min="1500" max="10000" step="100" value="${item.color_temp_kelvin ?? ""}" placeholder="K" style="width:76px;" data-ed-kelvin="${idx}" title="Farbtemperatur in Kelvin" />
                              <span class="kelvin-btns">
                                <button type="button" class="btn btn-sm" data-ed-kpreset="${idx}|2700" title="Warmweiß 2700 K">W</button>
@@ -1600,6 +1614,7 @@ class IQLightPanel extends HTMLElement {
         <div class="item-row"><div><b>sensor.iqlight_raum_&lt;raum&gt;</b><div class="item-meta">Pro IQLight-Raum: Bewegungsmelder aktiv, Pausiert, Fenster offen oder Modus-Licht – mit letztem Ereignis als Attribut</div></div></div>
         <div class="item-row"><div><b>switch.iqlight_hauptschalter</b><div class="item-meta">Hauptschalter für IQLight (AN/AUS) – ideal zum Konfigurieren &amp; Testen</div></div></div>
         <div class="item-row"><div><b>switch.iqlight_freies_design</b><div class="item-meta">1-Klick-Schalter für „Freies Design“ ohne Lichtänderung</div></div></div>
+        <div class="item-row"><div><b>light.iqlight_&lt;name&gt;</b><div class="item-meta">Automatisch erkannte oder manuell angelegte Kombi-Leuchten (Warmweiß + Kaltweiß → Helligkeit &amp; Kelvin)</div></div></div>
       </div>
     `;
   }
@@ -1636,16 +1651,19 @@ class IQLightPanel extends HTMLElement {
       : partialActive
         ? `Teilbetrieb: ${activeRoomCount} von ${rooms.length} Räumen aktiv (${escapeHtml(st.active_profile_name)})`
         : `Pausiert (gewählt: ${escapeHtml(st.active_profile_name)})`;
+    const candCount = (this._catalog?.combined_candidates || []).length;
     const bodyHtml =
       this._tab === "profiles"
         ? this._renderProfilesTab()
         : this._tab === "rooms"
           ? renderRoomsTab(this)
-          : this._tab === "snapshot"
-          ? this._renderSnapshotTab()
-          : this._tab === "editor"
-            ? this._renderEditorTab()
-            : this._renderSettingsTab();
+          : this._tab === "combined"
+            ? renderCombinedTab(this)
+            : this._tab === "snapshot"
+              ? this._renderSnapshotTab()
+              : this._tab === "editor"
+                ? this._renderEditorTab()
+                : this._renderSettingsTab();
 
     this._contentRoot().innerHTML = `
       <style>${PANEL_CSS}</style>
@@ -1709,6 +1727,7 @@ class IQLightPanel extends HTMLElement {
         <div class="tabs">
           <button class="tab ${this._tab === "profiles" ? "active" : ""}" data-tab="profiles"><ha-icon icon="mdi:view-grid-outline"></ha-icon> Modi (${st.profiles.length})</button>
           <button class="tab ${this._tab === "rooms" ? "active" : ""}" data-tab="rooms"><ha-icon icon="mdi:floor-plan"></ha-icon> Räume (${(st.rooms || []).length})</button>
+          <button class="tab ${this._tab === "combined" ? "active" : ""}" data-tab="combined"><ha-icon icon="mdi:lightbulb-multiple-outline"></ha-icon> Kombi-Leuchten (${(st.combined_lights || []).length})${candCount ? ` <span class="badge badge-open" style="padding:1px 6px;">+${candCount}</span>` : ""}</button>
           <button class="tab ${this._tab === "snapshot" ? "active" : ""}" data-tab="snapshot"><ha-icon icon="mdi:camera-outline"></ha-icon> Live-Snapshot</button>
           <button class="tab ${this._tab === "editor" ? "active" : ""}" data-tab="editor"><ha-icon icon="mdi:tune"></ha-icon> Editor</button>
           <button class="tab ${this._tab === "settings" ? "active" : ""}" data-tab="settings"><ha-icon icon="mdi:cog-outline"></ha-icon> Einstellungen</button>
@@ -1820,6 +1839,7 @@ class IQLightPanel extends HTMLElement {
     r.getElementById("btn-undo")?.addEventListener("click", () => this._undo());
     r.getElementById("btn-new-mode")?.addEventListener("click", () => this._newMode());
     if (this._tab === "rooms") bindRoomsTab(this);
+    if (this._tab === "combined") bindCombinedTab(this);
     r.getElementById("btn-normal")?.addEventListener("click", () => this._activate("normal"));
 
     r.querySelectorAll("[data-act='activate']").forEach((el) =>

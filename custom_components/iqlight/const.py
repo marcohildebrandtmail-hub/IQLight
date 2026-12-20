@@ -2,13 +2,13 @@
 
 DOMAIN = "iqlight"
 NAME = "IQLight"
-VERSION = "0.9.3"
+VERSION = "0.10.0"
 PANEL_WEBCOMPONENT = f"iqlight-panel-{VERSION.replace('.', '-')}"
 STORAGE_VERSION = 1
 # Bump to add new starter modes to existing installations once.
 SEED_VERSION = 3
 
-PLATFORMS: list[str] = ["select", "binary_sensor", "sensor", "switch"]
+PLATFORMS: list[str] = ["select", "binary_sensor", "sensor", "switch", "light"]
 
 NORMAL_PROFILE_ID = "normal"
 FREE_DESIGN_PROFILE_ID = "free_design"

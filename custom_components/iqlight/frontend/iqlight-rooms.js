@@ -1,4 +1,4 @@
-/* IQLight 0.9.3 · rooms tab and per-mode room rules · zero dependencies */
+/* IQLight 0.10.0 · rooms tab and per-mode room rules · zero dependencies */
 import {
   LIGHT_KIND_META,
   brightnessToPercent,
@@ -8,7 +8,7 @@ import {
   itemSwatchColor,
   percentToBrightness,
   roomKindMeta,
-} from "./iqlight-utils.js?v=0.9.3";
+} from "./iqlight-utils.js?v=0.10.0";
 
 export const SWITCH_ACTIONS = [
   ["ignore", "Nichts tun (Schalter gesperrt)"],
@@ -72,6 +72,7 @@ const LIGHT_FILTER_CHIPS = [
   ["hue", "Hue"],
   ["wled", "WLED"],
   ["shelly", "Shelly"],
+  ["iqlight_cct", "Kombi-CCT"],
   ["matter", "Matter"],
   ["wled_preset", "Preset"],
   ["switch", "Schalter"],
@@ -658,6 +659,14 @@ export function renderRoomsTab(panel) {
       <div class="item-meta" style="margin-top:6px;">
         Jeder Raum bündelt Hue-Gruppen, Einzellampen, WLED (+ Presets), Shelly, Matter, Lichtschalter, Bewegungsmelder und Fenster. Was in welchem Modus passiert, stellst du direkt über <b>„Modus-Regeln“</b> am Raum oder im Modus-Editor ein.
       </div>
+      ${
+        (cat.combined_candidates || []).length
+          ? `<div class="global-hint" style="margin-top:10px;margin-bottom:0;border:1px solid rgba(20,184,166,0.35);background:rgba(20,184,166,0.1);">
+              <span><b>${cat.combined_candidates.length} Shelly-/Kanal-Paare</b> als Kombi-Leuchte (Helligkeit + Kelvin) erkannt.</span>
+              <button type="button" class="btn btn-sm btn-primary" id="btn-goto-combined">Zu Kombi-Leuchten</button>
+            </div>`
+          : ""
+      }
     </div>
     <div class="grid">
       ${rooms
@@ -955,6 +964,12 @@ export function bindRoomsTab(panel) {
     return true;
   };
 
+  r.getElementById("btn-goto-combined")?.addEventListener("click", () => {
+    if (!guardOpenForms()) return;
+    panel._tab = "combined";
+    panel._scrollTo = ".tabs";
+    panel._render();
+  });
   r.getElementById("btn-room-new")?.addEventListener("click", () => {
     if (!guardOpenForms()) return;
     panel._roomRulesId = null;
@@ -2244,6 +2259,12 @@ function renderRoomItems(room, rs, cat) {
                 const displayName = item.name || nameOf(cat, item.entity_id);
                 const catEntry = findEntry(cat, item.entity_id);
                 const isLight = item.entity_id.startsWith("light.");
+                const showColorPicker =
+                  catEntry?.kind !== "iqlight_cct" &&
+                  (!(catEntry?.supported_color_modes || []).length ||
+                    catEntry.supported_color_modes.some((m) =>
+                      ["rgb", "rgbw", "rgbww", "hs", "xy"].includes(String(m).toLowerCase())
+                    ));
                 const isSelect =
                   item.entity_id.startsWith("select.") ||
                   item.entity_id.startsWith("input_select.");
@@ -2273,7 +2294,7 @@ function renderRoomItems(room, rs, cat) {
                     ${
                       isLight && item.state === "on"
                         ? `<input type="number" min="1" max="100" value="${pct ?? 100}" style="width:68px;" data-mri="${escapeHtml(room.id)}|${idx}|bri" title="Helligkeit %" />
-                           <input type="color" value="${hex}" data-mri="${escapeHtml(room.id)}|${idx}|color" title="RGB-Farbe" />
+                           ${showColorPicker ? `<input type="color" value="${hex}" data-mri="${escapeHtml(room.id)}|${idx}|color" title="RGB-Farbe" />` : ""}
                            <input type="number" min="1500" max="10000" step="100" value="${item.color_temp_kelvin ?? ""}" placeholder="K" style="width:76px;" data-mri="${escapeHtml(room.id)}|${idx}|kelvin" title="Farbtemperatur in Kelvin" />
                            <span class="kelvin-btns">
                              <button type="button" class="btn btn-sm" data-mri="${escapeHtml(room.id)}|${idx}|kpreset|2700" title="Warmweiß 2700 K">W</button>

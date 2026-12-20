@@ -10,6 +10,7 @@ from homeassistant.helpers import area_registry as ar
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 
+from .combined_lights import CombinedLight, detect_combined_candidates
 from .const import MAX_UNDO_ITEMS
 from .models import ProfileItem, entity_domain
 
@@ -159,6 +160,7 @@ def capture_live_items(
     include_off: bool = False,
     include_presets: bool = True,
     skip_light_groups: bool = True,
+    exclude_entities: set[str] | None = None,
     max_items: int = MAX_UNDO_ITEMS,
 ) -> list[ProfileItem]:
     """Capture live lighting states from Home Assistant into ProfileItems."""
@@ -176,6 +178,8 @@ def capture_live_items(
                 candidates.append(st)
     else:
         for st in hass.states.async_all():
+            if exclude_entities and st.entity_id in exclude_entities:
+                continue
             dom = entity_domain(st.entity_id)
             if dom == "light":
                 if skip_light_groups and (
@@ -267,6 +271,8 @@ def _detect_light_kind(
 ) -> tuple[str, str]:
     platform = _entity_platform(entity_id, ent_reg)
     low = entity_id.lower()
+    if platform == "iqlight" or "iqlight_combined_id" in state.attributes:
+        return "iqlight_cct", "iqlight"
     if state.attributes.get("is_hue_group"):
         return "hue_group", platform or "hue"
     if isinstance(state.attributes.get("entity_id"), (list, tuple)) or platform == "group":
@@ -282,11 +288,20 @@ def _detect_light_kind(
     return "other", platform
 
 
-def build_catalog(hass: HomeAssistant) -> dict[str, Any]:
+def build_catalog(
+    hass: HomeAssistant,
+    *,
+    combined_lights: list[CombinedLight] | None = None,
+) -> dict[str, Any]:
     """Return HA areas, lights, scenes, preset selects, and blocker input_booleans for the UI."""
     area_reg = ar.async_get(hass)
     ent_reg = er.async_get(hass)
     dev_reg = dr.async_get(hass)
+    backing_channels = {
+        eid
+        for cl in (combined_lights or [])
+        for eid in (cl.warm_entity_id, cl.cold_entity_id)
+    }
 
     areas = [
         {"area_id": a.id, "name": a.name}
@@ -313,22 +328,24 @@ def build_catalog(hass: HomeAssistant) -> dict[str, Any]:
         if dom == "light":
             kind, plat = _detect_light_kind(eid, st, ent_reg)
             is_group = kind in ("hue_group", "group")
-            lights.append(
-                {
-                    "entity_id": eid,
-                    "name": fn,
-                    "state": st.state,
-                    "area_id": area_id,
-                    "brightness": st.attributes.get("brightness"),
-                    "rgb_color": st.attributes.get("rgb_color"),
-                    "color_temp_kelvin": st.attributes.get("color_temp_kelvin"),
-                    "is_group": is_group,
-                    "kind": kind,
-                    "platform": plat,
-                    "supported_color_modes": list(st.attributes.get("supported_color_modes") or []),
-                    "effect_list": list(st.attributes.get("effect_list") or [])[:60],
-                }
-            )
+            light_entry: dict[str, Any] = {
+                "entity_id": eid,
+                "name": fn,
+                "state": st.state,
+                "area_id": area_id,
+                "brightness": st.attributes.get("brightness"),
+                "rgb_color": st.attributes.get("rgb_color"),
+                "color_temp_kelvin": st.attributes.get("color_temp_kelvin"),
+                "is_group": is_group,
+                "kind": kind,
+                "platform": plat,
+                "supported_color_modes": list(st.attributes.get("supported_color_modes") or []),
+                "effect_list": list(st.attributes.get("effect_list") or [])[:60],
+            }
+            if eid in backing_channels:
+                light_entry["secondary"] = True
+                light_entry["combined_backing"] = True
+            lights.append(light_entry)
         elif dom == "scene":
             scenes.append(
                 {
@@ -420,4 +437,5 @@ def build_catalog(hass: HomeAssistant) -> dict[str, Any]:
         "windows": windows,
         "buttons": buttons,
         "lux": lux,
+        "combined_candidates": detect_combined_candidates(hass, combined_lights),
     }

@@ -40,6 +40,9 @@ def register(hass: HomeAssistant) -> None:
         ws_pause_room,
         ws_resume_room,
         ws_preview_room,
+        ws_save_combined_light,
+        ws_adopt_combined_lights,
+        ws_delete_combined_light,
     ):
         websocket_api.async_register_command(hass, handler)
 
@@ -128,7 +131,13 @@ def ws_catalog(
     connection: websocket_api.ActiveConnection,
     msg: dict,
 ) -> None:
-    connection.send_result(msg["id"], build_catalog(hass))
+    instance = hass.data.get(DOMAIN, {}).get("runtime")
+    combined = (
+        list(instance.config.combined_lights.values())
+        if instance is not None and not instance.stopped
+        else None
+    )
+    connection.send_result(msg["id"], build_catalog(hass, combined_lights=combined))
 
 
 @websocket_api.websocket_command(
@@ -148,6 +157,12 @@ def ws_preview_capture(
     connection: websocket_api.ActiveConnection,
     msg: dict,
 ) -> None:
+    instance = hass.data.get(DOMAIN, {}).get("runtime")
+    exclude = (
+        instance.backing_channel_entities()
+        if not msg.get("entities") and instance is not None and not instance.stopped
+        else None
+    )
     items = capture_live_items(
         hass,
         areas=msg.get("areas") or None,
@@ -155,6 +170,7 @@ def ws_preview_capture(
         include_off=bool(msg.get("include_off", False)),
         include_presets=bool(msg.get("include_presets", True)),
         skip_light_groups=bool(msg.get("skip_light_groups", True)),
+        exclude_entities=exclude,
     )
     connection.send_result(msg["id"], {"items": [item.to_dict() for item in items]})
 
@@ -477,3 +493,88 @@ async def ws_preview_room(
         connection.send_result(msg["id"], {"result": res.to_dict(), "state": rt.snapshot()})
     except (ValueError, TypeError, HomeAssistantError) as err:
         connection.send_error(msg["id"], "room_preview_failed", str(err))
+
+
+@websocket_api.websocket_command(
+    {
+        "type": "iqlight/combined_light/save",
+        vol.Required("light"): dict,
+        vol.Optional("replace_in_rooms", default=True): bool,
+    }
+)
+@websocket_api.require_admin
+@websocket_api.async_response
+async def ws_save_combined_light(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict,
+) -> None:
+    try:
+        rt = get_runtime(hass)
+        cl, eid, rooms_updated = await rt.save_combined_light(
+            msg["light"],
+            replace_in_rooms=bool(msg.get("replace_in_rooms", True)),
+        )
+        connection.send_result(
+            msg["id"],
+            {
+                "light": {**cl.to_dict(), "entity_id": eid},
+                "rooms_updated": rooms_updated,
+                "state": rt.snapshot(),
+            },
+        )
+    except (ValueError, TypeError, HomeAssistantError) as err:
+        connection.send_error(msg["id"], "combined_save_failed", str(err))
+
+
+@websocket_api.websocket_command(
+    {
+        "type": "iqlight/combined_light/adopt_all",
+        vol.Required("candidates"): [dict],
+        vol.Optional("replace_in_rooms", default=True): bool,
+    }
+)
+@websocket_api.require_admin
+@websocket_api.async_response
+async def ws_adopt_combined_lights(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict,
+) -> None:
+    try:
+        rt = get_runtime(hass)
+        created, rooms_updated = await rt.adopt_combined_candidates(
+            msg["candidates"],
+            replace_in_rooms=bool(msg.get("replace_in_rooms", True)),
+        )
+        connection.send_result(
+            msg["id"],
+            {
+                "created": created,
+                "rooms_updated": rooms_updated,
+                "state": rt.snapshot(),
+            },
+        )
+    except (ValueError, TypeError, HomeAssistantError) as err:
+        connection.send_error(msg["id"], "combined_adopt_failed", str(err))
+
+
+@websocket_api.websocket_command(
+    {
+        "type": "iqlight/combined_light/delete",
+        vol.Required("light_id"): str,
+    }
+)
+@websocket_api.require_admin
+@websocket_api.async_response
+async def ws_delete_combined_light(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict,
+) -> None:
+    try:
+        rt = get_runtime(hass)
+        await rt.delete_combined_light(msg["light_id"])
+        connection.send_result(msg["id"], {"state": rt.snapshot()})
+    except (ValueError, HomeAssistantError) as err:
+        connection.send_error(msg["id"], "combined_delete_failed", str(err))

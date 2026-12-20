@@ -10,10 +10,12 @@ from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import CALLBACK_TYPE, Event, HomeAssistant, callback
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.event import async_track_state_change_event
 from homeassistant.util import dt as dt_util
 
-from .const import FREE_DESIGN_PROFILE_ID, NORMAL_PROFILE_ID, VERSION
+from .combined_lights import CombinedLight, new_combined_light_id
+from .const import DOMAIN, FREE_DESIGN_PROFILE_ID, NORMAL_PROFILE_ID, VERSION
 from .delivery import AsyncStateCallback, SmartDelivery
 from .engine import apply_items, sync_external_blockers
 from .models import (
@@ -271,6 +273,10 @@ class IQLightRuntime:
             "profiles": [p.to_dict() for p in self.config.ordered_profiles()],
             "settings": self.config.settings.to_dict(),
             "rooms": [r.to_dict() for r in self.config.ordered_rooms()],
+            "combined_lights": [
+                {**cl.to_dict(), "entity_id": self.combined_light_entity_id(cl.id)}
+                for cl in self.config.ordered_combined_lights()
+            ],
             "room_status": {
                 r.id: self.rooms.room_status(r) for r in self.config.ordered_rooms()
             },
@@ -512,6 +518,7 @@ class IQLightRuntime:
             include_off=include_off,
             include_presets=include_presets,
             skip_light_groups=skip_light_groups,
+            exclude_entities=self.backing_channel_entities() if not entities else None,
         )
 
         pid = (profile_id or "").strip()
@@ -743,3 +750,140 @@ class IQLightRuntime:
         if settings.on_activate == "scene" and not settings.activate_scene:
             settings.on_activate = "keep"
         return await self.rooms.async_preview_room(room, settings, transition)
+
+    # --------------------------------------------------------- combined lights
+    def combined_light_entity_id(self, light_id: str) -> str:
+        """Return the HA entity_id for a configured combined CCT light."""
+        ent_reg = er.async_get(self.hass)
+        if ent_reg is not None and hasattr(ent_reg, "async_get_entity_id"):
+            eid = ent_reg.async_get_entity_id("light", DOMAIN, f"{DOMAIN}_cct_{light_id}")
+            if eid:
+                return eid
+        return f"light.iqlight_{light_id}"
+
+    def backing_channel_entities(self) -> set[str]:
+        """Return all raw warm/cold channel entity_ids backing combined lights."""
+        out: set[str] = set()
+        for cl in self.config.combined_lights.values():
+            out.add(cl.warm_entity_id)
+            out.add(cl.cold_entity_id)
+        return out
+
+    def _sync_combined_in_rooms(self, cl: CombinedLight, eid: str) -> list[str]:
+        updated: list[str] = []
+        replaced_anywhere = False
+        for room in self.config.rooms.values():
+            if cl.warm_entity_id in room.lights or cl.cold_entity_id in room.lights:
+                replaced_anywhere = True
+                next_lights: list[str] = []
+                inserted = False
+                for existing_eid in room.lights:
+                    if existing_eid in (cl.warm_entity_id, cl.cold_entity_id):
+                        if not inserted and eid not in next_lights:
+                            next_lights.append(eid)
+                            inserted = True
+                    elif existing_eid == eid:
+                        if eid not in next_lights:
+                            next_lights.append(eid)
+                        inserted = True
+                    else:
+                        next_lights.append(existing_eid)
+                if next_lights != room.lights:
+                    room.lights = next_lights
+                    updated.append(room.id)
+        if not replaced_anywhere and cl.area_id:
+            matching_rooms = [
+                room for room in self.config.rooms.values() if room.area_id == cl.area_id
+            ]
+            if len(matching_rooms) == 1 and eid not in matching_rooms[0].lights:
+                matching_rooms[0].lights.append(eid)
+                updated.append(matching_rooms[0].id)
+        return updated
+
+    def _prepare_combined_light(self, raw_light: dict[str, Any]) -> CombinedLight:
+        cid = str(raw_light.get("id", "")).strip()
+        if not cid or cid not in self.config.combined_lights:
+            name = str(raw_light.get("name", "")).strip() or "Kombi-Leuchte"
+            cid = cid or new_combined_light_id(name, self.config.combined_lights)
+        cl = CombinedLight.from_dict({**raw_light, "id": cid})
+        combined_eids = {
+            self.combined_light_entity_id(other_id)
+            for other_id in self.config.combined_lights
+        }
+        if cl.warm_entity_id in combined_eids or cl.cold_entity_id in combined_eids:
+            raise ValueError("Eine Kombi-Leuchte kann nicht als Kanal verwendet werden")
+        return cl
+
+    def _sync_combined_entity_area(self, cl: CombinedLight, eid: str) -> None:
+        if not cl.area_id:
+            return
+        ent_reg = er.async_get(self.hass)
+        if ent_reg is None:
+            return
+        entry = ent_reg.async_get(eid)
+        if entry is not None and entry.area_id != cl.area_id:
+            ent_reg.async_update_entity(eid, area_id=cl.area_id)
+
+    async def save_combined_light(
+        self, raw_light: dict[str, Any], *, replace_in_rooms: bool = True
+    ) -> tuple[CombinedLight, str, list[str]]:
+        """Create or update a combined CCT light and optionally update matching rooms."""
+        cl = self._prepare_combined_light(raw_light)
+        self.config.combined_lights[cl.id] = cl
+        eid = self.combined_light_entity_id(cl.id)
+        rooms_updated = self._sync_combined_in_rooms(cl, eid) if replace_in_rooms else []
+        await self.store.async_save(config=self.config)
+        self._sync_combined_entity_area(cl, eid)
+        self._refresh_room_listener()
+        self.publish()
+        return cl, eid, rooms_updated
+
+    async def adopt_combined_candidates(
+        self, candidates: list[dict[str, Any]], *, replace_in_rooms: bool = True
+    ) -> tuple[list[dict[str, Any]], list[str]]:
+        """Create multiple auto-detected combined CCT lights in one atomic save."""
+        used = self.backing_channel_entities()
+        created: list[dict[str, Any]] = []
+        rooms_updated: list[str] = []
+        for raw in candidates:
+            if not isinstance(raw, dict):
+                continue
+            warm = str(raw.get("warm_entity_id", "")).strip()
+            cold = str(raw.get("cold_entity_id", "")).strip()
+            if not warm or not cold or warm in used or cold in used:
+                continue
+            cl = self._prepare_combined_light(raw)
+            self.config.combined_lights[cl.id] = cl
+            used.add(cl.warm_entity_id)
+            used.add(cl.cold_entity_id)
+            eid = self.combined_light_entity_id(cl.id)
+            if replace_in_rooms:
+                for rid in self._sync_combined_in_rooms(cl, eid):
+                    if rid not in rooms_updated:
+                        rooms_updated.append(rid)
+            created.append({**cl.to_dict(), "entity_id": eid})
+        if created:
+            await self.store.async_save(config=self.config)
+            for item in created:
+                cl = self.config.combined_lights[item["id"]]
+                self._sync_combined_entity_area(cl, item["entity_id"])
+            self._refresh_room_listener()
+            self.publish()
+        return created, rooms_updated
+
+    async def delete_combined_light(self, light_id: str) -> None:
+        """Delete a combined CCT light, remove it from rooms and clean up entity registry."""
+        if light_id not in self.config.combined_lights:
+            raise ValueError(f"Kombi-Leuchte nicht gefunden: {light_id}")
+        eid = self.combined_light_entity_id(light_id)
+        del self.config.combined_lights[light_id]
+        for room in self.config.rooms.values():
+            if eid in room.lights:
+                room.lights = [x for x in room.lights if x != eid]
+        await self.store.async_save(config=self.config)
+        self._refresh_room_listener()
+        self.publish()
+        ent_reg = er.async_get(self.hass)
+        if ent_reg is not None and hasattr(ent_reg, "async_remove"):
+            if ent_reg.async_get(eid) is not None:
+                ent_reg.async_remove(eid)

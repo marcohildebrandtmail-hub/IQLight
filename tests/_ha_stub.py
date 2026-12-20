@@ -35,6 +35,7 @@ def install_ha_stubs() -> None:
     class _FakeRegistry:
         def __init__(self, items: dict[str, Any] | None = None) -> None:
             self._items = items or {}
+            self.entities = self._items
 
         def async_get(self, key: str) -> Any:
             return self._items.get(key)

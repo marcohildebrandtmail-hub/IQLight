@@ -142,7 +142,34 @@ class TestModels(unittest.TestCase):
         self.assertIn(f'const FRONTEND_VERSION = "{version}";', panel_js)
         self.assertIn(f'const PANEL_TAG = "{expected_tag}";', panel_js)
         self.assertIn(f"./iqlight-utils.js?v={version}", panel_js)
+        self.assertIn(f"./iqlight-combined.js?v={version}", panel_js)
         self.assertIn(f"./iqlight-rooms.js?v={version}", panel_js)
+
+    def test_configuration_combined_lights_roundtrip(self) -> None:
+        cfg = models.Configuration.from_dict(
+            {
+                "combined_lights": {
+                    "arbeitsplatte": {
+                        "name": "Arbeitsplatte",
+                        "warm_entity_id": "light.arbeitsplatte_ww",
+                        "cold_entity_id": "light.arbeitsplatte_kw",
+                        "min_kelvin": 2700,
+                        "max_kelvin": 6500,
+                        "area_id": "kuche",
+                    },
+                    "invalid": {
+                        "name": "Kaputt",
+                        "warm_entity_id": "light.same",
+                        "cold_entity_id": "light.same",
+                    },
+                }
+            }
+        )
+        self.assertEqual(list(cfg.combined_lights.keys()), ["arbeitsplatte"])
+        cl = cfg.combined_lights["arbeitsplatte"]
+        self.assertEqual(cl.area_id, "kuche")
+        restored = models.Configuration.from_dict(cfg.to_dict())
+        self.assertEqual(restored.combined_lights["arbeitsplatte"].to_dict(), cl.to_dict())
 
 
 if __name__ == "__main__":

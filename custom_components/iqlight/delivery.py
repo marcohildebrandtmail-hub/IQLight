@@ -33,6 +33,7 @@ WAKE_DELAYS_SECONDS = (4.0, 10.0)
 VERIFY_DELAYS_SECONDS = (1.5, 3.5)
 SCENE_POWER_VERIFY_DELAY = 2.5
 BRIGHTNESS_TOLERANCE = 8
+KELVIN_TOLERANCE = 150
 _UNAVAILABLE = ("unavailable", "unknown")
 
 CallLater = Callable[[float, Callable[[], Coroutine[Any, Any, None]]], Callable[[], None]]
@@ -78,6 +79,13 @@ def _item_matches_state(item: ProfileItem, state_obj: Any) -> bool:
             except (TypeError, ValueError):
                 return False
             if abs(cur_bri - item.brightness) > BRIGHTNESS_TOLERANCE:
+                return False
+        if item.color_temp_kelvin is not None and attrs.get("color_temp_kelvin") is not None:
+            try:
+                cur_kelvin = int(round(float(attrs["color_temp_kelvin"])))
+            except (TypeError, ValueError):
+                return False
+            if abs(cur_kelvin - item.color_temp_kelvin) > KELVIN_TOLERANCE:
                 return False
         if item.effect is not None and attrs.get("effect") is not None:
             if str(attrs["effect"]) != item.effect:

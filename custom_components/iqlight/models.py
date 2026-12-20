@@ -7,6 +7,7 @@ import time
 from dataclasses import dataclass, field
 from typing import Any
 
+from .combined_lights import CombinedLight
 from .const import (
     DEFAULT_TRANSITION,
     FREE_DESIGN_PROFILE_ID,
@@ -604,6 +605,7 @@ class Configuration:
     profiles: dict[str, LightProfile] = field(default_factory=default_profiles)
     settings: GlobalSettings = field(default_factory=GlobalSettings)
     rooms: dict[str, Room] = field(default_factory=dict)
+    combined_lights: dict[str, CombinedLight] = field(default_factory=dict)
     seed_version: int = 0
 
     def ensure_seeded(self) -> None:
@@ -638,6 +640,9 @@ class Configuration:
     def ordered_rooms(self) -> list[Room]:
         return sorted(self.rooms.values(), key=lambda r: (r.sort_order, r.name.lower(), r.id))
 
+    def ordered_combined_lights(self) -> list[CombinedLight]:
+        return sorted(self.combined_lights.values(), key=lambda cl: (cl.name.lower(), cl.id))
+
     def ensure_builtins(self) -> None:
         defaults = default_profiles()
         for pid, profile in defaults.items():
@@ -662,6 +667,7 @@ class Configuration:
             "profiles": {pid: p.to_dict() for pid, p in self.profiles.items()},
             "settings": self.settings.to_dict(),
             "rooms": {rid: r.to_dict() for rid, r in self.rooms.items()},
+            "combined_lights": {cid: cl.to_dict() for cid, cl in self.combined_lights.items()},
             "seed_version": self.seed_version,
         }
 
@@ -687,6 +693,16 @@ class Configuration:
                 if isinstance(rdata, dict):
                     room = Room.from_dict({**rdata, "id": rdata.get("id") or rid})
                     rooms[room.id] = room
+        combined_lights: dict[str, CombinedLight] = {}
+        raw_combined = raw.get("combined_lights", {})
+        if isinstance(raw_combined, dict):
+            for cid, cdata in raw_combined.items():
+                if isinstance(cdata, dict):
+                    try:
+                        cl = CombinedLight.from_dict({**cdata, "id": cdata.get("id") or cid})
+                    except ValueError:
+                        continue
+                    combined_lights[cl.id] = cl
         try:
             seed_version = int(raw.get("seed_version", 0))
         except (TypeError, ValueError):
@@ -695,6 +711,7 @@ class Configuration:
             profiles=profiles,
             settings=GlobalSettings.from_dict(raw.get("settings")),
             rooms=rooms,
+            combined_lights=combined_lights,
             seed_version=seed_version,
         )
         cfg.ensure_builtins()

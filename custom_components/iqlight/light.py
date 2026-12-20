@@ -1,0 +1,294 @@
+"""Native Home Assistant CCT light entities backed by IQLight combined channels."""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+from collections.abc import Callable
+from typing import Any
+
+from homeassistant.components.light import (
+    ATTR_BRIGHTNESS,
+    ATTR_COLOR_TEMP_KELVIN,
+    ATTR_TRANSITION,
+    ColorMode,
+    LightEntity,
+    LightEntityFeature,
+)
+from homeassistant.config_entries import ConfigEntry
+from homeassistant.core import Event, HomeAssistant, callback
+from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.entity_platform import AddEntitiesCallback
+from homeassistant.helpers.event import async_track_state_change_event
+from homeassistant.helpers.restore_state import RestoreEntity
+
+from .combined_lights import CombinedLight, cct_to_channels, channels_to_cct
+from .entity import IQLightEntity
+from .runtime import IQLightRuntime
+
+_LOGGER = logging.getLogger(__name__)
+_UNAVAILABLE = ("unavailable", "unknown")
+
+
+async def async_setup_entry(
+    hass: HomeAssistant,
+    entry: ConfigEntry,
+    async_add_entities: AddEntitiesCallback,
+) -> None:
+    runtime: IQLightRuntime = entry.runtime_data
+    known: set[str] = set()
+
+    def _new_lights() -> list[IQLightCombinedLight]:
+        new: list[IQLightCombinedLight] = []
+        for cl in runtime.config.ordered_combined_lights():
+            if cl.id not in known:
+                known.add(cl.id)
+                new.append(IQLightCombinedLight(runtime, cl.id, cl.name))
+        return new
+
+    if initial := _new_lights():
+        async_add_entities(initial)
+
+    @callback
+    def _on_update() -> None:
+        if new := _new_lights():
+            async_add_entities(new)
+
+    entry.async_on_unload(runtime.subscribe(_on_update))
+
+
+class IQLightCombinedLight(IQLightEntity, RestoreEntity, LightEntity):
+    """Virtual CCT light exposing brightness + kelvin over a warm/cold channel pair."""
+
+    _attr_has_entity_name = False
+    _attr_supported_color_modes = {ColorMode.COLOR_TEMP}
+    _attr_color_mode = ColorMode.COLOR_TEMP
+    _attr_supported_features = LightEntityFeature.TRANSITION
+
+    def __init__(self, runtime: IQLightRuntime, light_id: str, name: str) -> None:
+        super().__init__(runtime, f"cct_{light_id}", name)
+        self._light_id = light_id
+        self._last_brightness: int = 255
+        self._last_kelvin: int = 3000
+        self._channel_unsub: Callable[[], None] | None = None
+        self._tracked_channels: tuple[str, str] | None = None
+
+    @property
+    def suggested_object_id(self) -> str | None:
+        return f"iqlight_{self._light_id}"
+
+    def _cfg(self) -> CombinedLight | None:
+        return self.runtime.config.combined_lights.get(self._light_id)
+
+    @property
+    def name(self) -> str:
+        cfg = self._cfg()
+        return cfg.name if cfg is not None else str(self._attr_name or self._light_id)
+
+    @property
+    def min_color_temp_kelvin(self) -> int:
+        cfg = self._cfg()
+        return cfg.min_kelvin if cfg is not None else 2700
+
+    @property
+    def max_color_temp_kelvin(self) -> int:
+        cfg = self._cfg()
+        return cfg.max_kelvin if cfg is not None else 6500
+
+    def _read_channels(self) -> tuple[bool, int | None, int | None]:
+        cfg = self._cfg()
+        if cfg is None or self.hass is None:
+            return False, None, None
+        w_st = self.hass.states.get(cfg.warm_entity_id)
+        c_st = self.hass.states.get(cfg.cold_entity_id)
+        w_avail = w_st is not None and str(w_st.state) not in _UNAVAILABLE
+        c_avail = c_st is not None and str(c_st.state) not in _UNAVAILABLE
+        w_on = w_avail and str(w_st.state) == "on"
+        c_on = c_avail and str(c_st.state) == "on"
+        w_bri = w_st.attributes.get("brightness") if w_on else None
+        c_bri = c_st.attributes.get("brightness") if c_on else None
+        is_on, bri, kelvin = channels_to_cct(
+            w_on, w_bri, c_on, c_bri, cfg.min_kelvin, cfg.max_kelvin
+        )
+        if is_on:
+            if bri is not None:
+                self._last_brightness = bri
+            if kelvin is not None:
+                self._last_kelvin = kelvin
+        return is_on, bri, kelvin
+
+    @property
+    def available(self) -> bool:
+        cfg = self._cfg()
+        if cfg is None or self.hass is None:
+            return False
+        w_st = self.hass.states.get(cfg.warm_entity_id)
+        c_st = self.hass.states.get(cfg.cold_entity_id)
+        return (w_st is not None and str(w_st.state) not in _UNAVAILABLE) or (
+            c_st is not None and str(c_st.state) not in _UNAVAILABLE
+        )
+
+    @property
+    def is_on(self) -> bool:
+        return self._read_channels()[0]
+
+    @property
+    def brightness(self) -> int | None:
+        is_on, bri, _kelvin = self._read_channels()
+        return bri if is_on else None
+
+    @property
+    def color_temp_kelvin(self) -> int | None:
+        is_on, _bri, kelvin = self._read_channels()
+        return kelvin if is_on else None
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        cfg = self._cfg()
+        if cfg is None:
+            return {"iqlight_combined_id": self._light_id}
+        return {
+            "iqlight_combined_id": self._light_id,
+            "warm_entity_id": cfg.warm_entity_id,
+            "cold_entity_id": cfg.cold_entity_id,
+        }
+
+    def _sync_area(self) -> None:
+        cfg = self._cfg()
+        if cfg is None or not cfg.area_id or self.hass is None or not self.entity_id:
+            return
+        ent_reg = er.async_get(self.hass)
+        entry = ent_reg.async_get(self.entity_id)
+        if entry is not None and not entry.area_id:
+            ent_reg.async_update_entity(self.entity_id, area_id=cfg.area_id)
+
+    def _bind_channel_listener(self) -> None:
+        cfg = self._cfg()
+        target = (cfg.warm_entity_id, cfg.cold_entity_id) if cfg is not None else None
+        if target == self._tracked_channels:
+            return
+        if self._channel_unsub is not None:
+            self._channel_unsub()
+            self._channel_unsub = None
+        self._tracked_channels = target
+        if target is None or self.hass is None:
+            return
+
+        @callback
+        def _on_channel_change(_event: Event) -> None:
+            self.async_write_ha_state()
+
+        self._channel_unsub = async_track_state_change_event(
+            self.hass, list(target), _on_channel_change
+        )
+
+    @callback
+    def _on_runtime_update(self) -> None:
+        self._bind_channel_listener()
+        self._sync_area()
+        self.async_write_ha_state()
+
+    async def async_added_to_hass(self) -> None:
+        last_state = await self.async_get_last_state()
+        if last_state is not None:
+            attrs = last_state.attributes or {}
+            if attrs.get("brightness") is not None:
+                try:
+                    self._last_brightness = max(1, min(255, int(round(float(attrs["brightness"])))))
+                except (TypeError, ValueError):
+                    pass
+            if attrs.get("color_temp_kelvin") is not None:
+                try:
+                    self._last_kelvin = int(round(float(attrs["color_temp_kelvin"])))
+                except (TypeError, ValueError):
+                    pass
+        self._sync_area()
+        self._unsub = self.runtime.subscribe(self._on_runtime_update)
+        self._bind_channel_listener()
+        self.async_write_ha_state()
+
+    async def async_will_remove_from_hass(self) -> None:
+        if self._channel_unsub is not None:
+            self._channel_unsub()
+            self._channel_unsub = None
+        self._tracked_channels = None
+        await super().async_will_remove_from_hass()
+
+    async def _set_channel(
+        self, entity_id: str, bri: int, transition: float | None
+    ) -> None:
+        st = self.hass.states.get(entity_id)
+        if st is None or str(st.state) in _UNAVAILABLE:
+            return
+        if bri > 0:
+            data: dict[str, Any] = {"entity_id": entity_id, "brightness": bri}
+            if transition is not None and transition > 0:
+                data["transition"] = transition
+            await self.hass.services.async_call("light", "turn_on", data, blocking=True)
+        else:
+            data = {"entity_id": entity_id}
+            if transition is not None and transition > 0:
+                data["transition"] = transition
+            await self.hass.services.async_call("light", "turn_off", data, blocking=True)
+
+    async def async_turn_on(self, **kwargs: Any) -> None:
+        cfg = self._cfg()
+        if cfg is None:
+            return
+        cur_on, cur_bri, cur_kelvin = self._read_channels()
+        raw_bri = kwargs.get(ATTR_BRIGHTNESS)
+        if raw_bri is not None:
+            bri = max(1, min(255, int(round(float(raw_bri)))))
+        else:
+            bri = (cur_bri if cur_on else None) or self._last_brightness or 255
+        raw_kelvin = kwargs.get(ATTR_COLOR_TEMP_KELVIN)
+        if raw_kelvin is not None:
+            kelvin = int(round(float(raw_kelvin)))
+        else:
+            kelvin = (
+                (cur_kelvin if cur_on else None)
+                or self._last_kelvin
+                or min(max(3000, cfg.min_kelvin), cfg.max_kelvin)
+            )
+        kelvin = max(cfg.min_kelvin, min(cfg.max_kelvin, kelvin))
+        self._last_brightness = bri
+        self._last_kelvin = kelvin
+
+        warm_bri, cold_bri = cct_to_channels(bri, kelvin, cfg.min_kelvin, cfg.max_kelvin)
+        transition = kwargs.get(ATTR_TRANSITION)
+        results = await asyncio.gather(
+            self._set_channel(cfg.warm_entity_id, warm_bri, transition),
+            self._set_channel(cfg.cold_entity_id, cold_bri, transition),
+            return_exceptions=True,
+        )
+        for eid, res in zip((cfg.warm_entity_id, cfg.cold_entity_id), results, strict=True):
+            if isinstance(res, Exception):
+                _LOGGER.warning("IQLight Kombi-Leuchte %s (%s) Fehler: %s", cfg.name, eid, res)
+        self.async_write_ha_state()
+
+    async def async_turn_off(self, **kwargs: Any) -> None:
+        cfg = self._cfg()
+        if cfg is None:
+            return
+        transition = kwargs.get(ATTR_TRANSITION)
+        results = await asyncio.gather(
+            self._set_channel(cfg.warm_entity_id, 0, transition),
+            self._set_channel(cfg.cold_entity_id, 0, transition),
+            return_exceptions=True,
+        )
+        for eid, res in zip((cfg.warm_entity_id, cfg.cold_entity_id), results, strict=True):
+            if isinstance(res, Exception):
+                _LOGGER.warning("IQLight Kombi-Leuchte %s (%s) Aus-Fehler: %s", cfg.name, eid, res)
+        self.async_write_ha_state()
+
+    async def async_update(self) -> None:
+        cfg = self._cfg()
+        if cfg is None or self.hass is None:
+            return
+        for eid in (cfg.warm_entity_id, cfg.cold_entity_id):
+            try:
+                await self.hass.services.async_call(
+                    "homeassistant", "update_entity", {"entity_id": eid}, blocking=True
+                )
+            except Exception:  # noqa: BLE001
+                _LOGGER.debug("IQLight Kombi-Leuchte update_entity fehlgeschlagen für %s", eid)

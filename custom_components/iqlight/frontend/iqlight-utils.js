@@ -1,4 +1,4 @@
-/* IQLight 0.9.3 · pure frontend utilities · zero dependencies */
+/* IQLight 0.10.0 · pure frontend utilities · zero dependencies */
 
 export const PRESET_ICONS = [
   "mdi:lightbulb-group",
@@ -140,6 +140,7 @@ export const LIGHT_KIND_META = {
   group: { label: "Gruppe", color: "#6366f1" },
   switch: { label: "Schalter", color: "#64748b" },
   power_switch: { label: "Vorschalt", color: "#f97316" },
+  iqlight_cct: { label: "Kombi-CCT", color: "#14b8a6" },
   scene_select: { label: "Szene", color: "#a855f7" },
   other: { label: "Lampe", color: "#9ca3af" },
 };

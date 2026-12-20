@@ -1,0 +1,431 @@
+"""Combined CCT lights: pair separate warm/cold dimmer channels into one kelvin light.
+
+Multi-channel controllers like Shelly Plus RGBW PM expose separate brightness-only
+``light.*`` entities for warm white and cold white LED strips. This module provides:
+
+- the persisted ``CombinedLight`` model,
+- pure constant-power CCT mixing math (``cct_to_channels`` / ``channels_to_cct``),
+- automatic pairing heuristics for common German/English warm/cold naming patterns
+  plus adjacent-channel fallback on the same controller.
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+from typing import Any
+
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import entity_registry as er
+
+from .room_models import _domain, _optional_entity, _slug
+
+DEFAULT_MIN_KELVIN = 2700
+DEFAULT_MAX_KELVIN = 6500
+_MIN_KELVIN_LO = 1500
+_MIN_KELVIN_HI = 6500
+_MAX_KELVIN_LO = 2000
+_MAX_KELVIN_HI = 10000
+
+_NON_CCT_COLOR_MODES = frozenset({"rgb", "rgbw", "rgbww", "hs", "xy", "color_temp"})
+_GENERIC_BASES = frozenset({"light", "licht", "kanal", "channel", "led", "lamp", "lampe", "strip"})
+
+_COMPACT_WARM_RE = re.compile(r"^(.+?)\s+([hvolur])w$", re.I)
+_COMPACT_COLD_RE = re.compile(r"^(.+?)\s+([hvolur])k$", re.I)
+
+_WARM_SUFFIX_RE = re.compile(
+    r"^(.+?)[\s_-]+(?:warm[-_\s]*wei(?:ss|ß)|warm[-_\s]*white|warm|ww|w)$",
+    re.I,
+)
+_COLD_SUFFIX_RE = re.compile(
+    r"^(.+?)[\s_-]+(?:kalt[-_\s]*wei(?:ss|ß)|(?:cool|cold)[-_\s]*white|kalt|cool|cold|kw|cw|k|c)$",
+    re.I,
+)
+_CHANNEL_RE_UID = re.compile(r"light:(\d+)$", re.I)
+_CHANNEL_RE_EID = re.compile(r"_light_(\d+)$", re.I)
+_TRAILING_SEP_RE = re.compile(r"[\s_\-:]+$")
+_EXPAND_POS_RE = re.compile(r"\s+([hv])$", re.I)
+
+
+def _clamp_int(raw: Any, default: int, lo: int, hi: int) -> int:
+    try:
+        return max(lo, min(hi, int(round(float(raw)))))
+    except (TypeError, ValueError):
+        return default
+
+
+def new_combined_light_id(name: str, existing: set[str] | dict[str, Any]) -> str:
+    """Create a unique slugified ID for a combined light."""
+    base = _slug(name, fallback="kombi")
+    cid = base
+    suffix = 2
+    while cid in existing:
+        cid = f"{base}_{suffix}"
+        suffix += 1
+    return cid
+
+
+@dataclass
+class CombinedLight:
+    """A virtual CCT light backed by one warm-white and one cold-white channel."""
+
+    id: str
+    name: str
+    warm_entity_id: str
+    cold_entity_id: str
+    min_kelvin: int = DEFAULT_MIN_KELVIN
+    max_kelvin: int = DEFAULT_MAX_KELVIN
+    area_id: str | None = None
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "id": self.id,
+            "name": self.name,
+            "warm_entity_id": self.warm_entity_id,
+            "cold_entity_id": self.cold_entity_id,
+            "min_kelvin": self.min_kelvin,
+            "max_kelvin": self.max_kelvin,
+            "area_id": self.area_id,
+        }
+
+    @classmethod
+    def from_dict(cls, raw: dict[str, Any]) -> CombinedLight:
+        if not isinstance(raw, dict):
+            raise ValueError("Kombi-Leuchte muss ein Objekt sein")
+        name = str(raw.get("name", "")).strip()
+        if not name:
+            raise ValueError("Name der Kombi-Leuchte darf nicht leer sein")
+        warm = _optional_entity(raw.get("warm_entity_id"), ("light",))
+        cold = _optional_entity(raw.get("cold_entity_id"), ("light",))
+        if not warm or not cold:
+            raise ValueError("Warmweiß- und Kaltweiß-Kanal müssen gültige light.-Entitäten sein")
+        if warm == cold:
+            raise ValueError("Warmweiß- und Kaltweiß-Kanal müssen unterschiedlich sein")
+        min_k = _clamp_int(
+            raw.get("min_kelvin"), DEFAULT_MIN_KELVIN, _MIN_KELVIN_LO, _MIN_KELVIN_HI
+        )
+        max_k = _clamp_int(
+            raw.get("max_kelvin"), DEFAULT_MAX_KELVIN, _MAX_KELVIN_LO, _MAX_KELVIN_HI
+        )
+        if max_k < min_k + 100:
+            max_k = min(_MAX_KELVIN_HI, min_k + 100)
+        area_raw = raw.get("area_id")
+        area_id = area_raw.strip() or None if isinstance(area_raw, str) else None
+        cid = _slug(str(raw.get("id", "")).strip() or name, fallback="kombi")
+        return cls(
+            id=cid,
+            name=name,
+            warm_entity_id=warm,
+            cold_entity_id=cold,
+            min_kelvin=min_k,
+            max_kelvin=max_k,
+            area_id=area_id,
+        )
+
+
+def cct_to_channels(
+    brightness: int,
+    kelvin: int,
+    min_kelvin: int = DEFAULT_MIN_KELVIN,
+    max_kelvin: int = DEFAULT_MAX_KELVIN,
+) -> tuple[int, int]:
+    """Convert target (brightness 0..255, kelvin) into constant-power (warm, cold) PWM values."""
+    bri = max(0, min(255, int(round(brightness))))
+    if bri <= 0:
+        return 0, 0
+    span = max(1, max_kelvin - min_kelvin)
+    ratio = max(0.0, min(1.0, (float(kelvin) - min_kelvin) / span))
+    warm = int(round(bri * (1.0 - ratio)))
+    cold = int(round(bri * ratio))
+    if warm == 0 and cold == 0:
+        if ratio <= 0.5:
+            warm = 1
+        else:
+            cold = 1
+    return min(255, warm), min(255, cold)
+
+
+def channels_to_cct(
+    warm_on: bool,
+    warm_bri: int | None,
+    cold_on: bool,
+    cold_bri: int | None,
+    min_kelvin: int = DEFAULT_MIN_KELVIN,
+    max_kelvin: int = DEFAULT_MAX_KELVIN,
+) -> tuple[bool, int | None, int | None]:
+    """Infer (is_on, brightness 1..255, kelvin) from live warm/cold dimmer states."""
+    w = max(0, int(round(warm_bri)) if warm_bri is not None else 255) if warm_on else 0
+    c = max(0, int(round(cold_bri)) if cold_bri is not None else 255) if cold_on else 0
+    total = w + c
+    if total <= 0:
+        return False, None, None
+    ratio = c / total
+    kelvin = int(round(min_kelvin + ratio * (max_kelvin - min_kelvin)))
+    kelvin = max(min_kelvin, min(max_kelvin, kelvin))
+    return True, max(1, min(255, total)), kelvin
+
+
+def _parse_single_text(text: str) -> tuple[str, str, bool] | None:
+    """Return (base_name, role, from_compact) or None."""
+    cleaned = re.sub(r"\s+", " ", (text or "").strip())
+    if not cleaned:
+        return None
+
+    m = _COMPACT_WARM_RE.match(cleaned)
+    if m:
+        base = _TRAILING_SEP_RE.sub("", f"{m.group(1)} {m.group(2).upper()}")
+        if base and base.lower() not in _GENERIC_BASES:
+            return base, "warm", True
+    m = _COMPACT_COLD_RE.match(cleaned)
+    if m:
+        base = _TRAILING_SEP_RE.sub("", f"{m.group(1)} {m.group(2).upper()}")
+        if base and base.lower() not in _GENERIC_BASES:
+            return base, "cold", True
+
+    m = _WARM_SUFFIX_RE.match(cleaned)
+    if m:
+        base = _TRAILING_SEP_RE.sub("", m.group(1))
+        if base and base.lower() not in _GENERIC_BASES:
+            return base, "warm", False
+    m = _COLD_SUFFIX_RE.match(cleaned)
+    if m:
+        base = _TRAILING_SEP_RE.sub("", m.group(1))
+        if base and base.lower() not in _GENERIC_BASES:
+            return base, "cold", False
+
+    return None
+
+
+def split_channel_role(name: str, entity_id: str = "") -> tuple[str, str] | None:
+    """Extract (base_name, 'warm' | 'cold') from a channel friendly name or entity_id."""
+    parsed = _parse_single_text(name)
+    if parsed is not None:
+        return parsed[0], parsed[1]
+    if entity_id:
+        slug_part = entity_id.split(".", 1)[-1].replace("_", " ")
+        parsed = _parse_single_text(slug_part)
+        if parsed is not None:
+            return parsed[0], parsed[1]
+    return None
+
+
+def prettify_pair_name(raw_base: str, *, from_compact: bool = False) -> str:
+    """Clean up a detected pair base name, expanding HW/HK and VW/VK hints."""
+    cleaned = _TRAILING_SEP_RE.sub("", re.sub(r"\s+", " ", (raw_base or "").strip()))
+    if not from_compact:
+        return cleaned
+
+    def _expand(match: re.Match[str]) -> str:
+        letter = match.group(1).upper()
+        return " Hinten" if letter == "H" else " Vorne"
+
+    return _EXPAND_POS_RE.sub(_expand, cleaned)
+
+
+def _iter_registry_entries(reg: Any) -> list[Any]:
+    """Iterate entries across both real HA EntityRegistry and unit-test stubs."""
+    if reg is None:
+        return []
+    entities = getattr(reg, "entities", None)
+    if entities is not None and hasattr(entities, "values"):
+        return list(entities.values())
+    items = getattr(reg, "_items", None)
+    if items is not None and hasattr(items, "values"):
+        return list(items.values())
+    return []
+
+
+def _parse_channel_index(unique_id: str | None, entity_id: str) -> int | None:
+    if unique_id:
+        m = _CHANNEL_RE_UID.search(unique_id)
+        if m:
+            return int(m.group(1))
+    m = _CHANNEL_RE_EID.search(entity_id)
+    if m:
+        return int(m.group(1))
+    return None
+
+
+def _is_brightness_only_light(state: Any, platform: str) -> bool:
+    attrs = getattr(state, "attributes", None) or {}
+    if attrs.get("is_hue_group") or isinstance(attrs.get("entity_id"), (list, tuple)):
+        return False
+    modes_raw = attrs.get("supported_color_modes")
+    if isinstance(modes_raw, (list, tuple)) and modes_raw:
+        modes = {str(m).lower() for m in modes_raw}
+        if modes & _NON_CCT_COLOR_MODES:
+            return False
+        if modes == {"onoff"}:
+            return False
+        return "brightness" in modes
+    return platform == "shelly"
+
+
+def _make_candidate(
+    warm: dict[str, Any],
+    cold: dict[str, Any],
+    reason: str,
+) -> dict[str, Any]:
+    name = prettify_pair_name(warm["base"], from_compact=warm["from_compact"])
+    if not name:
+        name = prettify_pair_name(cold["base"], from_compact=cold["from_compact"])
+    return {
+        "name": name,
+        "warm_entity_id": warm["entity_id"],
+        "warm_name": warm["name"],
+        "cold_entity_id": cold["entity_id"],
+        "cold_name": cold["name"],
+        "area_id": warm["area_id"] or cold["area_id"],
+        "min_kelvin": DEFAULT_MIN_KELVIN,
+        "max_kelvin": DEFAULT_MAX_KELVIN,
+        "reason": reason,
+    }
+
+
+def detect_combined_candidates(
+    hass: HomeAssistant,
+    existing: list[CombinedLight] | None = None,
+) -> list[dict[str, Any]]:
+    """Auto-detect unpaired warm/cold brightness-only channel pairs in Home Assistant."""
+    ent_reg = er.async_get(hass)
+    dev_reg = dr.async_get(hass)
+
+    used_entities: set[str] = set()
+    for cl in existing or []:
+        used_entities.add(cl.warm_entity_id)
+        used_entities.add(cl.cold_entity_id)
+
+    reg_by_eid: dict[str, Any] = {}
+    for entry in _iter_registry_entries(ent_reg):
+        eid = getattr(entry, "entity_id", None)
+        if isinstance(eid, str):
+            reg_by_eid[eid] = entry
+
+    channels: list[dict[str, Any]] = []
+    for st in sorted(hass.states.async_all(), key=lambda s: s.entity_id):
+        eid = st.entity_id
+        if _domain(eid) != "light" or eid in used_entities:
+            continue
+        attrs = getattr(st, "attributes", None) or {}
+        if "iqlight_combined_id" in attrs:
+            continue
+        reg_entry = reg_by_eid.get(eid) or (ent_reg.async_get(eid) if ent_reg else None)
+        if reg_entry is not None and getattr(reg_entry, "disabled_by", None):
+            continue
+        platform = str(getattr(reg_entry, "platform", "") or "").lower()
+        if platform == "iqlight":
+            continue
+        if not _is_brightness_only_light(st, platform):
+            continue
+
+        dev = None
+        dev_id = getattr(reg_entry, "device_id", None) if reg_entry is not None else None
+        if dev_id and dev_reg is not None:
+            dev = dev_reg.async_get(dev_id)
+
+        area_id = (
+            getattr(reg_entry, "area_id", None)
+            or (getattr(dev, "area_id", None) if dev is not None else None)
+            or None
+        )
+        name = str(
+            attrs.get("friendly_name")
+            or (getattr(reg_entry, "name", None) if reg_entry is not None else None)
+            or (getattr(dev, "name_by_user", None) if dev is not None else None)
+            or (getattr(dev, "name", None) if dev is not None else None)
+            or eid
+        ).strip()
+        config_entry_id = getattr(reg_entry, "config_entry_id", None) if reg_entry else None
+        unique_id = getattr(reg_entry, "unique_id", None) if reg_entry else None
+        parsed = _parse_single_text(name)
+        if parsed is None:
+            slug_part = eid.split(".", 1)[-1].replace("_", " ")
+            parsed = _parse_single_text(slug_part)
+        if parsed is None:
+            continue
+        base, role, from_compact = parsed
+        channels.append(
+            {
+                "entity_id": eid,
+                "name": name,
+                "base": base,
+                "base_key": base.lower(),
+                "role": role,
+                "from_compact": from_compact,
+                "area_id": area_id,
+                "config_entry_id": config_entry_id,
+                "channel_index": _parse_channel_index(unique_id, eid),
+            }
+        )
+
+    matched: set[str] = set()
+    candidates: list[dict[str, Any]] = []
+
+    # Pass 1a: exact base name + warm/cold on the same controller (config_entry_id).
+    for ch in channels:
+        if ch["role"] != "warm" or ch["entity_id"] in matched or not ch["config_entry_id"]:
+            continue
+        partner = next(
+            (
+                other
+                for other in channels
+                if other["role"] == "cold"
+                and other["entity_id"] not in matched
+                and other["config_entry_id"] == ch["config_entry_id"]
+                and other["base_key"] == ch["base_key"]
+            ),
+            None,
+        )
+        if partner is not None:
+            matched.add(ch["entity_id"])
+            matched.add(partner["entity_id"])
+            candidates.append(_make_candidate(ch, partner, "Gleicher Controller"))
+
+    # Pass 1b: exact base name + warm/cold in the same area.
+    for ch in channels:
+        if ch["role"] != "warm" or ch["entity_id"] in matched or not ch["area_id"]:
+            continue
+        partner = next(
+            (
+                other
+                for other in channels
+                if other["role"] == "cold"
+                and other["entity_id"] not in matched
+                and other["area_id"] == ch["area_id"]
+                and other["base_key"] == ch["base_key"]
+            ),
+            None,
+        )
+        if partner is not None:
+            matched.add(ch["entity_id"])
+            matched.add(partner["entity_id"])
+            candidates.append(_make_candidate(ch, partner, "Gleicher Bereich"))
+
+    # Pass 2: adjacent channels (0,1) or (2,3) on the same controller.
+    by_ce: dict[str, list[dict[str, Any]]] = {}
+    for ch in channels:
+        if ch["entity_id"] in matched or not ch["config_entry_id"]:
+            continue
+        if ch["channel_index"] is None:
+            continue
+        by_ce.setdefault(ch["config_entry_id"], []).append(ch)
+
+    for ce_items in by_ce.values():
+        by_idx = {ch["channel_index"]: ch for ch in ce_items}
+        for idx_a, idx_b in ((0, 1), (2, 3)):
+            a = by_idx.get(idx_a)
+            b = by_idx.get(idx_b)
+            if not a or not b:
+                continue
+            if a["entity_id"] in matched or b["entity_id"] in matched:
+                continue
+            if {a["role"], b["role"]} == {"warm", "cold"}:
+                warm = a if a["role"] == "warm" else b
+                cold = b if a["role"] == "warm" else a
+                matched.add(warm["entity_id"])
+                matched.add(cold["entity_id"])
+                candidates.append(_make_candidate(warm, cold, "Gleicher Controller"))
+
+    candidates.sort(key=lambda c: (c["area_id"] or "zzz", c["name"].lower()))
+    return candidates
