@@ -193,6 +193,8 @@ class IQLightRuntime:
         """Turn IQLight on or off persistently without losing configuration."""
         self.config.settings.enabled = bool(enabled)
         self._apply_enabled_state()
+        if self.enabled:
+            await self.rooms.async_sync_automations(self.active_profile)
         await self.store.async_save(config=self.config)
         self.publish()
         return self.enabled
@@ -212,6 +214,7 @@ class IQLightRuntime:
         if not was_enabled and self.rooms.is_enabled(room_id):
             # Lights already on are handed to motion control so they time out normally.
             self.rooms.adopt_leftover_light(room, self.active_profile)
+            await self.rooms.async_sync_automations(self.active_profile, [room])
         await self.store.async_save(config=self.config)
         self.publish()
         return self.room_switch_on(room_id)
@@ -995,6 +998,7 @@ class IQLightRuntime:
             raw_room = {
                 "motion_targets": previous.motion_targets,
                 "switch_targets": previous.switch_targets,
+                "automations": previous.automations,
                 **raw_room,
             }
         room = Room.from_dict({**raw_room, "id": rid})
@@ -1004,6 +1008,8 @@ class IQLightRuntime:
         ):
             self.rooms.reset_room(rid)
         self.config.rooms[room.id] = room
+        if self.rooms.is_enabled(room.id):
+            await self.rooms.async_sync_automations(self.active_profile, [room])
         await self.store.async_save(config=self.config)
         self._refresh_room_listener()
         self.publish()

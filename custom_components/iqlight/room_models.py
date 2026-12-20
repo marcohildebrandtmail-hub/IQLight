@@ -181,6 +181,13 @@ class Room:
     # Missing key = entire room (also future lights). An empty list means no lights.
     motion_targets: dict[str, list[str]] = field(default_factory=dict)
     switch_targets: dict[str, list[str]] = field(default_factory=dict)
+    # Special-case HA automations of this room: automation entity -> mode ids in
+    # which it is switched on (off in every other mode).
+    automations: dict[str, list[str]] = field(default_factory=dict)
+
+    def automation_states(self, mode_id: str) -> dict[str, bool]:
+        """Wanted on/off state of every linked automation while `mode_id` is active."""
+        return {eid: mode_id in modes for eid, modes in self.automations.items()}
 
     @property
     def has_targets(self) -> bool:
@@ -265,6 +272,7 @@ class Room:
             "switch_targets": {s: list(ids) for s, ids in self.switch_targets.items()},
             "windows": list(self.windows),
             "lux_sensor": self.lux_sensor,
+            "automations": {eid: list(modes) for eid, modes in self.automations.items()},
             "sort_order": self.sort_order,
         }
 
@@ -320,6 +328,7 @@ class Room:
             switch_targets=targets("switch_targets", switches),
             windows=_entity_list(raw.get("windows"), WINDOW_DOMAINS),
             lux_sensor=_optional_entity(raw.get("lux_sensor"), LUX_DOMAINS),
+            automations=_room_automations(raw.get("automations")),
             sort_order=sort_order,
         )
 
@@ -836,6 +845,18 @@ class ModeRoomSettings:
                 }[k]
             },
         )
+
+
+def _room_automations(raw: Any) -> dict[str, list[str]]:
+    if not isinstance(raw, dict):
+        return {}
+    out: dict[str, list[str]] = {}
+    for eid, modes in raw.items():
+        if not isinstance(eid, str) or _domain(eid.strip()) != "automation":
+            continue
+        ids = modes if isinstance(modes, list) else []
+        out[eid.strip()] = list(dict.fromkeys(str(m).strip() for m in ids if str(m).strip()))
+    return out
 
 
 ALL_TARGETS = "all"

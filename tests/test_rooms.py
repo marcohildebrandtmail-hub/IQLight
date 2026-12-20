@@ -761,6 +761,42 @@ class EngineTests(unittest.TestCase):
         cfg.profiles["normal"].room_defaults.motion_dim_before_off = True
         self.assertTrue(cfg.profiles["normal"].room_behavior(room.id).motion_dim_before_off)
 
+    def test_room_automations_follow_mode(self) -> None:
+        """Sonder-Automatisierungen: on in the linked modes, off in all others."""
+        cfg, room = _config_with_room(
+            automations={
+                "automation.wandregal": ["normal"],
+                "automation.geisterstunde": ["party", "x"],
+                "light.not_an_automation": ["normal"],
+            }
+        )
+        self.assertEqual(
+            set(room.automations), {"automation.wandregal", "automation.geisterstunde"}
+        )
+        again = room_models.Room.from_dict(room.to_dict())
+        self.assertEqual(again.automations, room.automations)
+        h = Harness(cfg)
+        h.hass.states.set("automation.wandregal", "off")
+        h.hass.states.set("automation.geisterstunde", "on")
+
+        async def go():
+            errors = await h.engine.async_sync_automations(cfg.profiles["normal"])
+            self.assertEqual(errors, [])
+            self.assertEqual(
+                sorted(h.hass.services.calls),
+                [
+                    ("automation", "turn_off", {"entity_id": "automation.geisterstunde"}),
+                    ("automation", "turn_on", {"entity_id": "automation.wandregal"}),
+                ],
+            )
+            h.hass.services.calls.clear()
+            h.hass.states.set("automation.wandregal", "on")
+            h.hass.states.set("automation.geisterstunde", "off")
+            await h.engine.async_sync_automations(cfg.profiles["normal"])
+            self.assertEqual(h.hass.services.calls, [])  # already right, nothing toggled
+
+        run(go())
+
     def test_window_blocks_motion_or_turns_off(self) -> None:
         cfg, room = _config_with_room()
         cfg.profiles["normal"].room_defaults.window_action = "block_motion"

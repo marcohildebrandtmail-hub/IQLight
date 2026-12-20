@@ -365,6 +365,7 @@ def build_catalog(
     windows: list[dict[str, Any]] = []
     buttons: list[dict[str, Any]] = []
     lux: list[dict[str, Any]] = []
+    automations: list[dict[str, Any]] = []
 
     integration_name = _integration_namer(hass)
 
@@ -448,6 +449,10 @@ def build_catalog(
             )
         elif dom == "input_boolean":
             blockers.append({"entity_id": eid, "name": fn, "state": st.state})
+        elif dom == "automation":
+            automations.append(
+                {"entity_id": eid, "name": fn, "state": st.state, "area_id": area_id}
+            )
 
         # Room building blocks (an entity may appear in several lists).
         device_class = str(st.attributes.get("device_class") or "")
@@ -541,6 +546,7 @@ def build_catalog(
         "windows": windows,
         "buttons": buttons,
         "lux": lux,
+        "automations": automations,
         "combined_candidates": detect_combined_candidates(hass, combined_lights),
     }
 

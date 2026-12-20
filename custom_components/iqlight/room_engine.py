@@ -680,8 +680,37 @@ class RoomEngine:
                 # Lights left on by the previous mode (e.g. party → Natürliches Licht)
                 # are handed to motion control so they do not stay on forever.
                 self.adopt_leftover_light(room, mode)
+        total.errors.extend(await self.async_sync_automations(mode, rooms))
         self._on_change()
         return total
+
+    async def async_sync_automations(
+        self, mode: LightProfile, rooms: list[Room] | None = None
+    ) -> list[str]:
+        """Switch each room's special-case automations on/off for `mode`.
+
+        Only rooms IQLight controls right now are touched. An automation linked in
+        several rooms stays on if any of them wants it on.
+        """
+        if rooms is None:
+            rooms = [r for r in self._get_config().ordered_rooms() if self.is_enabled(r.id)]
+        wanted: dict[str, bool] = {}
+        for room in rooms:
+            for eid, on in room.automation_states(mode.id).items():
+                wanted[eid] = wanted.get(eid, False) or on
+        errors: list[str] = []
+        for eid, on in wanted.items():
+            st = self.hass.states.get(eid)
+            if st is None:
+                errors.append(f"Automatisierung nicht gefunden: {eid}")
+                continue
+            if (_state(st) == "on") == on:
+                continue
+            service = "turn_on" if on else "turn_off"
+            err = await self._call("automation", service, {"entity_id": eid})
+            if err:
+                errors.append(err)
+        return errors
 
     def adopt_leftover_light(self, room: Room, mode: LightProfile) -> None:
         for group in self._eff(room, mode).control_groups():

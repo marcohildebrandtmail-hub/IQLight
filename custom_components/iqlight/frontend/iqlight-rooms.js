@@ -1,4 +1,4 @@
-/* IQLight 0.24.6 · rooms tab and per-mode room rules · zero dependencies */
+/* IQLight 0.25.0 · rooms tab and per-mode room rules · zero dependencies */
 import {
   LIGHT_KIND_META,
   brightnessToPercent,
@@ -8,8 +8,8 @@ import {
   itemSwatchColor,
   percentToBrightness,
   roomKindMeta,
-} from "./iqlight-utils.js?v=0.24.6";
-import { formatCalibrationBadge } from "./iqlight-combined.js?v=0.24.6";
+} from "./iqlight-utils.js?v=0.25.0";
+import { formatCalibrationBadge } from "./iqlight-combined.js?v=0.25.0";
 
 const ROOM_CAL_KELVINS = [2700, 3500, 4000, 5000, 6500];
 
@@ -1286,12 +1286,76 @@ export function renderTargets(room, cat, panel = null) {
     </section>`;
 }
 
+/** Sonder-Automatisierungen: HA automations switched on/off per mode. */
+export function renderRoomAutomations(room, cat, panel = null) {
+  const profiles = panel?._state?.profiles || [];
+  const linked = room.automations || {};
+  const all = cat.automations || [];
+  const free = all.filter((a) => !(a.entity_id in linked));
+  const rows = Object.entries(linked).map(([eid, modes]) => {
+    const st = all.find((a) => a.entity_id === eid);
+    const label = escapeHtml(st?.name || eid);
+    return `<div class="target-row" role="group" aria-label="${label}">
+      <div class="target-source" title="${escapeHtml(eid)}">${label}
+        <span class="item-meta">${st ? (st.state === "on" ? "gerade an" : "gerade aus") : "nicht gefunden"} ·
+          an in: ${modes.length ? escapeHtml(profiles.filter((x) => modes.includes(x.id)).map((x) => x.name).join(", ") || "–") : "keinem Modus"}</span>
+      </div>
+      <div class="chips">
+        ${profiles.map((prof) => `<button type="button" class="target-choice" data-ra="${escapeHtml(eid)}|${escapeHtml(prof.id)}"
+            aria-pressed="${modes.includes(prof.id)}">
+            <ha-icon icon="mdi:check"></ha-icon><ha-icon icon="mdi:plus"></ha-icon> ${escapeHtml(prof.name)}
+          </button>`).join("")}
+        <button type="button" class="btn btn-sm" data-ra-rm="${escapeHtml(eid)}" title="Entfernen"><ha-icon icon="mdi:close"></ha-icon></button>
+      </div>
+    </div>`;
+  });
+  return `
+    <section class="targets room-automations">
+      <h3>Sonder-Automatisierungen</h3>
+      <p>Für Sonderfälle, die besser eine eigene Home-Assistant-Automatisierung bleiben. Wähle die Modi, in denen sie laufen soll:
+        IQLight schaltet sie beim Moduswechsel dort ein und in allen anderen Modi aus. Das passiert nur, solange IQLight diesen Raum steuert.</p>
+      ${rows.join("") || `<p class="item-meta">Noch keine Automatisierung verknüpft.</p>`}
+      <div class="room-area-field" style="margin-top:8px;">
+        <select id="room-auto-add">
+          <option value="">Automatisierung wählen…</option>
+          ${free.map((a) => `<option value="${escapeHtml(a.entity_id)}">${escapeHtml(a.name)}</option>`).join("")}
+        </select>
+        <button class="btn btn-sm" type="button" id="btn-room-auto-add"><ha-icon icon="mdi:plus"></ha-icon> Hinzufügen</button>
+      </div>
+    </section>`;
+}
+
 function targetCount(selected, count, total) {
   if (!selected) return "Alle im Raum";
   return count ? `${count} von ${total} gewählt` : "Keine Leuchte";
 }
 
 function bindTargets(root, room, panel = null) {
+  root.getElementById?.("btn-room-auto-add")?.addEventListener("click", () => {
+    const eid = root.getElementById("room-auto-add")?.value;
+    if (!eid) return;
+    const active = panel?._state?.active_profile_id;
+    room.automations = { ...(room.automations || {}), [eid]: active ? [active] : [] };
+    panel._render();
+  });
+  root.querySelectorAll("[data-ra]").forEach((el) =>
+    el.addEventListener("click", () => {
+      const [eid, modeId] = el.dataset.ra.split("|");
+      const modes = new Set(room.automations?.[eid] || []);
+      if (modes.has(modeId)) modes.delete(modeId);
+      else modes.add(modeId);
+      room.automations = { ...(room.automations || {}), [eid]: [...modes] };
+      panel._render();
+    })
+  );
+  root.querySelectorAll("[data-ra-rm]").forEach((el) =>
+    el.addEventListener("click", () => {
+      const automations = { ...(room.automations || {}) };
+      delete automations[el.dataset.raRm];
+      room.automations = automations;
+      panel._render();
+    })
+  );
   root.querySelectorAll("[data-target-mode]").forEach((el) =>
     el.addEventListener("click", () => {
       panel._targetMode = el.dataset.targetMode || null;
@@ -1399,6 +1463,7 @@ function renderRoomEditor(panel) {
         </label>
       </div>
       ${renderTargets(room, cat, panel)}
+      ${renderRoomAutomations(room, cat, panel)}
       <div class="room-editor-slots">
         ${ROOM_SLOTS.map((slot) => {
           const selected = room[slot.key] || [];
