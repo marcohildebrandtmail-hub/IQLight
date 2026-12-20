@@ -1,4 +1,4 @@
-/* IQLight 0.5.2 · native ES module sidebar panel · zero build step */
+/* IQLight 0.5.3 · native ES module sidebar panel · zero build step */
 import {
   PRESET_COLORS,
   PRESET_ICONS,
@@ -10,8 +10,8 @@ import {
   itemSwatchColor,
   percentToBrightness,
   profileStatsText,
-} from "./iqlight-utils.js?v=0.5.2";
-import { bindModeRooms, bindRoomsTab, renderModeRooms, renderRoomsTab } from "./iqlight-rooms.js?v=0.5.2";
+} from "./iqlight-utils.js?v=0.5.3";
+import { bindModeRooms, bindRoomsTab, renderModeRooms, renderRoomsTab } from "./iqlight-rooms.js?v=0.5.3";
 
 const PANEL_CSS = `
 :host {
@@ -39,23 +39,6 @@ const PANEL_CSS = `
   display: flex;
   align-items: center;
   gap: 10px;
-}
-.menu-btn {
-  width: 40px;
-  height: 40px;
-  margin-left: -8px;
-  border: none;
-  border-radius: 50%;
-  background: transparent;
-  color: var(--primary-text-color, #111827);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  cursor: pointer;
-  flex: 0 0 auto;
-}
-.menu-btn:hover {
-  background: rgba(127, 127, 127, 0.15);
 }
 .brand-icon {
   width: 38px;
@@ -552,19 +535,16 @@ class IQLightPanel extends HTMLElement {
     this._hass = hass;
     if (first) {
       this._connect();
-    } else if (this._state && hass?.dockedSidebar !== sidebarBefore) {
-      this._renderUnlessTyping();
+    } else if (hass?.dockedSidebar !== sidebarBefore) {
+      this._renderNav();
     }
   }
 
   // HA sets `narrow` on panels (phone / Android app). Then the HA sidebar is
   // hidden and the panel must offer its own menu button to open it.
   set narrow(value) {
-    const changed = Boolean(value) !== Boolean(this._narrow);
     this._narrow = Boolean(value);
-    if (changed && this._state) {
-      this._renderUnlessTyping();
-    }
+    this._renderNav();
   }
 
   get narrow() {
@@ -572,10 +552,108 @@ class IQLightPanel extends HTMLElement {
   }
 
   _showMenuButton() {
-    return this.narrow || this._hass?.dockedSidebar === "always_hidden";
+    return (
+      this.narrow ||
+      this._hass?.dockedSidebar === "always_hidden" ||
+      Boolean(this._narrowQuery?.matches)
+    );
+  }
+
+  // The panel body is re-rendered with innerHTML on every state push. The HA
+  // navigation bar lives outside it, so a tap on it is never lost to a
+  // re-render, and it stays reachable while scrolling.
+  _contentRoot() {
+    let content = this.shadowRoot.getElementById("iq-content");
+    if (!content) {
+      this.shadowRoot.innerHTML = `<div id="iq-nav"></div><div id="iq-content"></div>`;
+      content = this.shadowRoot.getElementById("iq-content");
+    }
+    this._renderNav();
+    return content;
+  }
+
+  _renderNav() {
+    const nav = this.shadowRoot.getElementById("iq-nav");
+    if (!nav) return;
+    const show = this._showMenuButton();
+    if (nav.dataset.show === String(show)) return;
+    nav.dataset.show = String(show);
+    if (!show) {
+      nav.innerHTML = "";
+      return;
+    }
+    nav.innerHTML = `
+      <style>
+        .ha-nav {
+          position: sticky;
+          top: 0;
+          z-index: 5;
+          display: flex;
+          align-items: center;
+          gap: 4px;
+          height: 56px;
+          padding: 0 4px;
+          padding-top: env(safe-area-inset-top, 0px);
+          background: var(--app-header-background-color, var(--primary-color, #03a9f4));
+          color: var(--app-header-text-color, #fff);
+          box-sizing: content-box;
+        }
+        .ha-nav button {
+          width: 48px;
+          height: 48px;
+          border: none;
+          border-radius: 50%;
+          background: transparent;
+          color: inherit;
+          display: flex;
+          align-items: center;
+          justify-content: center;
+          cursor: pointer;
+          -webkit-tap-highlight-color: transparent;
+        }
+        .ha-nav button:active {
+          background: rgba(255, 255, 255, 0.2);
+        }
+        .ha-nav .title {
+          flex: 1;
+          font-size: 20px;
+          font-weight: 400;
+          margin-left: 4px;
+        }
+      </style>
+      <div class="ha-nav">
+        <button id="btn-ha-menu" title="Home Assistant Menü" aria-label="Home Assistant Menü"><ha-icon icon="mdi:menu"></ha-icon></button>
+        <div class="title">IQLight</div>
+        <button id="btn-ha-home" title="Zur Startseite" aria-label="Zur Startseite"><ha-icon icon="mdi:home"></ha-icon></button>
+      </div>`;
+    nav.querySelector("#btn-ha-menu").addEventListener("click", () => this._toggleHaMenu());
+    nav.querySelector("#btn-ha-home").addEventListener("click", () => this._navigateHome());
+  }
+
+  // Same event HA's own menu button fires; home-assistant-main opens the
+  // sidebar drawer (or the companion app's native sidebar).
+  _toggleHaMenu() {
+    const ev = new Event("hass-toggle-menu", { bubbles: true, composed: true });
+    ev.detail = {};
+    this.dispatchEvent(ev);
+  }
+
+  // Escape hatch that always works: go to HA's default dashboard the same way
+  // HA's navigate() does.
+  _navigateHome() {
+    window.history.pushState(null, "", "/");
+    const ev = new Event("location-changed", { bubbles: true, composed: true });
+    ev.detail = { replace: false };
+    window.dispatchEvent(ev);
   }
 
   connectedCallback() {
+    if (!this._narrowQuery && window.matchMedia) {
+      // HA switches to its narrow layout (hidden sidebar) at 870px.
+      this._narrowQuery = window.matchMedia("(max-width: 870px)");
+      this._narrowQuery.addEventListener?.("change", () => this._renderNav());
+    }
+    this._renderNav();
     // Lovelace views and HA panels detach and re-attach elements; resubscribe so
     // live updates keep working after the element comes back.
     if (this._hass && !this._unsub && !this._connecting) {
@@ -1330,7 +1408,7 @@ class IQLightPanel extends HTMLElement {
   _render() {
     const st = this._state;
     if (!st) {
-      this.shadowRoot.innerHTML = `<style>${PANEL_CSS}</style><div class="wrap"><div class="section">IQLight wird geladen…</div></div>`;
+      this._contentRoot().innerHTML = `<style>${PANEL_CSS}</style><div class="wrap"><div class="section">IQLight wird geladen…</div></div>`;
       return;
     }
 
@@ -1346,16 +1424,11 @@ class IQLightPanel extends HTMLElement {
             ? this._renderEditorTab()
             : this._renderSettingsTab();
 
-    this.shadowRoot.innerHTML = `
+    this._contentRoot().innerHTML = `
       <style>${PANEL_CSS}</style>
       <div class="wrap">
         <div class="topbar">
           <div class="brand">
-            ${
-              this._showMenuButton()
-                ? `<button class="menu-btn" id="btn-ha-menu" title="Home Assistant Menü" aria-label="Home Assistant Menü"><ha-icon icon="mdi:menu"></ha-icon></button>`
-                : ""
-            }
             <div class="brand-icon"><ha-icon icon="mdi:lightbulb-group"></ha-icon></div>
             <div>
               <h1>IQLight</h1>
@@ -1451,9 +1524,6 @@ class IQLightPanel extends HTMLElement {
       })
     );
 
-    r.getElementById("btn-ha-menu")?.addEventListener("click", () =>
-      this.dispatchEvent(new Event("hass-toggle-menu", { bubbles: true, composed: true }))
-    );
     r.getElementById("btn-master-toggle")?.addEventListener("click", () =>
       this._setEnabled(this._state?.enabled === false)
     );
