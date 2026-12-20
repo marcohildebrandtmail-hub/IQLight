@@ -483,3 +483,19 @@ test("switch colour temperature slider with Normalweiß mark", () => {
   assert.equal(kelvinLabel(2700), "Warmweiß 2700 K");
   assert.equal(kelvinLabel(6000), "Kaltweiß 6000 K");
 });
+
+test("single switch can get its own colour temperature", () => {
+  const cat = { buttons: [{ entity_id: "event.t1", name: "Taste 1" }] };
+  const room = { id: "r", name: "R", lights: ["light.a"], power_switches: [], switches: ["event.t1"], motion_sensors: [], windows: [] };
+  const rs = {
+    ...emptyRoomSettings(),
+    use_global_switch: false,
+    use_defaults: false,
+    behavior: { ...emptyRoomSettings().behavior, switch_action: "toggle" },
+    switch_overrides: { "event.t1": { enabled: true, kelvin: 2700 } },
+  };
+  assert.equal(hasActiveSwitchOverride(rs.switch_overrides["event.t1"]), true);
+  const html = renderSingleRoomModeBody({ id: "n", name: "N", room_defaults: {}, rooms: { r: rs } }, room, cat);
+  assert.match(html, /data-mrsw="r\|event\.t1\|kelvin"[^>]*|value="2700"[^>]*data-mrsw="r\|event\.t1\|kelvin"/);
+  assert.match(html, /Warmweiß 2700 K/);
+});

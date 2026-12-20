@@ -733,6 +733,11 @@ class RoomEngine:
             return
 
         action = sw_ov.action if (sw_ov is not None and sw_ov.action) else behavior.switch_action
+        sw_kelvin = (
+            sw_ov.kelvin
+            if (sw_ov is not None and sw_ov.kelvin is not None)
+            else behavior.switch_kelvin
+        )
         bri_pct = (
             sw_ov.brightness_pct
             if (sw_ov is not None and sw_ov.brightness_pct is not None)
@@ -776,7 +781,7 @@ class RoomEngine:
                     on=True,
                     brightness_pct=bri_pct,
                     transition=fade,
-                    kelvin=behavior.switch_kelvin,
+                    kelvin=sw_kelvin,
                 )
         else:  # bright / scene: first press on, second press off
             if rs.switch_on and self.lights_on(room):
@@ -791,7 +796,7 @@ class RoomEngine:
                 rs.switch_on = True
                 self._note(room, f"Lichtschalter → hell ({bri_pct} %)")
                 await self._lights(
-                    room, on=True, brightness_pct=bri_pct, kelvin=behavior.switch_kelvin
+                    room, on=True, brightness_pct=bri_pct, kelvin=sw_kelvin
                 )
         rs.auto_on = False
         rs.mode_on = action == "restore" and settings.on_activate in ("scene", "items")
