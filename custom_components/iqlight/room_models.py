@@ -205,6 +205,34 @@ class Room:
             for (sensors, switches), lights in groups.items()
         ]
 
+    def with_mode_targets(self, settings: ModeRoomSettings | None) -> Room:
+        """This room with a mode's own light assignment ("Leuchtenzuordnung je Modus").
+
+        Inputs the mode does not mention keep the room's assignment; ALL_TARGETS
+        means the whole room for that input. Idempotent.
+        """
+        if settings is None or not (settings.motion_targets or settings.switch_targets):
+            return self
+
+        def merged(base: dict[str, list[str]], over: dict[str, Any], inputs: list[str]):
+            out = {k: list(v) for k, v in base.items()}
+            for source, value in over.items():
+                if source not in inputs:
+                    continue
+                if value == ALL_TARGETS:
+                    out.pop(source, None)
+                else:
+                    out[source] = [e for e in value if e in self.lights]
+            return out
+
+        return replace(
+            self,
+            motion_targets=merged(
+                self.motion_targets, settings.motion_targets, self.motion_sensors
+            ),
+            switch_targets=merged(self.switch_targets, settings.switch_targets, self.switches),
+        )
+
     def replace_lights(self, old: set[str], new: str | None = None) -> None:
         """Keep assignments when merging warm/cold channels or removing a light."""
 
@@ -304,6 +332,10 @@ class RoomBehavior:
     motion_time_from: str | None = None
     motion_time_to: str | None = None
     motion_daylight: bool = False  # lights follow the global Tagesverlauf on motion
+    # Like Hue: before "no motion → off", dim by this % and wait; motion brings it back.
+    motion_dim_before_off: bool = False
+    motion_dim_percent: int = 50
+    motion_dim_seconds: float = 30.0
     switch_action: str = "bright"
     switch_brightness_pct: int = 100
     switch_pause_minutes: float = 10.0  # motion paused after a switch press
@@ -321,6 +353,9 @@ class RoomBehavior:
             "motion_time_from": self.motion_time_from,
             "motion_time_to": self.motion_time_to,
             "motion_daylight": self.motion_daylight,
+            "motion_dim_before_off": self.motion_dim_before_off,
+            "motion_dim_percent": self.motion_dim_percent,
+            "motion_dim_seconds": self.motion_dim_seconds,
             "switch_action": self.switch_action,
             "switch_brightness_pct": self.switch_brightness_pct,
             "switch_pause_minutes": self.switch_pause_minutes,
@@ -383,6 +418,23 @@ class RoomBehavior:
             motion_time_from=time_from,
             motion_time_to=time_to,
             motion_daylight=bool(raw.get("motion_daylight", base.motion_daylight)),
+            motion_dim_before_off=bool(
+                raw.get("motion_dim_before_off", base.motion_dim_before_off)
+            ),
+            motion_dim_percent=int(
+                _float(
+                    raw.get("motion_dim_percent", base.motion_dim_percent),
+                    base.motion_dim_percent,
+                    10.0,
+                    90.0,
+                )
+            ),
+            motion_dim_seconds=_float(
+                raw.get("motion_dim_seconds", base.motion_dim_seconds),
+                base.motion_dim_seconds,
+                5.0,
+                600.0,
+            ),
             switch_action=_choice(raw.get("switch_action"), SWITCH_ACTIONS, base.switch_action),
             switch_brightness_pct=max(1, min(100, bri)),
             switch_pause_minutes=_float(
@@ -403,6 +455,9 @@ MOTION_CATEGORY_FIELDS = (
     "motion_time_from",
     "motion_time_to",
     "motion_daylight",
+    "motion_dim_before_off",
+    "motion_dim_percent",
+    "motion_dim_seconds",
 )
 SWITCH_CATEGORY_FIELDS = (
     "switch_action",
@@ -552,6 +607,10 @@ class ModeRoomSettings:
     # Own ("Eigene") values of a category while it is set to "Global", so switching
     # back to "Eigene" brings them back. Key = use_global_* flag; only the panel reads it.
     parked: dict[str, dict[str, Any]] = field(default_factory=dict)
+    # Own light assignment in this mode, per motion sensor / switch: a list of
+    # lights or ALL_TARGETS. Inputs not listed follow the room's assignment.
+    motion_targets: dict[str, list[str] | str] = field(default_factory=dict)
+    switch_targets: dict[str, list[str] | str] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         if self.use_global_motion is None:
@@ -568,6 +627,15 @@ class ModeRoomSettings:
             and self.use_global_switch
             and self.use_global_window
         )
+
+    def replace_lights(self, old: set[str], new: str | None = None) -> None:
+        """Keep the mode's own light assignment when channels merge or a light goes."""
+        for mapping in (self.motion_targets, self.switch_targets):
+            for source, targets in mapping.items():
+                if targets == ALL_TARGETS:
+                    continue
+                replaced = (new if e in old else e for e in targets)
+                mapping[source] = list(dict.fromkeys(e for e in replaced if e is not None))
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -594,6 +662,8 @@ class ModeRoomSettings:
                 k: v.to_dict() for k, v in self.daylight_phases.items() if not v.is_empty()
             },
             "parked": {k: dict(v) for k, v in self.parked.items()},
+            "motion_targets": _dump_targets(self.motion_targets),
+            "switch_targets": _dump_targets(self.switch_targets),
         }
 
     @classmethod
@@ -727,6 +797,8 @@ class ModeRoomSettings:
             window_overrides=win_overrides,
             daylight_scale=int(_optional_int(raw.get("daylight_scale"), 10, 200) or 100),
             daylight_phases=daylight_phases,
+            motion_targets=_mode_targets(raw.get("motion_targets"), MOTION_DOMAINS),
+            switch_targets=_mode_targets(raw.get("switch_targets"), SWITCH_DOMAINS),
             # A category on "Eigene" uses its live values; a parked copy is stale then.
             parked={
                 k: v
@@ -739,6 +811,28 @@ class ModeRoomSettings:
                 }[k]
             },
         )
+
+
+ALL_TARGETS = "all"
+
+
+def _dump_targets(mapping: dict[str, list[str] | str]) -> dict[str, list[str] | str]:
+    return {k: (v if v == ALL_TARGETS else list(v)) for k, v in mapping.items()}
+
+
+def _mode_targets(raw: Any, input_domains: tuple[str, ...]) -> dict[str, list[str] | str]:
+    """Validate a mode's own light assignment (input -> lights or ALL_TARGETS)."""
+    if not isinstance(raw, dict):
+        return {}
+    out: dict[str, list[str] | str] = {}
+    for source, value in raw.items():
+        if not isinstance(source, str) or _domain(source.strip()) not in input_domains:
+            continue
+        if value == ALL_TARGETS:
+            out[source.strip()] = ALL_TARGETS
+        elif isinstance(value, list):
+            out[source.strip()] = _entity_list(value, ("light", "switch"))
+    return out
 
 
 PARKED_KEYS = (

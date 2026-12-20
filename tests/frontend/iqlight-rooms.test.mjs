@@ -16,6 +16,8 @@ import {
   renderGlobalDefaultsForm,
   roomLuxSensors,
   kelvinLabel,
+  renderDimBeforeOff,
+  renderModeTargets,
   renderSingleRoomModeBody,
   slotOptions,
 } from "../../custom_components/iqlight/frontend/iqlight-rooms.js";
@@ -544,3 +546,42 @@ type: action
   assert.ok(onlyEntities.every((e) => e.kind !== "device_trigger"));
 });
 
+
+test("Leuchtenzuordnung je Modus: Raum-Standard und eigene Auswahl", () => {
+  const room = {
+    id: "hwr",
+    lights: ["light.a", "light.b"],
+    switches: ["event.t1"],
+    motion_sensors: [],
+    switch_targets: { "event.t1": ["light.a"] },
+  };
+  const closed = renderModeTargets(room, {}, {});
+  assert.match(closed, /wie im Raum \(alle Modi\)/);
+  assert.match(closed, /light\.a|→/);
+  const open = new Set(["targets:hwr:open"]);
+  const inherited = renderModeTargets(room, {}, {}, open);
+  assert.match(inherited, /data-mrt="hwr\|switch_targets\|event\.t1\|" aria-pressed="true"/);
+  const own = renderModeTargets(room, { switch_targets: { "event.t1": ["light.b"] } }, {}, open);
+  assert.match(own, /in diesem Modus angepasst/);
+  assert.match(own, /data-mrt="hwr\|switch_targets\|event\.t1\|light\.b"\s+aria-pressed="true"/);
+  assert.match(own, /data-mrt="hwr\|switch_targets\|event\.t1\|" aria-pressed="false"/);
+  const all = renderModeTargets(room, { switch_targets: { "event.t1": "all" } }, {}, open);
+  assert.match(all, /data-mrt="hwr\|switch_targets\|event\.t1\|\*" aria-pressed="true"/);
+});
+
+test("Wie Hue: Abdunkeln vor dem Ausschalten", () => {
+  assert.equal(renderDimBeforeOff("default", { motion_off_action: "scene", motion_off_minutes: 5 }), "");
+  assert.equal(renderDimBeforeOff("default", { motion_off_action: "off", motion_off_minutes: 0 }), "");
+  const off = renderDimBeforeOff("default", { motion_off_action: "off", motion_off_minutes: 5 });
+  assert.match(off, /data-rb="default\|motion_dim_before_off"/);
+  assert.doesNotMatch(off, /motion_dim_percent/);
+  const on = renderDimBeforeOff("kueche", {
+    motion_off_action: "off", motion_off_minutes: 5, motion_dim_before_off: true,
+    motion_dim_percent: 40, motion_dim_seconds: 20,
+  });
+  assert.match(on, /value="40" data-rb="kueche\|motion_dim_percent"/);
+  assert.match(on, /value="20" data-rb="kueche\|motion_dim_seconds"/);
+  const eff = effectiveRoomBehavior({ motion_dim_before_off: true }, {});
+  assert.equal(eff.motion_dim_before_off, true);
+  assert.equal(eff.motion_dim_percent, 50);
+});
