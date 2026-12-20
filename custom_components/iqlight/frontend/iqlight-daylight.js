@@ -1,6 +1,6 @@
-/* IQLight 0.18.0 · Tagesverlauf (day plan) tab · zero dependencies */
-import { escapeHtml } from "./iqlight-utils.js?v=0.18.0";
-import { DEFAULT_BEHAVIOR, effectiveRoomBehavior } from "./iqlight-rooms.js?v=0.18.0";
+/* IQLight 0.18.1 · Tagesverlauf (day plan) tab · zero dependencies */
+import { escapeHtml } from "./iqlight-utils.js?v=0.18.1";
+import { DEFAULT_BEHAVIOR, effectiveRoomBehavior } from "./iqlight-rooms.js?v=0.18.1";
 
 export const START_TYPES = [
   ["time", "Uhrzeit"],
@@ -35,6 +35,18 @@ export function kelvinSwatch(kelvin) {
   return `rgb(${r},${g},${b})`;
 }
 
+/** Today's time span of each phase: { id: { start, end, next } } from the schedule. */
+export function phaseSpans(schedule, phases) {
+  const list = schedule || [];
+  const names = Object.fromEntries((phases || []).map((p) => [p.id, p.name]));
+  const out = {};
+  list.forEach((entry, i) => {
+    const nxt = list[(i + 1) % list.length];
+    out[entry.phase_id] = { start: entry.start, end: nxt.start, next: names[nxt.phase_id] || "" };
+  });
+  return out;
+}
+
 function newPhaseId(phases) {
   let n = phases.length + 1;
   while (phases.some((p) => p.id === `phase_${n}`)) n += 1;
@@ -55,7 +67,7 @@ export function renderDaylightTab(panel) {
   if (!panel._dlDraft) panel._dlDraft = JSON.parse(JSON.stringify(st.daylight || { phases: [] }));
   const plan = panel._dlDraft;
   const status = st.daylight_status || null;
-  const starts = Object.fromEntries((status?.schedule || []).map((x) => [x.phase_id, x.start]));
+  const spans = phaseSpans(status?.schedule, plan.phases);
   const rooms = st.rooms || [];
   const dlRooms = daylightRooms(st);
   const testRoom = panel._dlTestRoom && rooms.some((r) => r.id === panel._dlTestRoom)
@@ -75,7 +87,15 @@ export function renderDaylightTab(panel) {
         <div class="sub-card-title" style="flex-wrap:wrap;">
           <input type="text" value="${escapeHtml(ph.name)}" data-dlp="${idx}|name" style="max-width:180px;font-weight:600;" />
           ${active ? '<span class="badge badge-open">jetzt aktiv</span>' : ""}
-          <span class="item-meta">heute ab ${escapeHtml(starts[ph.id] || "?")} · ${escapeHtml(startRuleText(ph))}</span>
+          <span class="item-meta">${
+            spans[ph.id]
+              ? `heute ${escapeHtml(spans[ph.id].start)} – ${escapeHtml(spans[ph.id].end)} Uhr`
+              : "noch nicht gespeichert"
+          }${st !== "time" ? ` · Start: ${escapeHtml(startRuleText(ph))}` : ""}${
+            ph.source !== "sun" && ph.glide !== false && spans[ph.id]?.next
+              ? ` · gleitet zu ${escapeHtml(spans[ph.id].next)}`
+              : ""
+          }</span>
           <span style="margin-left:auto;display:flex;gap:6px;">
             ${testRoom ? `<button type="button" class="btn btn-sm" data-dlp-test="${id}" title="In ausgewähltem Raum testen"><ha-icon icon="mdi:play"></ha-icon> Testen</button>` : ""}
             <button type="button" class="btn btn-sm btn-danger" data-dlp-del="${idx}" title="Phase löschen"><ha-icon icon="mdi:close"></ha-icon></button>
