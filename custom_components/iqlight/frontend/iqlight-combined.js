@@ -287,6 +287,12 @@ export function renderCombinedTab(panel) {
                         </div>
                       </div>
                       <div style="display:flex;gap:4px;flex-wrap:wrap;justify-content:flex-end;">
+                        ${(() => {
+                          const inRooms = roomsWithLight(st.rooms, eid);
+                          return inRooms.length
+                            ? `<span class="badge badge-open" title="IQLight-Raum"><ha-icon icon="mdi:floor-plan" style="--mdc-icon-size:14px;"></ha-icon> ${escapeHtml(inRooms.map((rm) => rm.name).join(", "))}</span>`
+                            : '<span class="badge badge-lock" title="Noch in keinem IQLight-Raum unter „Lichter“ eingetragen">Keinem Raum zugeordnet</span>';
+                        })()}
                         ${calBadge ? `<span class="badge badge-info">${escapeHtml(calBadge)}</span>` : ""}
                         <span class="badge ${live.isOn ? "badge-open" : "badge-info"}">${escapeHtml(live.text)}</span>
                       </div>
@@ -354,6 +360,11 @@ export function renderCombinedTab(panel) {
     </div>`;
 
   return `${editorHtml}${candidatesHtml}${listHtml}`;
+}
+
+/** IQLight rooms that list `eid` among their lights (in room order). */
+export function roomsWithLight(rooms, eid) {
+  return (rooms || []).filter((room) => (room.lights || []).includes(eid));
 }
 
 export function bindCombinedTab(panel) {
