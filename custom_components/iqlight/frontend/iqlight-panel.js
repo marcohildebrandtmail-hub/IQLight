@@ -1,4 +1,4 @@
-/* IQLight 0.5.1 · native ES module sidebar panel · zero build step */
+/* IQLight 0.5.2 · native ES module sidebar panel · zero build step */
 import {
   PRESET_COLORS,
   PRESET_ICONS,
@@ -10,8 +10,8 @@ import {
   itemSwatchColor,
   percentToBrightness,
   profileStatsText,
-} from "./iqlight-utils.js?v=0.5.1";
-import { bindModeRooms, bindRoomsTab, renderModeRooms, renderRoomsTab } from "./iqlight-rooms.js?v=0.5.1";
+} from "./iqlight-utils.js?v=0.5.2";
+import { bindModeRooms, bindRoomsTab, renderModeRooms, renderRoomsTab } from "./iqlight-rooms.js?v=0.5.2";
 
 const PANEL_CSS = `
 :host {
