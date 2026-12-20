@@ -1533,7 +1533,7 @@ export function renderGlobalDefaultsForm(d, cat) {
       <div class="form-grid compact">
         <label class="field">Globaler Helligkeitssensor
           <select data-rb="default|motion_lux_sensor">
-            <option value="" ${!d.motion_lux_sensor ? "selected" : ""}>Kein globaler Sensor (Raum-Sensor nutzen)</option>
+            <option value="" ${!d.motion_lux_sensor ? "selected" : ""}>Je Raum den eigenen Sensor (aus „Raum bearbeiten“)</option>
             ${luxOpts
               .map(
                 (e) =>
@@ -1645,14 +1645,15 @@ export function renderSingleRoomModeBody(profile, room, cat, openSubPanels = nul
     }
   }
   const globalLuxSensor = defaults.motion_lux_sensor || room.lux_sensor;
-  const globalLuxLabel = defaults.motion_lux_sensor
-    ? `Global: ${nameOf(cat, defaults.motion_lux_sensor)}`
+  // Say plainly where the lux sensor comes from: the global defaults may leave
+  // it empty, then each room uses the sensor from its own room settings.
+  const globalLuxSource = defaults.motion_lux_sensor
+    ? `Sensor: ${nameOf(cat, defaults.motion_lux_sensor)} (in den Globalen Vorgaben gewählt)`
     : room.lux_sensor
-      ? `Raum-Sensor: ${nameOf(cat, room.lux_sensor)}`
-      : "kein Sensor";
+      ? `Sensor: ${nameOf(cat, room.lux_sensor)} (aus „Raum bearbeiten“, da die Globalen Vorgaben keinen Sensor festlegen)`
+      : "Kein Sensor: weder global noch im Raum gewählt";
   const globalBrightParts = [
-    globalLuxLabel,
-    defaults.motion_max_lux != null ? `< ${defaults.motion_max_lux} lx` : "keine Lux-Grenze",
+    defaults.motion_max_lux != null ? `nur unter ${defaults.motion_max_lux} lx` : "keine Lux-Grenze",
   ];
   if (defaults.motion_only_when_dark) globalBrightParts.push("nur dunkel");
   const globalSwitchParts = [switchActionShort(defaults.switch_action)];
@@ -2009,7 +2010,7 @@ export function renderSingleRoomModeBody(profile, room, cat, openSubPanels = nul
             </div>
             ${
               gBright
-                ? `<div class="global-hint"><span>${escapeHtml(globalBrightParts.join(" · "))}</span></div>
+                ? `<div class="global-hint" style="flex-direction:column;align-items:flex-start;gap:2px;"><span><b>Global</b> („${escapeHtml(profile.name)}“): ${escapeHtml(globalBrightParts.join(" · "))}</span><span>${escapeHtml(globalLuxSource)}</span></div>
                    ${
                      defaults.motion_max_lux != null && !globalLuxSensor
                        ? `<div class="warn-hint">Kein Helligkeitssensor zugeordnet – Lux-Grenze (&lt; ${defaults.motion_max_lux} lx) greift erst mit Sensor.</div>`
