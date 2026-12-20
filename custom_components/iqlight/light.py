@@ -246,13 +246,17 @@ class IQLightCombinedLight(IQLightEntity, RestoreEntity, LightEntity):
             return
         if bri > 0:
             data: dict[str, Any] = {"entity_id": entity_id, "brightness": bri}
-            if transition is not None and transition > 0:
-                data["transition"] = transition
+            if transition is not None:
+                # 0 must be forwarded too: without it the dimmer uses its own
+                # configured fade (e.g. Shelly), which "ohne Fade" must override.
+                data["transition"] = max(0.0, float(transition))
             await self.hass.services.async_call("light", "turn_on", data, blocking=True)
         else:
             data = {"entity_id": entity_id}
-            if transition is not None and transition > 0:
-                data["transition"] = transition
+            if transition is not None:
+                # 0 must be forwarded too: without it the dimmer uses its own
+                # configured fade (e.g. Shelly), which "ohne Fade" must override.
+                data["transition"] = max(0.0, float(transition))
             await self.hass.services.async_call("light", "turn_off", data, blocking=True)
 
     async def async_turn_on(self, **kwargs: Any) -> None:

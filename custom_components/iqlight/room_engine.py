@@ -363,7 +363,12 @@ class RoomEngine:
         for eid in lights:
             st = self.hass.states.get(eid)
             item = ProfileItem(
-                entity_id=eid, state="on", brightness=bri_255, color_temp_kelvin=kelvin
+                entity_id=eid,
+                state="on",
+                brightness=bri_255,
+                color_temp_kelvin=kelvin,
+                # keep "ohne Fade" when the light is (re)applied later
+                transition=0.0 if transition == 0 else None,
             )
             if st is not None and not is_available(st):
                 offline_items.append(item)

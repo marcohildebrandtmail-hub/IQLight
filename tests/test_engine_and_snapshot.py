@@ -301,3 +301,21 @@ class TestEngineAndSnapshot(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestExplicitNoFade(unittest.TestCase):
+    def test_explicit_zero_transition_is_sent(self) -> None:
+        """'Ohne Fade' must send transition 0, or Shelly dimmers use their own fade."""
+        hass = FakeHass([FakeState("light.shelly", "off", {})])
+        on = models.ProfileItem(entity_id="light.shelly", state="on", transition=0.0)
+        off = models.ProfileItem(entity_id="light.shelly", state="off", transition=0.0)
+        asyncio.run(engine.apply_item(hass, on, 1.0))
+        asyncio.run(engine.apply_item(hass, off, 1.0))
+        self.assertEqual(hass.services.calls[0][2]["transition"], 0.0)
+        self.assertEqual(hass.services.calls[1][2]["transition"], 0.0)
+
+    def test_zero_default_transition_is_left_out(self) -> None:
+        hass = FakeHass([FakeState("light.shelly", "off", {})])
+        item = models.ProfileItem(entity_id="light.shelly", state="on")
+        asyncio.run(engine.apply_item(hass, item, 0))
+        self.assertNotIn("transition", hass.services.calls[0][2])
