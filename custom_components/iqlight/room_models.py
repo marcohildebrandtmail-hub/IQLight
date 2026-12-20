@@ -47,7 +47,9 @@ MOTION_DOMAINS = ("binary_sensor",)
 WINDOW_DOMAINS = ("binary_sensor", "input_boolean")
 LUX_DOMAINS = ("sensor",)
 
-SWITCH_ACTIONS = ("ignore", "toggle", "instant", "bright", "off", "scene", "restore")
+SWITCH_ACTIONS = (
+    "ignore", "toggle", "instant", "bright", "max_on", "off", "scene", "scene_on", "restore"
+)
 WINDOW_ACTIONS = ("normal", "block_motion", "lights_off", "lights_off_and_block")
 ACTIVATE_ACTIONS = ("keep", "off", "scene", "items")
 MOTION_OFF_ACTIONS = ("off", "scene", "restore", "keep")

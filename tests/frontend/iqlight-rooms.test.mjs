@@ -609,3 +609,33 @@ test("Raum bearbeiten: Leuchten je Modus zuweisen", () => {
   assert.match(mode, /Nur für den Modus „Natürliches Licht“/);
   assert.match(mode, /data-rtm="normal\|switch_targets\|event\.t1\|light\.b"\s+aria-pressed="true"/);
 });
+
+test("button rules recognize relay wrappers and offer dedicated on and off actions", () => {
+  const cat = {
+    lights: [{ entity_id: "light.relay", supported_color_modes: ["onoff"] }],
+    scenes: [{ entity_id: "scene.cool", name: "Kühl hell" }],
+  };
+  const room = {
+    id: "wc", name: "Gäste WC", lights: ["light.relay", "light.spot"],
+    switches: ["event.wall", "event.up", "event.down"],
+    switch_targets: {
+      "event.wall": ["light.relay"], "event.up": ["light.spot"], "event.down": ["light.spot"],
+    },
+  };
+  const rs = {
+    ...emptyRoomSettings(),
+    use_global_switch: false,
+    switch_overrides: {
+      "event.wall": { action: "toggle" },
+      "event.up": { action: "scene_on", scene: "scene.cool" },
+      "event.down": { action: "off" },
+    },
+  };
+  const mode = { id: "normal", room_defaults: {}, rooms: { wc: rs } };
+  const html = renderSingleRoomModeBody(mode, room, cat, new Set(["switch:wc:open"]));
+  assert.match(html, /Relais umschalten/);
+  assert.doesNotMatch(html, /data-mrsw="wc\|event\.wall\|brightness_pct"/);
+  assert.match(html, /data-mrsw="wc\|event\.up\|scene"/);
+  assert.match(html, /Maximal hell einschalten \(100 %\)/);
+  assert.match(html, /value="off" selected>Licht ausschalten/);
+});

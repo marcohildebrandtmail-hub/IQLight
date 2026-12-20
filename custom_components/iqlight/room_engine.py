@@ -364,6 +364,7 @@ class RoomEngine:
             else None
         )
         online_lights: list[str] = []
+        onoff_lights: list[str] = []
         scaled_lights: list[tuple[str, int]] = []
         online_switches: list[str] = []
         offline_items: list[ProfileItem] = []
@@ -373,11 +374,13 @@ class RoomEngine:
 
         for eid in lights:
             st = self.hass.states.get(eid)
+            modes = (getattr(st, "attributes", None) or {}).get("supported_color_modes")
+            onoff = bool(modes) and set(modes) == {"onoff"}
             item = ProfileItem(
                 entity_id=eid,
                 state="on",
-                brightness=bri_255,
-                color_temp_kelvin=kelvin,
+                brightness=None if onoff else bri_255,
+                color_temp_kelvin=None if onoff else kelvin,
                 # keep "ohne Fade" when the light is (re)applied later
                 transition=0.0 if transition == 0 else None,
             )
@@ -387,7 +390,9 @@ class RoomEngine:
                 attrs = getattr(st, "attributes", None) or {}
                 cal = calibrations.get(eid)
                 is_combined = "iqlight_combined_id" in attrs or eid.startswith("light.iqlight_")
-                if (
+                if onoff:
+                    onoff_lights.append(eid)
+                elif (
                     brightness_pct is not None
                     and cal is not None
                     and cal.brightness_scale != 100
@@ -412,6 +417,12 @@ class RoomEngine:
                 if power_switched_on:
                     verify_items.append(item)
 
+        if onoff_lights:
+            err = await self._call("light", service, {"entity_id": onoff_lights})
+            if err:
+                errors.append(err)
+            else:
+                applied += len(onoff_lights)
         if online_lights:
             data: dict[str, Any] = {"entity_id": online_lights, **fade}
             if kelvin is not None:
@@ -1032,7 +1043,22 @@ class RoomEngine:
             self.lights_on(group) and (toggle or self._control(group).switch_on)
             for group in groups
         )
+        if action in ("max_on", "scene_on"):
+            turn_off = False
+        if action == "max_on":
+            bri_pct = 100
         whole_room = switch not in room.switch_targets
+        if action == "scene_on" and (
+            not sw_scene
+            or (
+                not whole_room
+                and not self._scene_fits(
+                    [eid for group in groups for eid in group.lights], sw_scene
+                )
+            )
+        ):
+            self._note(room, "Lichtschalter → keine passende Szene für die zugewiesenen Leuchten")
+            return
         for group in groups:
             state = self._control(group)
             self._cancel_off(state)
@@ -1051,7 +1077,7 @@ class RoomEngine:
                 )
                 self._note(room, f"Lichtschalter → {done or 'nichts hinterlegt'} ({mode.name})")
         elif not (
-            action == "scene"
+            action in ("scene", "scene_on")
             and sw_scene
             and not turn_off
             and await self._input_scene(

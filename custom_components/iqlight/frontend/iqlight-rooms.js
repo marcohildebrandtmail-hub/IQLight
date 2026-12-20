@@ -1,4 +1,4 @@
-/* IQLight 0.24.2 · rooms tab and per-mode room rules · zero dependencies */
+/* IQLight 0.24.3 · rooms tab and per-mode room rules · zero dependencies */
 import {
   LIGHT_KIND_META,
   brightnessToPercent,
@@ -8,8 +8,8 @@ import {
   itemSwatchColor,
   percentToBrightness,
   roomKindMeta,
-} from "./iqlight-utils.js?v=0.24.2";
-import { formatCalibrationBadge } from "./iqlight-combined.js?v=0.24.2";
+} from "./iqlight-utils.js?v=0.24.3";
+import { formatCalibrationBadge } from "./iqlight-combined.js?v=0.24.3";
 
 const ROOM_CAL_KELVINS = [2700, 3500, 4000, 5000, 6500];
 
@@ -115,8 +115,10 @@ export const SWITCH_ACTIONS = [
   ["toggle", "Hell / Aus umschalten (Licht an = aus, Licht aus = hell)"],
   ["instant", "Hell / Aus sofort (wie umschalten, aber 0 Fade)"],
   ["bright", "Immer erst hell (nochmal drücken = aus)"],
+  ["max_on", "Maximal hell einschalten (100 %)"],
   ["off", "Licht ausschalten"],
   ["scene", "Szene schalten (nochmal drücken = aus)"],
+  ["scene_on", "Szene einschalten"],
   ["restore", "Licht des Modus wiederherstellen"],
 ];
 
@@ -2710,7 +2712,7 @@ export function renderSingleRoomModeBody(profile, room, cat, openSubPanels = nul
         ${
           ov.enabled !== false
             ? `<div class="override-fields">
-                ${sceneSelect(`data-mro="${escapeHtml(room.id)}|${escapeHtml(eid)}|scene"`, cat, room, ov.scene, "Szene: wie Raum")}
+                ${sceneSelect(`data-mro="${escapeHtml(room.id)}|${escapeHtml(eid)}|scene"`, cat, room, ov.scene, rs.switch_scene ? "Szene: wie Raum" : "Szene auswählen")}
                 <select title="Aktion bei keiner Bewegung" style="min-width:175px;" data-mro="${escapeHtml(room.id)}|${escapeHtml(eid)}|off_action">
                   <option value="" ${!ov.off_action ? "selected" : ""}>Danach: wie Raum (${escapeHtml(offActionLabel(effOffAction))})</option>
                   ${options(MOTION_OFF_ACTIONS, ov.off_action)}
@@ -2798,6 +2800,18 @@ export function renderSingleRoomModeBody(profile, room, cat, openSubPanels = nul
       pause_minutes: null,
     };
     const effAction = ov.action || b.switch_action;
+    const { selected } = modeTargetSelection(room, rs, "switch_targets", eid);
+    const targets = targetLights(room).filter((id) => !selected || selected.includes(id));
+    const relayOnly = targets.length > 0 && targets.every((id) =>
+      id.startsWith("switch.") || (findEntry(cat, id)?.supported_color_modes || []).join() === "onoff"
+    );
+    const actions = relayOnly ? SWITCH_ACTIONS.map(([key, label]) => [
+      key,
+      ({ toggle: "Relais umschalten", instant: "Relais sofort umschalten",
+        max_on: "Relais einschalten", off: "Relais ausschalten" })[key] || label,
+    ]) : SWITCH_ACTIONS;
+    const actionLabel = actions.find(([key]) => key === b.switch_action)?.[1];
+    const hasBrightness = !relayOnly && ["bright", "toggle", "instant"].includes(effAction);
     return `
       <div class="override-row">
         <label class="check-row" style="margin:0;min-width:170px;">
@@ -2807,22 +2821,22 @@ export function renderSingleRoomModeBody(profile, room, cat, openSubPanels = nul
         ${
           ov.enabled !== false
             ? `<div class="override-fields">
-                <select data-mrsw="${escapeHtml(room.id)}|${escapeHtml(eid)}|action" style="min-width:170px;">
-                  <option value="" ${!ov.action ? "selected" : ""}>Wie Raum (${escapeHtml(switchActionShort(b.switch_action))})</option>
-                  ${options(SWITCH_ACTIONS, ov.action)}
+                <select aria-label="Aktion für ${escapeHtml(nameOf(cat, eid))}" data-mrsw="${escapeHtml(room.id)}|${escapeHtml(eid)}|action" style="min-width:170px;">
+                  <option value="" ${!ov.action ? "selected" : ""}>Wie Raum (${escapeHtml(actionLabel?.split(" (")[0] || b.switch_action)})</option>
+                  ${options(actions, ov.action)}
                 </select>
                 ${
-                  effAction === "scene"
-                    ? sceneSelect(`data-mrsw="${escapeHtml(room.id)}|${escapeHtml(eid)}|scene"`, cat, room, ov.scene, "Szene: wie Raum")
+                  ["scene", "scene_on"].includes(effAction)
+                    ? sceneSelect(`data-mrsw="${escapeHtml(room.id)}|${escapeHtml(eid)}|scene"`, cat, room, ov.scene, rs.switch_scene ? "Szene: wie Raum" : "Szene auswählen")
                     : ""
                 }
                 ${
-                  ["bright", "toggle", "instant"].includes(effAction)
+                  hasBrightness
                     ? `<input type="number" min="1" max="100" step="1" value="${ov.brightness_pct ?? ""}" placeholder="%" title="Eigene Helligkeit %" style="width:74px;" data-mrsw="${escapeHtml(room.id)}|${escapeHtml(eid)}|brightness_pct" />`
                     : ""
                 }
                 ${
-                  ["bright", "toggle", "instant"].includes(effAction)
+                  hasBrightness
                     ? renderSwitchKelvinOverride(room.id, eid, ov.kelvin, b.switch_kelvin)
                     : ""
                 }
@@ -3138,7 +3152,7 @@ export function renderSingleRoomModeBody(profile, room, cat, openSubPanels = nul
                   </div>`
             }
             ${
-              b.switch_action === "scene"
+              ["scene", "scene_on"].includes(b.switch_action)
                 ? `<div class="form-grid compact">
                     <label class="field">Szene für den Lichtschalter
                       ${sceneSelect(`data-mr="${escapeHtml(room.id)}|switch_scene"`, cat, room, rs.switch_scene, "Keine Szene – hell schalten")}

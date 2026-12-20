@@ -1752,6 +1752,36 @@ class LightAssignmentTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(h.hass.services.calls[-1][2]["entity_id"], [self.right])
         self.assertEqual(h.services().count(("scene", "turn_on")), 1)
 
+    async def test_fixed_on_actions_and_relay_use_assigned_targets(self) -> None:
+        h = self.h
+        profile = self.cfg.profiles["normal"]
+        profile.rooms[self.room.id] = room_models.ModeRoomSettings.from_dict({
+            "switch_overrides": {
+                self.one: {"action": "scene_on", "scene": "scene.warm"},
+                self.two: {"action": "max_on", "brightness_pct": 35},
+                self.both: {"action": "off"},
+            },
+        }, profile.room_defaults)
+        h.hass.states.set("scene.warm", "unknown", entity_id=[self.left])
+        h.hass.states.set(self.left, "on")
+        h.engine._control(next(
+            g for g in self.room.control_groups() if self.left in g.lights
+        )).switch_on = True
+        await h.change(self.one, "first-press")
+        self.assertIn(("scene", "turn_on", {"entity_id": "scene.warm"}), h.hass.services.calls)
+
+        await h.change(self.two, "first-press")
+        self.assertEqual(h.hass.services.calls[-1][2]["brightness_pct"], 100)
+        await h.change(self.both, "first-press")
+        self.assert_lit()
+
+        h.hass.states.set(self.right, "off", supported_color_modes=["onoff"])
+        await h.clock.advance(2)
+        await h.change(self.two, "second-press")
+        self.assertEqual(h.hass.services.calls[-1], (
+            "light", "turn_on", {"entity_id": [self.right]}
+        ))
+
     async def test_hue_scene_fits_matching_hue_group_and_blocks_other_group(self) -> None:
         h = self.h
         profile = self.cfg.profiles["normal"]
