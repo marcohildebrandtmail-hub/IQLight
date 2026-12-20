@@ -100,3 +100,20 @@ test("planPhaseValues follows the sun for sun phases", async () => {
   assert.deepEqual(planPhaseValues(sun, 0), { bri: 80, kelvin: 3100 });
   assert.equal(planPhaseValues(sun, 0.5).bri, 90);
 });
+
+test("motion scene list is hidden behind Erweitert and only shows the room's scenes", () => {
+  setDaylightContext(null, null);
+  const room = { id: "bad", name: "Badezimmer", area_id: "bad", lights: ["light.bad"],
+    motion_sensors: ["binary_sensor.bad"], switches: [], windows: [] };
+  const cat = { scenes: [
+    { entity_id: "scene.bad_glanz", name: "Badezimmer Glanz", area_id: "bad" },
+    { entity_id: "scene.ankleide_hell", name: "Ankleide Hell", area_id: "ankleide" },
+  ] };
+  const profile = { id: "x", name: "X", room_defaults: { motion_enabled: true }, rooms: {} };
+  const closed = renderSingleRoomModeBody(profile, room, cat);
+  assert.doesNotMatch(closed, /data-mr="bad\|motion_scene"/);
+  assert.match(closed, /Erweitert: Szene statt Licht an/);
+  const open = renderSingleRoomModeBody(profile, room, cat, new Set(["mscene:bad:open"]));
+  assert.match(open, /Badezimmer Glanz/);
+  assert.doesNotMatch(open, /Ankleide Hell/);
+});

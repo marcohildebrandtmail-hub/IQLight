@@ -144,7 +144,8 @@ class ModelTests(unittest.TestCase):
             "Silvester",
         ):
             self.assertIn(expected, names)
-        self.assertEqual(cfg.seed_version, 3)
+        self.assertEqual(cfg.seed_version, 4)
+        self.assertTrue(cfg.profiles["normal"].room_defaults.motion_daylight)
 
     def test_deleted_starter_mode_stays_deleted(self) -> None:
         cfg = models.Configuration.from_dict(None)

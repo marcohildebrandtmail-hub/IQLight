@@ -1,4 +1,4 @@
-/* IQLight 0.18.1 · rooms tab and per-mode room rules · zero dependencies */
+/* IQLight 0.18.2 · rooms tab and per-mode room rules · zero dependencies */
 import {
   LIGHT_KIND_META,
   brightnessToPercent,
@@ -8,8 +8,8 @@ import {
   itemSwatchColor,
   percentToBrightness,
   roomKindMeta,
-} from "./iqlight-utils.js?v=0.18.1";
-import { formatCalibrationBadge } from "./iqlight-combined.js?v=0.18.1";
+} from "./iqlight-utils.js?v=0.18.2";
+import { formatCalibrationBadge } from "./iqlight-combined.js?v=0.18.2";
 
 const ROOM_CAL_KELVINS = [2700, 3500, 4000, 5000, 6500];
 
@@ -642,18 +642,21 @@ function slotOptionsScenes(catalog, room) {
 }
 
 function sceneSelect(attr, catalog, room, value, emptyLabel) {
-  const scenes = slotOptionsScenes(catalog, room);
+  // Only the room's own scenes (area or Hue room); all scenes only if none match.
+  const all = slotOptionsScenes(catalog, room);
+  const own = all.filter((s) => s._match);
+  const scenes = own.length ? own : all;
   return `<select ${attr}>
     <option value="">${escapeHtml(emptyLabel)}</option>
     ${scenes
       .map(
         (s) =>
-          `<option value="${escapeHtml(s.entity_id)}" ${value === s.entity_id ? "selected" : ""}>${s._match ? "★ " : ""}${escapeHtml(s.name)}</option>`
+          `<option value="${escapeHtml(s.entity_id)}" ${value === s.entity_id ? "selected" : ""}>${escapeHtml(s.name)}</option>`
       )
       .join("")}
     ${
       value && !scenes.some((s) => s.entity_id === value)
-        ? `<option value="${escapeHtml(value)}" selected>${escapeHtml(value)}</option>`
+        ? `<option value="${escapeHtml(value)}" selected>${escapeHtml(all.find((s) => s.entity_id === value)?.name || value)}</option>`
         : ""
     }
   </select>`;
@@ -2691,11 +2694,12 @@ export function renderSingleRoomModeBody(profile, room, cat, openSubPanels = nul
                   }
                   <div class="form-grid compact">
                     ${
-                      b.motion_daylight
-                        ? ""
-                        : `<label class="field">Bei Bewegung
-                            ${sceneSelect(`data-mr="${escapeHtml(room.id)}|motion_scene"`, cat, room, rs.motion_scene, "Lichter einfach einschalten")}
+                      !b.motion_daylight &&
+                      (rs.motion_scene || isSubPanelOpen(openSubPanels, `mscene:${room.id}`, false))
+                        ? `<label class="field">Szene bei Bewegung (statt Licht an)
+                            ${sceneSelect(`data-mr="${escapeHtml(room.id)}|motion_scene"`, cat, room, rs.motion_scene, "Keine – einfach Licht an")}
                           </label>`
+                        : ""
                     }
                     ${
                       !gMotion
@@ -2725,6 +2729,13 @@ export function renderSingleRoomModeBody(profile, room, cat, openSubPanels = nul
                     }
                   </div>
                   ${b.motion_daylight ? renderRoomDaylight(room, rs, cat, openSubPanels) : ""}
+                  ${
+                    !b.motion_daylight &&
+                    !rs.motion_scene &&
+                    !isSubPanelOpen(openSubPanels, `mscene:${room.id}`, false)
+                      ? `<button type="button" class="btn btn-sm" style="margin-top:6px;" data-subpanel="mscene:${escapeHtml(room.id)}" data-default-open="0"><ha-icon icon="mdi:palette-outline"></ha-icon> Erweitert: Szene statt Licht an</button>`
+                      : ""
+                  }
                   ${renderMotionTimeWindow(room, rs, defaults, gMotion)}
                   ${motionOverridesHtml}`
                 : gMotion
