@@ -105,8 +105,10 @@ const PANEL_CSS = `
 .tabs,
 .section,
 .room-card {
-  scroll-margin-top: 12px;
+  scroll-margin-top: 72px;
 }
+.room-rules-slot { grid-column: 1 / -1; }
+.room-rules-slot > .section { margin-bottom: 0; }
 .tabs {
   display: flex;
   gap: 6px;
@@ -1608,6 +1610,12 @@ class IQLightPanel extends HTMLElement {
       return;
     }
 
+    const keepSelector = this._keepInPlace || null;
+    this._keepInPlace = null;
+    const keepTop = keepSelector
+      ? (this.shadowRoot.querySelector(keepSelector)?.getBoundingClientRect().top ?? null)
+      : null;
+
     const enabled = st.enabled !== false;
     const rooms = st.rooms || [];
     const activeRoomCount = rooms.filter((rm) => Boolean(st.room_status?.[rm.id]?.room_switch)).length;
@@ -1711,7 +1719,33 @@ class IQLightPanel extends HTMLElement {
     `;
 
     this._bindEvents();
+    this._applyKeepInPlace(keepSelector, keepTop);
     this._applyPendingScroll();
+  }
+
+  // Nearest scrolling ancestor, crossing shadow roots (HA nests the panel).
+  _scrollParent(el) {
+    let node = el;
+    while (node) {
+      node = node.parentElement || node.getRootNode()?.host || null;
+      if (!node || node === document.documentElement) break;
+      const style = getComputedStyle(node);
+      if (/(auto|scroll)/.test(style.overflowY) && node.scrollHeight > node.clientHeight) {
+        return node;
+      }
+    }
+    return document.scrollingElement || document.documentElement;
+  }
+
+  // Keep one element at the same screen position across a full re-render, so
+  // content opening or closing above it does not make the page jump.
+  _applyKeepInPlace(selector, oldTop) {
+    if (!selector || oldTop == null) return;
+    const el = this.shadowRoot.querySelector(selector);
+    if (!el) return;
+    const delta = el.getBoundingClientRect().top - oldTop;
+    if (Math.abs(delta) < 1) return;
+    this._scrollParent(el).scrollTop += delta;
   }
 
   // The panel is re-rendered from scratch, so the browser keeps the old scroll

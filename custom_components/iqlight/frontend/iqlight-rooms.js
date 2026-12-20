@@ -639,7 +639,6 @@ export function renderRoomsTab(panel) {
   const unusedAreas = (cat.areas || []).filter((a) => !rooms.some((r) => r.area_id === a.area_id));
 
   return `
-    ${rulesDrawer}
     ${editor}
     ${globalCard}
     <div class="section" id="rooms-list">
@@ -730,7 +729,7 @@ export function renderRoomsTab(panel) {
               }
               <button class="btn btn-sm btn-danger" data-room-del="${escapeHtml(room.id)}"><ha-icon icon="mdi:delete-outline"></ha-icon></button>
             </div>
-          </div>`;
+          </div>${room.id === panel._roomRulesId ? `<div class="room-rules-slot">${rulesDrawer}</div>` : ""}`;
         })
         .join("")}
     </div>
@@ -1034,7 +1033,9 @@ export function bindRoomsTab(panel) {
       panel._roomRulesModeId = prof.id;
       panel._roomRulesDraft = JSON.parse(JSON.stringify(prof));
       panel._roomRulesDirty = false;
-      panel._scrollTo = "#room-rules";
+      panel._rrCopy = null;
+      // The rules open right below the card; keep the card where the finger was.
+      panel._keepInPlace = roomCardSelector(rid);
       panel._render();
     })
   );
