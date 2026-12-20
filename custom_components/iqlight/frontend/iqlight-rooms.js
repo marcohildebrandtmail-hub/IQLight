@@ -1,4 +1,4 @@
-/* IQLight 0.25.0 · rooms tab and per-mode room rules · zero dependencies */
+/* IQLight 0.26.0 · rooms tab and per-mode room rules · zero dependencies */
 import {
   LIGHT_KIND_META,
   brightnessToPercent,
@@ -8,8 +8,8 @@ import {
   itemSwatchColor,
   percentToBrightness,
   roomKindMeta,
-} from "./iqlight-utils.js?v=0.25.0";
-import { formatCalibrationBadge } from "./iqlight-combined.js?v=0.25.0";
+} from "./iqlight-utils.js?v=0.26.0";
+import { formatCalibrationBadge } from "./iqlight-combined.js?v=0.26.0";
 
 const ROOM_CAL_KELVINS = [2700, 3500, 4000, 5000, 6500];
 
@@ -129,6 +129,7 @@ export const WINDOW_ACTIONS = [
   ["block_motion", "Bewegungsmelder ignorieren"],
   ["lights_off", "Licht ausschalten"],
   ["lights_off_and_block", "Licht aus & Bewegung sperren"],
+  ["light_on", "Beim Öffnen Licht an (wie Bewegung)"],
 ];
 
 export const ACTIVATE_ACTIONS = [
@@ -246,6 +247,7 @@ export const DEFAULT_BEHAVIOR = {
   switch_pause_minutes: 10,
   switch_kelvin: null,
   window_action: "normal",
+  window_delay_seconds: 0,
 };
 
 const CATEGORY_FIELDS = {
@@ -262,7 +264,7 @@ const CATEGORY_FIELDS = {
   ],
   use_global_brightness: ["motion_lux_sensor", "motion_max_lux", "motion_only_when_dark"],
   use_global_switch: ["switch_action", "switch_brightness_pct", "switch_pause_minutes", "switch_kelvin"],
-  use_global_window: ["window_action"],
+  use_global_window: ["window_action", "window_delay_seconds"],
 };
 
 function categoryFlag(rs, flag) {
@@ -296,6 +298,7 @@ export function effectiveRoomBehavior(defaults, rs) {
     switch_pause_minutes: gSwitch ? d.switch_pause_minutes : b.switch_pause_minutes,
     switch_kelvin: gSwitch ? d.switch_kelvin : b.switch_kelvin,
     window_action: gWindow ? d.window_action : b.window_action,
+    window_delay_seconds: Number((gWindow ? d.window_delay_seconds : b.window_delay_seconds) || 0),
   };
 }
 
@@ -854,7 +857,9 @@ export function hasActiveSwitchOverride(ov) {
 }
 
 export function hasActiveWindowOverride(ov) {
-  return Boolean(ov && typeof ov === "object" && ov.action);
+  return Boolean(
+    ov && typeof ov === "object" && (ov.action || ov.scene || (ov.delay_seconds ?? null) !== null)
+  );
 }
 
 function isSubPanelOpen(openSubPanels, key, defaultOpen = false) {
@@ -2511,6 +2516,97 @@ function globalDeviceHint(label, devices, cat) {
   return `<div class="item-meta" style="margin-top:8px;">${escapeHtml(label)}: ${names}</div>${more}`;
 }
 
+export const VARIANT_LIGHT_MODES = [
+  ["normal", "Wie normal (Tagesverlauf / Licht an)"],
+  ["scene", "Szene"],
+  ["color", "Farbe & Helligkeit"],
+];
+
+function rgbToHex(rgb) {
+  if (!Array.isArray(rgb) || rgb.length !== 3) return "#ff0000";
+  return `#${rgb.map((v) => Number(v).toString(16).padStart(2, "0")).join("")}`;
+}
+
+/** Zustandsvarianten: special motion behaviour while conditions hold (e.g. "Im Bett"). */
+export function renderVariants(room, rs, cat, openSubPanels = null) {
+  const variants = Array.isArray(rs.variants) ? rs.variants : [];
+  const key = `variants:${room.id}`;
+  const isOpen = isSubPanelOpen(openSubPanels, key, variants.length > 0);
+  const rid = escapeHtml(room.id);
+  const lights = targetLights(room);
+  const condOptions = (cat.condition_entities || [])
+    .map((e) => `<option value="${escapeHtml(e.entity_id)}">${escapeHtml(e.name)} (${escapeHtml(e.state)})</option>`)
+    .join("");
+  const body = variants
+    .map((v, i) => {
+      const ref = `${rid}|${i}`;
+      const conds = (v.conditions || [])
+        .map(
+          (c, j) => `<div class="override-row">
+            <div class="override-fields">
+              <input type="text" list="iq-cond-${rid}" placeholder="Entität, z. B. input_boolean.im_bett" value="${escapeHtml(c.entity_id || "")}" data-mrv-cond="${ref}|${j}|entity_id" style="min-width:220px;" />
+              <span>=</span>
+              <input type="text" placeholder="on" value="${escapeHtml(c.state ?? "on")}" data-mrv-cond="${ref}|${j}|state" style="max-width:150px;" title="Zustand, mehrere mit Komma (z. B. armed_night, armed_away)" />
+              <button type="button" class="btn btn-sm" data-mrv-cdel="${ref}|${j}" title="Bedingung entfernen"><ha-icon icon="mdi:close"></ha-icon></button>
+            </div>
+          </div>`
+        )
+        .join("");
+      const mode = v.light_mode || "normal";
+      return `<div class="room-box variant-box" style="margin-top:8px;">
+        <div class="override-fields" style="align-items:center;">
+          <label class="check-row"><input type="checkbox" data-mrv="${ref}|enabled" ${v.enabled !== false ? "checked" : ""} /></label>
+          <input type="text" value="${escapeHtml(v.name || "Variante")}" data-mrv="${ref}|name" style="min-width:160px;font-weight:600;" />
+          <button type="button" class="btn btn-sm" data-mrv-del="${ref}" style="margin-left:auto;"><ha-icon icon="mdi:delete-outline"></ha-icon> Entfernen</button>
+        </div>
+        <div class="item-meta" style="margin-top:6px;">Gilt, wenn
+          <select data-mrv="${ref}|match">
+            <option value="any" ${v.match !== "all" ? "selected" : ""}>eine Bedingung (ODER)</option>
+            <option value="all" ${v.match === "all" ? "selected" : ""}>alle Bedingungen (UND)</option>
+          </select> zutrifft:</div>
+        ${conds || `<div class="item-meta">Noch keine Bedingung – die Variante ist inaktiv.</div>`}
+        <button type="button" class="btn btn-sm" data-mrv-cadd="${ref}" style="margin-top:4px;"><ha-icon icon="mdi:plus"></ha-icon> Bedingung</button>
+        <div class="item-meta" style="margin-top:8px;">Bewegung schaltet dann:</div>
+        <div class="chips">
+          <button type="button" class="target-choice" data-mrv-light="${ref}|" aria-pressed="${!(v.lights || []).length}">
+            <ha-icon icon="mdi:lightbulb-group-outline"></ha-icon> Wie normal
+          </button>
+          ${lights.map((eid) => `<button type="button" class="target-choice" data-mrv-light="${ref}|${escapeHtml(eid)}"
+              aria-pressed="${(v.lights || []).includes(eid)}" title="${escapeHtml(eid)}">
+              <ha-icon icon="mdi:check"></ha-icon><ha-icon icon="mdi:plus"></ha-icon> ${escapeHtml(nameOf(cat, eid))}
+            </button>`).join("")}
+        </div>
+        <div class="form-grid compact" style="margin-top:8px;">
+          <label class="field">Licht
+            <select data-mrv="${ref}|light_mode">${options(VARIANT_LIGHT_MODES, mode)}</select>
+          </label>
+          ${mode === "scene" ? `<label class="field">Szene ${sceneSelect(`data-mrv="${ref}|scene"`, cat, room, v.scene, "Szene wählen…")}</label>` : ""}
+          ${mode === "color" ? `<label class="field">Farbe <input type="color" value="${rgbToHex(v.rgb_color)}" data-mrv="${ref}|rgb_color" /></label>
+            <label class="field">Helligkeit (%) <input type="number" min="1" max="100" value="${v.brightness_pct ?? 10}" data-mrv="${ref}|brightness_pct" /></label>` : ""}
+          <label class="field">Aus nach … Sekunden ohne Bewegung (leer = normal, 0 = sofort)
+            <input type="number" min="0" max="43200" step="1" value="${v.off_seconds ?? ""}" data-mrv="${ref}|off_seconds" />
+          </label>
+          <label class="field">Nur von (optional) <input type="time" value="${escapeHtml(v.motion_time_from || "")}" data-mrv="${ref}|motion_time_from" /></label>
+          <label class="field">bis <input type="time" value="${escapeHtml(v.motion_time_to || "")}" data-mrv="${ref}|motion_time_to" /></label>
+        </div>
+      </div>`;
+    })
+    .join("");
+  return `<div class="sub-card">
+    <button type="button" class="subpanel-toggle" data-subpanel="${escapeHtml(key)}" data-default-open="${variants.length ? "1" : "0"}">
+      <span><ha-icon icon="mdi:state-machine" style="--mdc-icon-size:17px;"></ha-icon> <strong>Zustandsvarianten</strong> · Sonderfälle wie „Im Bett“</span>
+      ${variants.length ? `<span class="badge badge-info">${variants.length}</span>` : ""}
+      <span style="margin-left:auto;">${isOpen ? "▴" : "▾"}</span>
+    </button>
+    ${isOpen
+      ? `<p class="item-meta">Solange die Bedingungen einer Variante zutreffen (z. B. Schalter „Im Bett“ an oder Alarm „Nacht scharf“), reagiert die Bewegung hier anders. Sonst gilt das normale Verhalten (Global oder Eigene). Die erste zutreffende Variante gewinnt.</p>
+        <datalist id="iq-cond-${rid}">${condOptions}</datalist>
+        ${body}
+        <button type="button" class="btn btn-sm" data-mrv-add="${rid}" style="margin-top:8px;"><ha-icon icon="mdi:plus"></ha-icon> Variante hinzufügen</button>`
+      : ""}
+  </div>`;
+}
+
 function renderMotionTimeWindow(room, rs, defaults, gMotion) {
   const rid = escapeHtml(room.id);
   const hasGlobal = gMotion && defaults.motion_time_from && defaults.motion_time_to;
@@ -2695,6 +2791,9 @@ export function renderGlobalDefaultsForm(d, cat, rooms = []) {
       <div class="form-grid compact">
         <label class="field">Fenster / Tür offen
           <select data-rb="default|window_action">${options(WINDOW_ACTIONS, d.window_action)}</select>
+        </label>
+        <label class="field">Verzögerung (Sekunden, 0 = sofort)
+          <input type="number" min="0" max="3600" step="1" value="${Number(d.window_delay_seconds || 0)}" data-rb="default|window_delay_seconds" />
         </label>
       </div>
     </div>`;
@@ -3017,7 +3116,7 @@ export function renderSingleRoomModeBody(profile, room, cat, openSubPanels = nul
   let windowOverridesHtml = "";
   if (gWindow) {
     windowOverridesHtml = globalDeviceHint("Kontakt", windows, cat);
-  } else if (windows.length === 1 && activeWinOvs.length === 0) {
+  } else if (windows.length === 1 && activeWinOvs.length === 0 && b.window_action !== "light_on") {
     windowOverridesHtml = `<div class="item-meta" style="margin-top:8px;">Kontakt: <b>${escapeHtml(nameOf(cat, windows[0]))}</b></div>`;
   } else if (windows.length >= 1) {
     const key = `window:${room.id}`;
@@ -3042,6 +3141,14 @@ export function renderSingleRoomModeBody(profile, room, cat, openSubPanels = nul
                         <option value="" ${!ov.action ? "selected" : ""}>Wie Raum (${escapeHtml(windowActionLabel(b.window_action))})</option>
                         ${options(WINDOW_ACTIONS, ov.action)}
                       </select>
+                      <input type="number" min="0" max="3600" step="1" style="max-width:150px;"
+                        placeholder="Verzögerung: ${Number(b.window_delay_seconds || 0)} s" title="Verzögerung in Sekunden (leer = wie Raum)"
+                        value="${ov.delay_seconds ?? ""}" data-mrw="${escapeHtml(room.id)}|${escapeHtml(eid)}|delay_seconds" />
+                      ${
+                        (ov.action || b.window_action) === "light_on"
+                          ? sceneSelect(`data-mrw="${escapeHtml(room.id)}|${escapeHtml(eid)}|scene"`, cat, room, ov.scene, "Licht wie bei Bewegung")
+                          : ""
+                      }
                     </div>
                   </div>`;
               })
@@ -3184,6 +3291,8 @@ export function renderSingleRoomModeBody(profile, room, cat, openSubPanels = nul
           </div>`
     }
 
+    ${motionSensors.length > 0 ? renderVariants(room, rs, cat, openSubPanels) : ""}
+
     ${
       motionSensors.length > 0 && b.motion_enabled
         ? `<div class="sub-card">
@@ -3307,10 +3416,13 @@ export function renderSingleRoomModeBody(profile, room, cat, openSubPanels = nul
             </div>
             ${
               gWindow
-                ? `<div class="global-hint"><span><b>Global</b>: ${escapeHtml(windowActionLabel(defaults.window_action))}</span></div>`
+                ? `<div class="global-hint"><span><b>Global</b>: ${escapeHtml(windowActionLabel(defaults.window_action))}${Number(defaults.window_delay_seconds) > 0 ? ` (nach ${Number(defaults.window_delay_seconds)} s)` : ""}</span></div>`
                 : `<div class="form-grid compact" style="margin-bottom:8px;">
                     <label class="field">Fenster / Tür offen
                       <select data-rb="${escapeHtml(room.id)}|window_action">${options(WINDOW_ACTIONS, b.window_action)}</select>
+                    </label>
+                    <label class="field">Verzögerung (Sekunden, 0 = sofort)
+                      <input type="number" min="0" max="3600" step="1" value="${Number(b.window_delay_seconds || 0)}" data-rb="${escapeHtml(room.id)}|window_delay_seconds" />
                     </label>
                   </div>`
             }
@@ -3703,6 +3815,7 @@ function bindSingleRoomModeEvents(panel, p, { onDirty = null, root = null } = {}
     "motion_daylight",
     "motion_off_action",
     "motion_dim_before_off",
+    "window_action",
     "switch_action",
     "motion_only_when_dark",
     "motion_lux_sensor",
@@ -3868,6 +3981,89 @@ function bindSingleRoomModeEvents(panel, p, { onDirty = null, root = null } = {}
       panel._render();
     })
   );
+  const variantAt = (ref) => {
+    const [rid, idx] = ref.split("|");
+    const rs = settingsFor(rid);
+    rs.variants = Array.isArray(rs.variants) ? rs.variants : [];
+    return { rs, rid, list: rs.variants, v: rs.variants[Number(idx)], idx: Number(idx) };
+  };
+  r.querySelectorAll("[data-mrv-add]").forEach((el) =>
+    el.addEventListener("click", () => {
+      const rs = settingsFor(el.dataset.mrvAdd);
+      rs.variants = [
+        ...(Array.isArray(rs.variants) ? rs.variants : []),
+        { name: "Im Bett", match: "any", conditions: [{ entity_id: "", state: "on" }], lights: [],
+          light_mode: "color", rgb_color: [255, 0, 0], brightness_pct: 10, off_seconds: 0, enabled: true },
+      ];
+      markDirty();
+      panel._render();
+    })
+  );
+  r.querySelectorAll("[data-mrv-del]").forEach((el) =>
+    el.addEventListener("click", () => {
+      const { list, idx } = variantAt(el.dataset.mrvDel);
+      list.splice(idx, 1);
+      markDirty();
+      panel._render();
+    })
+  );
+  r.querySelectorAll("[data-mrv-cadd]").forEach((el) =>
+    el.addEventListener("click", () => {
+      const { v } = variantAt(el.dataset.mrvCadd);
+      if (!v) return;
+      v.conditions = [...(v.conditions || []), { entity_id: "", state: "on" }];
+      markDirty();
+      panel._render();
+    })
+  );
+  r.querySelectorAll("[data-mrv-cdel]").forEach((el) =>
+    el.addEventListener("click", () => {
+      const parts = el.dataset.mrvCdel.split("|");
+      const { v } = variantAt(`${parts[0]}|${parts[1]}`);
+      if (!v) return;
+      v.conditions = (v.conditions || []).filter((_, j) => j !== Number(parts[2]));
+      markDirty();
+      panel._render();
+    })
+  );
+  r.querySelectorAll("[data-mrv-cond]").forEach((el) =>
+    el.addEventListener("change", () => {
+      const [rid, idx, j, field] = el.dataset.mrvCond.split("|");
+      const { v } = variantAt(`${rid}|${idx}`);
+      const cond = v?.conditions?.[Number(j)];
+      if (!cond) return;
+      cond[field] = el.value.trim();
+      markDirty();
+    })
+  );
+  r.querySelectorAll("[data-mrv-light]").forEach((el) =>
+    el.addEventListener("click", () => {
+      const [rid, idx, eid] = el.dataset.mrvLight.split("|");
+      const { v } = variantAt(`${rid}|${idx}`);
+      if (!v) return;
+      const set = new Set(v.lights || []);
+      if (!eid) set.clear();
+      else if (set.has(eid)) set.delete(eid);
+      else set.add(eid);
+      v.lights = [...set];
+      markDirty();
+      panel._render();
+    })
+  );
+  r.querySelectorAll("[data-mrv]").forEach((el) =>
+    el.addEventListener("change", () => {
+      const [rid, idx, field] = el.dataset.mrv.split("|");
+      const { v } = variantAt(`${rid}|${idx}`);
+      if (!v) return;
+      if (field === "enabled") v.enabled = el.checked;
+      else if (field === "rgb_color") v.rgb_color = hexToRgb(el.value);
+      else if (field === "brightness_pct") v.brightness_pct = el.value === "" ? null : Number(el.value);
+      else if (field === "off_seconds") v.off_seconds = el.value === "" ? null : Number(el.value);
+      else v[field] = el.value || null;
+      markDirty();
+      if (field === "light_mode") panel._render();
+    })
+  );
   r.querySelectorAll("[data-mro-reset]").forEach((el) =>
     el.addEventListener("click", () => {
       const [rid, eid] = el.dataset.mroReset.split("|");
@@ -4005,9 +4201,12 @@ function bindSingleRoomModeEvents(panel, p, { onDirty = null, root = null } = {}
       const [rid, eid, field] = el.dataset.mrw.split("|");
       const rs = settingsFor(rid);
       rs.window_overrides = rs.window_overrides || {};
-      rs.window_overrides[eid] = { action: el.value || null };
-      if (field === "action" && !el.value) delete rs.window_overrides[eid];
+      const ov = { action: null, scene: null, delay_seconds: null, ...(rs.window_overrides[eid] || {}) };
+      ov[field] = field === "delay_seconds" ? (el.value === "" ? null : Number(el.value)) : el.value || null;
+      if (!ov.action && !ov.scene && ov.delay_seconds == null) delete rs.window_overrides[eid];
+      else rs.window_overrides[eid] = ov;
       markDirty();
+      if (field === "action") panel._render();
     })
   );
   r.querySelectorAll("[data-mri]").forEach((el) => {

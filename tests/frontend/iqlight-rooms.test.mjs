@@ -20,6 +20,7 @@ import {
   renderModeTargets,
   renderTargets,
   renderRoomAutomations,
+  renderVariants,
   renderSingleRoomModeBody,
   slotOptions,
 } from "../../custom_components/iqlight/frontend/iqlight-rooms.js";
@@ -691,4 +692,54 @@ test("Sonder-Automatisierungen je Raum und Modus", () => {
   assert.match(html, /data-ra="automation.wandregal\|normal"\s+aria-pressed="false"/);
   assert.match(html, /an in: Party/);
   assert.doesNotMatch(html, /<option value="automation.wandregal">/);
+});
+
+test("Tür/Fenster auf → Licht an mit optionaler Szene", () => {
+  const room = { id: "flur", name: "Flur", lights: ["light.a"], windows: ["binary_sensor.tuer"], motion_sensors: [], switches: [] };
+  const profile = {
+    id: "normal",
+    room_defaults: {},
+    rooms: { flur: { use_global_window: false, behavior: { window_action: "light_on" }, window_overrides: {} } },
+  };
+  const html = renderSingleRoomModeBody(profile, room, { scenes: [{ entity_id: "scene.flur_hell", name: "Hell" }] }, new Set(["window:flur:open"]));
+  assert.match(html, /value="light_on"/);
+  assert.match(html, /data-mrw="flur\|binary_sensor.tuer\|scene"/);
+  assert.equal(hasActiveWindowOverride({ action: null, scene: "scene.x" }), true);
+});
+
+test("Fenster/Tür: Verzögerung im Raum und je Kontakt", () => {
+  const room = { id: "flur", name: "Flur", lights: ["light.a"], windows: ["binary_sensor.tuer", "binary_sensor.fenster"], motion_sensors: [], switches: [] };
+  const profile = {
+    id: "normal",
+    room_defaults: {},
+    rooms: { flur: { use_global_window: false, behavior: { window_action: "lights_off", window_delay_seconds: 20 },
+      window_overrides: { "binary_sensor.tuer": { delay_seconds: 5 } } } },
+  };
+  const html = renderSingleRoomModeBody(profile, room, {}, new Set(["window:flur:open"]));
+  assert.match(html, /value="20" data-rb="flur\|window_delay_seconds"/);
+  assert.match(html, /value="5" data-mrw="flur\|binary_sensor.tuer\|delay_seconds"/);
+  assert.equal(effectiveRoomBehavior({ window_delay_seconds: 7 }, {}).window_delay_seconds, 7);
+  assert.equal(hasActiveWindowOverride({ delay_seconds: 0 }), true);
+  assert.equal(hasActiveWindowOverride({ delay_seconds: null }), false);
+});
+
+test("Zustandsvarianten im Modus-Raum", () => {
+  const room = { id: "schlafen", name: "Schlafzimmer", lights: ["light.bett", "light.bett_rechts"], motion_sensors: ["binary_sensor.bett"], switches: [] };
+  const none = renderVariants(room, {}, {});
+  assert.match(none, /Zustandsvarianten/);
+  assert.doesNotMatch(none, /data-mrv-add/); // closed while empty
+  const rs = { variants: [{
+    name: "Im Bett", match: "any",
+    conditions: [{ entity_id: "input_boolean.im_bett", state: "on" }, { entity_id: "alarm_control_panel.iqalarm", state: "armed_night" }],
+    lights: ["light.bett_rechts"], light_mode: "color", rgb_color: [255, 0, 0], brightness_pct: 10, off_seconds: 0,
+  }] };
+  const html = renderVariants(room, rs, { condition_entities: [{ entity_id: "input_boolean.im_bett", name: "Im Bett", state: "off" }] });
+  assert.match(html, /value="Im Bett" data-mrv="schlafen\|0\|name"/);
+  assert.match(html, /value="alarm_control_panel.iqalarm" data-mrv-cond="schlafen\|0\|1\|entity_id"/);
+  assert.match(html, /data-mrv-light="schlafen\|0\|light.bett_rechts"\s+aria-pressed="true"/);
+  assert.match(html, /type="color" value="#ff0000"/);
+  assert.match(html, /value="0" data-mrv="schlafen\|0\|off_seconds"/);
+  assert.match(html, /<datalist id="iq-cond-schlafen"><option value="input_boolean.im_bett">/);
+  const body = renderSingleRoomModeBody({ id: "normal", room_defaults: {}, rooms: { schlafen: rs } }, room, {}, null);
+  assert.match(body, /Zustandsvarianten/);
 });

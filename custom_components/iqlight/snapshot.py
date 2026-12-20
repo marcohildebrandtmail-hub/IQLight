@@ -335,6 +335,19 @@ def _iter_devices(dev_reg: dr.DeviceRegistry | None) -> list[dict[str, Any]]:
     return out
 
 
+# Entities offered as conditions of Zustandsvarianten (state is compared as text).
+_CONDITION_DOMAINS = (
+    "input_boolean",
+    "switch",
+    "binary_sensor",
+    "alarm_control_panel",
+    "input_select",
+    "select",
+    "person",
+    "media_player",
+)
+
+
 def build_catalog(
     hass: HomeAssistant,
     *,
@@ -366,6 +379,7 @@ def build_catalog(
     buttons: list[dict[str, Any]] = []
     lux: list[dict[str, Any]] = []
     automations: list[dict[str, Any]] = []
+    conditions: list[dict[str, Any]] = []
 
     integration_name = _integration_namer(hass)
 
@@ -453,6 +467,9 @@ def build_catalog(
             automations.append(
                 {"entity_id": eid, "name": fn, "state": st.state, "area_id": area_id}
             )
+
+        if dom in _CONDITION_DOMAINS:
+            conditions.append({"entity_id": eid, "name": fn, "state": st.state})
 
         # Room building blocks (an entity may appear in several lists).
         device_class = str(st.attributes.get("device_class") or "")
@@ -547,6 +564,7 @@ def build_catalog(
         "buttons": buttons,
         "lux": lux,
         "automations": automations,
+        "condition_entities": conditions,
         "combined_candidates": detect_combined_candidates(hass, combined_lights),
     }
 

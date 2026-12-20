@@ -797,6 +797,194 @@ class EngineTests(unittest.TestCase):
 
         run(go())
 
+    def test_door_open_turns_light_on_like_motion(self) -> None:
+        cfg, room = _config_with_room()
+        d = cfg.profiles["normal"].room_defaults
+        d.motion_daylight = False
+        d.motion_off_minutes = 5
+        d.window_action = "light_on"
+        h = Harness(cfg)
+
+        async def go():
+            await h.change("binary_sensor.kueche_fenster", "on")
+            self.assertEqual(h.hass.states.get("light.kueche").state, "on")
+            self.assertIn("Tür/Fenster auf", h.engine.room_status(room)["last_event"])
+            # Door stays open: light still goes off after the normal delay.
+            await h.clock.advance(5 * 60 + 1)
+            self.assertEqual(h.hass.states.get("light.kueche").state, "off")
+
+            # Outside the time window the door does nothing.
+            d.motion_time_from, d.motion_time_to = "08:00", "09:00"
+            h.engine._now_hm = lambda: "21:00"
+            await h.change("binary_sensor.kueche_fenster", "off")
+            await h.change("binary_sensor.kueche_fenster", "on")
+            self.assertEqual(h.hass.states.get("light.kueche").state, "off")
+
+        run(go())
+
+    def test_door_override_scene(self) -> None:
+        cfg, room = _config_with_room()
+        prof = cfg.profiles["normal"]
+        prof.room_defaults.motion_daylight = False
+        settings = room_models.ModeRoomSettings.from_dict(
+            {
+                "use_global_window": False,
+                "window_overrides": {
+                    "binary_sensor.kueche_fenster": {"action": "light_on", "scene": "scene.tuer"}
+                },
+            },
+            prof.room_defaults,
+        )
+        prof.rooms[room.id] = settings
+        self.assertEqual(
+            settings.window_overrides["binary_sensor.kueche_fenster"].scene, "scene.tuer"
+        )
+        h = Harness(cfg)
+
+        async def go():
+            await h.change("binary_sensor.kueche_fenster", "on")
+            self.assertIn(("scene", "turn_on"), h.services())
+
+        run(go())
+
+    def test_window_delay(self) -> None:
+        cfg, room = _config_with_room()
+        d = cfg.profiles["normal"].room_defaults
+        d.motion_daylight = False
+        d.window_action = "lights_off"
+        d.window_delay_seconds = 30
+        h = Harness(cfg)
+
+        async def go():
+            h.hass.states.set("light.kueche", "on")
+            await h.change("binary_sensor.kueche_fenster", "on")
+            self.assertEqual(h.hass.states.get("light.kueche").state, "on")
+            # Closed again within the delay: nothing happens.
+            await h.change("binary_sensor.kueche_fenster", "off")
+            await h.clock.advance(31)
+            self.assertEqual(h.hass.states.get("light.kueche").state, "on")
+            # Stays open: acts after the delay.
+            await h.change("binary_sensor.kueche_fenster", "on")
+            await h.clock.advance(31)
+            self.assertEqual(h.hass.states.get("light.kueche").state, "off")
+
+        run(go())
+
+    def test_window_delay_blocks_motion_only_after_delay(self) -> None:
+        cfg, room = _config_with_room()
+        d = cfg.profiles["normal"].room_defaults
+        d.motion_daylight = False
+        d.window_action = "block_motion"
+        settings = room_models.ModeRoomSettings.from_dict(
+            {
+                "use_global_window": False,
+                "behavior": {"window_action": "block_motion"},
+                "window_overrides": {"binary_sensor.kueche_fenster": {"delay_seconds": 60}},
+            },
+            d,
+        )
+        cfg.profiles["normal"].rooms[room.id] = settings
+        h = Harness(cfg)
+
+        async def go():
+            await h.change("binary_sensor.kueche_fenster", "on")
+            self.assertEqual(h.engine.blocking_windows_open(room), [])
+            await h.clock.advance(61)
+            self.assertEqual(h.engine.blocking_windows_open(room), ["binary_sensor.kueche_fenster"])
+
+        run(go())
+
+    def test_variant_im_bett(self) -> None:
+        """Zustandsvariante: in bed motion only switches one light red at 10 % and off at once."""
+        cfg, room = _config_with_room()
+        prof = cfg.profiles["normal"]
+        prof.room_defaults.motion_daylight = False
+        prof.room_defaults.motion_off_minutes = 5
+        prof.rooms[room.id] = room_models.ModeRoomSettings.from_dict(
+            {
+                "variants": [
+                    {
+                        "name": "Im Bett",
+                        "match": "any",
+                        "conditions": [
+                            {"entity_id": "input_boolean.im_bett", "state": "on"},
+                            {"entity_id": "alarm_control_panel.iqalarm", "state": "armed_night"},
+                        ],
+                        "lights": ["light.kueche"],
+                        "light_mode": "color",
+                        "rgb_color": [255, 0, 0],
+                        "brightness_pct": 10,
+                        "off_seconds": 0,
+                    }
+                ]
+            },
+            prof.room_defaults,
+        )
+        h = Harness(cfg)
+        h.hass.states.set("input_boolean.im_bett", "off")
+        h.hass.states.set("alarm_control_panel.iqalarm", "armed_night")
+
+        async def go():
+            self.assertEqual(h.engine.active_variant(room).name, "Im Bett")
+            await h.change("binary_sensor.kueche_bewegung", "on")
+            self.assertEqual(
+                h.hass.services.calls[0],
+                (
+                    "light",
+                    "turn_on",
+                    {"entity_id": ["light.kueche"], "rgb_color": [255, 0, 0], "brightness_pct": 10},
+                ),
+            )
+            self.assertEqual(h.hass.states.get("switch.kueche_led").state, "off")
+            self.assertIn("Im Bett", h.engine.room_status(room)["last_event"])
+            await h.change("binary_sensor.kueche_bewegung", "off")
+            await h.clock.advance(2)
+            self.assertEqual(h.hass.states.get("light.kueche").state, "off")
+
+            # Condition gone: normal behaviour (whole room, normal delay).
+            h.hass.states.set("alarm_control_panel.iqalarm", "disarmed")
+            self.assertIsNone(h.engine.active_variant(room))
+            h.hass.services.calls.clear()
+            await h.change("binary_sensor.kueche_bewegung", "on")
+            self.assertEqual(h.hass.states.get("switch.kueche_led").state, "on")
+            await h.change("binary_sensor.kueche_bewegung", "off")
+            await h.clock.advance(2)
+            self.assertEqual(h.hass.states.get("light.kueche").state, "on")
+
+        run(go())
+
+    def test_variant_all_conditions_and_roundtrip(self) -> None:
+        raw = {
+            "name": "Beide",
+            "match": "all",
+            "conditions": [
+                {"entity_id": "input_boolean.a", "state": "on"},
+                {"entity_id": "switch.b", "state": "on, an"},
+                {"entity_id": "kein_entity"},
+            ],
+            "light_mode": "scene",
+            "scene": "scene.nacht",
+            "motion_time_from": "22:00",
+            "motion_time_to": "06:00",
+        }
+        v = room_models.RoomVariant.from_dict(raw)
+        self.assertEqual(len(v.conditions), 2)
+        self.assertEqual(room_models.RoomVariant.from_dict(v.to_dict()), v)
+        cfg, room = _config_with_room()
+        prof = cfg.profiles["normal"]
+        prof.rooms[room.id] = room_models.ModeRoomSettings.from_dict(
+            {"variants": [raw]}, prof.room_defaults
+        )
+        h = Harness(cfg)
+        h.hass.states.set("input_boolean.a", "on")
+        h.hass.states.set("switch.b", "off")
+        self.assertIsNone(h.engine.active_variant(room))
+        h.hass.states.set("switch.b", "an")
+        self.assertEqual(h.engine.active_variant(room).name, "Beide")
+        h.engine._now_hm = lambda: "12:00"
+        run(h.change("binary_sensor.kueche_bewegung", "on"))
+        self.assertEqual(h.hass.states.get("light.kueche").state, "off")  # outside 22–06
+
     def test_window_blocks_motion_or_turns_off(self) -> None:
         cfg, room = _config_with_room()
         cfg.profiles["normal"].room_defaults.window_action = "block_motion"

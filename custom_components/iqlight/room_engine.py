@@ -10,7 +10,7 @@ import asyncio
 import logging
 import time
 from collections.abc import Callable, Coroutine
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 from homeassistant.core import HomeAssistant
@@ -19,7 +19,14 @@ from .daylight import DayMoment, moment_light_values
 from .delivery import SmartDelivery, is_available
 from .device_triggers import DEVICE_TRIGGER_DOMAIN
 from .models import Configuration, ExecutionResult, LightProfile, ProfileItem
-from .room_models import ModeRoomSettings, Room, RoomBehavior, SensorOverride
+from .room_models import (
+    ModeRoomSettings,
+    Room,
+    RoomBehavior,
+    RoomVariant,
+    SensorOverride,
+    VariantCondition,
+)
 from .wled_devices import WLED_DEVICE_PREFIX, device_entities, device_light, device_preset
 
 _LOGGER = logging.getLogger(__name__)
@@ -131,6 +138,8 @@ class RoomEngine:
         )
         self.delivery.add_note_listener(self.record_delivery_note)
         self.states: dict[str, RoomRuntimeState] = {}
+        # Contacts opened but still within their delay: (room id, entity) -> cancel.
+        self._window_pending: dict[tuple[str, str], Callable[[], None]] = {}
 
     # ------------------------------------------------------------------ helpers
     def _default_call_later(
@@ -140,9 +149,46 @@ class RoomEngine:
         return handle.cancel
 
     def _eff(self, room: Room, mode: LightProfile | None = None) -> Room:
-        """The room with the light assignment of `mode` (default: the active mode)."""
+        """The room with the light assignment of `mode` (default: the active mode).
+
+        An active Zustandsvariante with own lights makes every motion sensor of
+        the room switch only those lights.
+        """
         mode = mode or self._get_mode()
-        return room.with_mode_targets(mode.rooms.get(room.id))
+        room = room.with_mode_targets(mode.rooms.get(room.id))
+        variant = self.active_variant(room, mode)
+        if variant is not None and variant.lights and room.motion_sensors:
+            lights = [e for e in variant.lights if e in room.lights]
+            room = replace(
+                room,
+                motion_targets={
+                    **room.motion_targets,
+                    **{s: list(lights) for s in room.motion_sensors},
+                },
+            )
+        return room
+
+    def _condition_holds(self, cond: VariantCondition) -> bool:
+        current = _state(self.hass.states.get(cond.entity_id))
+        if current is None:
+            return False
+        wanted = {w.strip().lower() for w in cond.state.split(",") if w.strip()}
+        return str(current).lower() in wanted
+
+    def active_variant(
+        self, room: Room, mode: LightProfile | None = None
+    ) -> RoomVariant | None:
+        """First enabled Zustandsvariante of the room whose conditions hold."""
+        settings = (mode or self._get_mode()).rooms.get(room.id)
+        if settings is None:
+            return None
+        for variant in settings.variants:
+            if not variant.enabled or not variant.conditions:
+                continue
+            results = [self._condition_holds(c) for c in variant.conditions]
+            if all(results) if variant.match == "all" else any(results):
+                return variant
+        return None
 
     def _rs(self, room_id: str) -> RoomRuntimeState:
         return self.states.setdefault(room_id, RoomRuntimeState())
@@ -242,12 +288,22 @@ class RoomEngine:
             return override.action
         return active_mode.room_behavior(room.id).window_action
 
+    def window_delay_for(
+        self, room: Room, window_eid: str, mode: LightProfile | None = None
+    ) -> float:
+        active_mode = mode or self._get_mode()
+        override = active_mode.room_settings(room.id).window_overrides.get(window_eid)
+        if override is not None and override.delay_seconds is not None:
+            return override.delay_seconds
+        return active_mode.room_behavior(room.id).window_delay_seconds
+
     def blocking_windows_open(self, room: Room, mode: LightProfile | None = None) -> list[str]:
         active_mode = mode or self._get_mode()
         return [
             eid
             for eid in self.windows_open(room)
-            if self.window_action_for(room, eid, active_mode)
+            if (room.id, eid) not in self._window_pending
+            and self.window_action_for(room, eid, active_mode)
             in ("block_motion", "lights_off_and_block")
         ]
 
@@ -759,14 +815,17 @@ class RoomEngine:
                 if new_s == "on" and old_s not in ("on", *_INVALID):
                     await self.async_window_opened(room, entity_id)
                 elif old_s == "on" and new_s != "on":
-                    await self.async_window_closed(room)
+                    await self.async_window_closed(room, entity_id)
 
-    async def async_motion_detected(self, room: Room, sensor: str) -> None:
+    async def async_motion_detected(
+        self, room: Room, sensor: str, *, door_scene: str | None = None, door: bool = False
+    ) -> None:
+        """Motion (or, with `door`, an opened door/window set to "Licht an")."""
         room = self._eff(room)
         groups = room.control_groups()
         ready = []
         for group in groups:
-            if sensor not in group.motion_sensors:
+            if not door and sensor not in group.motion_sensors:
                 continue
             if self._prepare_motion(group, sensor):
                 ready.append(group)
@@ -781,20 +840,53 @@ class RoomEngine:
         settings = mode.room_settings(room.id)
         override = settings.sensor_overrides.get(sensor)
         scene = (override.scene if override else None) or settings.motion_scene
+        source = "Tür/Fenster auf" if door else "Bewegung"
+        variant = self.active_variant(room, mode)
+        if variant is not None:
+            source = f"{source} ({variant.name})"
         unrestricted = sensor not in room.motion_targets and len(ready) == len(groups)
+        if variant is not None and variant.light_mode == "scene" and variant.scene:
+            door_scene = door_scene or variant.scene
+        if variant is not None and variant.light_mode == "color" and not door_scene:
+            await self._variant_color(room, ready, variant, source)
+            return
+        if door_scene and await self._input_scene(
+            room, ready, door_scene, source, unrestricted=unrestricted
+        ):
+            return
         phase = self.daylight_phase(room, mode)
         if phase is not None:
             await self._apply_daylight(
-                room, ready, phase, settings, unrestricted=unrestricted, source="Bewegung"
+                room, ready, phase, settings, unrestricted=unrestricted, source=source
             )
             return
         if scene and await self._input_scene(
-            room, ready, scene, "Bewegung", unrestricted=unrestricted
+            room, ready, scene, source, unrestricted=unrestricted
         ):
             return
-        self._note(room, "Bewegung → Licht an")
+        self._note(room, f"{source} → Licht an")
         for group in ready:
             await self._lights(group, on=True)
+
+    async def _variant_color(
+        self, room: Room, groups: list[Room], variant: RoomVariant, source: str
+    ) -> None:
+        """Zustandsvariante with fixed colour/brightness (e.g. red at 10 %)."""
+        data: dict[str, Any] = {}
+        if variant.rgb_color:
+            data["rgb_color"] = list(variant.rgb_color)
+        if variant.brightness_pct is not None:
+            data["brightness_pct"] = variant.brightness_pct
+        label = f"{variant.brightness_pct} %" if variant.brightness_pct is not None else "an"
+        self._note(room, f"{source} → {'Farbe, ' if variant.rgb_color else ''}{label}")
+        for group in groups:
+            self._prepare_delivery(group, grouped=True)
+            lights = [e for e in group.lights if e.startswith("light.")]
+            others = [e for e in group.lights if e.startswith("switch.")]
+            if lights:
+                await self._call("light", "turn_on", {"entity_id": lights, **data})
+            if others:
+                await self._call("switch", "turn_on", {"entity_id": others})
 
     def _prepare_motion(self, room: Room, sensor: str) -> bool:
         """Update ownership/timers and tell the caller whether to switch this group on."""
@@ -825,6 +917,11 @@ class RoomEngine:
             else behavior.motion_off_minutes
         )
         eff_off_action, eff_off_scene = self._effective_motion_off(room, mode, override)
+        variant = self.active_variant(room, mode)
+        if variant is not None and variant.off_seconds is not None:
+            # 0 = right away (1 s, so a flickering sensor does not toggle the light).
+            eff_off = max(variant.off_seconds, 1.0) / 60.0
+            eff_off_action, eff_off_scene = "off", None
 
         # Motion keeps motion-switched lights alive.
         self._cancel_off(rs)
@@ -855,7 +952,7 @@ class RoomEngine:
                 return False
             else:
                 return False
-        reason = self._motion_criteria_reason(room, behavior, override)
+        reason = self._motion_criteria_reason(room, behavior, override, variant)
         if reason is not None:
             self._note(room, f"Bewegung ignoriert ({reason})")
             return False
@@ -869,7 +966,11 @@ class RoomEngine:
         return True
 
     def _motion_criteria_reason(
-        self, room: Room, behavior: RoomBehavior, override: SensorOverride | None
+        self,
+        room: Room,
+        behavior: RoomBehavior,
+        override: SensorOverride | None,
+        variant: RoomVariant | None = None,
     ) -> str | None:
         only_dark = (
             override.only_when_dark
@@ -879,9 +980,11 @@ class RoomEngine:
         if only_dark and _state(self.hass.states.get("sun.sun")) == "above_horizon":
             return "noch hell / Tag"
 
-        if behavior.motion_time_from and behavior.motion_time_to:
+        t_from, t_to = behavior.motion_time_from, behavior.motion_time_to
+        if variant is not None and variant.motion_time_from and variant.motion_time_to:
+            t_from, t_to = variant.motion_time_from, variant.motion_time_to
+        if t_from and t_to:
             cur = self._now_hm()
-            t_from, t_to = behavior.motion_time_from, behavior.motion_time_to
             in_window = (
                 (t_from <= cur <= t_to) if t_from <= t_to else (cur >= t_from or cur <= t_to)
             )
@@ -1211,6 +1314,25 @@ class RoomEngine:
         room = self._eff(room)
         if not self.is_enabled(room.id):
             return
+        key = (room.id, window)
+        if (cancel := self._window_pending.pop(key, None)) is not None:
+            cancel()
+        delay = self.window_delay_for(room, window)
+        if delay > 0:
+
+            async def _delayed() -> None:
+                self._window_pending.pop(key, None)
+                if self._is_on(window):
+                    await self._window_open_action(room, window)
+
+            self._window_pending[key] = self._call_later(delay, _delayed)
+            self._note(room, f"Fenster/Tür offen → reagiert nach {int(round(delay))} s")
+            return
+        await self._window_open_action(room, window)
+
+    async def _window_open_action(self, room: Room, window: str) -> None:
+        if not self.is_enabled(room.id):
+            return
         action = self.window_action_for(room, window)
         if action in ("lights_off", "lights_off_and_block"):
             for group in room.control_groups():
@@ -1226,17 +1348,40 @@ class RoomEngine:
             self._note(room, "Fenster offen → Licht aus")
         elif action == "block_motion":
             self._note(room, "Fenster offen → Bewegungsmelder pausiert")
+        elif action == "light_on":
+            await self._door_pulse(room, window, opened=True)
 
-    async def async_window_closed(self, room: Room) -> None:
+    async def _door_pulse(self, room: Room, window: str, *, opened: bool) -> None:
+        """Door/window set to "Licht an": acts like one short motion.
+
+        Opening switches the light on (like motion, incl. time window and lux limit);
+        opening and closing (re)start the normal "no motion" off timer.
+        """
+        room = self._eff(room)
+        if opened:
+            override = self._get_mode().room_settings(room.id).window_overrides.get(window)
+            await self.async_motion_detected(
+                room, window, door=True, door_scene=override.scene if override else None
+            )
+        for group in room.control_groups():
+            if self._control(group).auto_on:
+                self._motion_cleared(group)
+
+    async def async_window_closed(self, room: Room, window: str | None = None) -> None:
         """Window closed while someone is still in the room: switch the light on now.
 
         Motion sensors stay "on" while people are present, so without this the
         light would only come on after the sensor clears and triggers again.
         """
+        if window and (cancel := self._window_pending.pop((room.id, window), None)):
+            cancel()  # closed again within the delay: nothing happened, nothing to undo
+            return
         if not self.is_enabled(room.id):
             return
         mode = self._get_mode()
         room = self._eff(room, mode)
+        if window and self.window_action_for(room, window, mode) == "light_on":
+            await self._door_pulse(room, window, opened=False)
         if not self.blocking_windows_open(room, mode):
             sensors = dict.fromkeys(
                 self._active_motion_sensor(group, mode) for group in room.control_groups()
@@ -1454,7 +1599,12 @@ class RoomEngine:
         mode = self._get_mode()
         for raw_room in self._get_config().ordered_rooms():
             room = self._eff(raw_room, mode)
-            if not self.is_enabled(room.id) or not mode.room_behavior(room.id).motion_daylight:
+            variant = self.active_variant(room, mode)
+            if (
+                not self.is_enabled(room.id)
+                or not mode.room_behavior(room.id).motion_daylight
+                or (variant is not None and variant.light_mode != "normal")
+            ):
                 continue
             settings = mode.room_settings(room.id)
             bri, kelvin = moment_light_values(
@@ -1576,6 +1726,9 @@ class RoomEngine:
         self._on_change()
 
     def stop(self) -> None:
+        for cancel in self._window_pending.values():
+            cancel()
+        self._window_pending.clear()
         self.delivery.stop()
         for rs in self.states.values():
             self._cancel_off(rs)

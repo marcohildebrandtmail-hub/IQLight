@@ -53,7 +53,7 @@ SWITCH_ACTIONS = (
     "ignore", "toggle", "instant", "bright", "on", "max_on", "max_toggle",
     "off", "scene", "scene_on", "restore",
 )
-WINDOW_ACTIONS = ("normal", "block_motion", "lights_off", "lights_off_and_block")
+WINDOW_ACTIONS = ("normal", "block_motion", "lights_off", "lights_off_and_block", "light_on")
 ACTIVATE_ACTIONS = ("keep", "off", "scene", "items")
 MOTION_OFF_ACTIONS = ("off", "scene", "restore", "keep")
 
@@ -355,6 +355,7 @@ class RoomBehavior:
     switch_pause_minutes: float = 10.0  # motion paused after a switch press
     switch_kelvin: int | None = None  # colour temperature on switch-on (None = unchanged)
     window_action: str = "normal"
+    window_delay_seconds: float = 0.0  # react only after the contact stayed open this long
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -375,6 +376,7 @@ class RoomBehavior:
             "switch_pause_minutes": self.switch_pause_minutes,
             "switch_kelvin": self.switch_kelvin,
             "window_action": self.window_action,
+            "window_delay_seconds": self.window_delay_seconds,
         }
 
     @classmethod
@@ -459,6 +461,12 @@ class RoomBehavior:
             ),
             switch_kelvin=kelvin,
             window_action=_choice(raw.get("window_action"), WINDOW_ACTIONS, base.window_action),
+            window_delay_seconds=_float(
+                raw.get("window_delay_seconds", base.window_delay_seconds),
+                base.window_delay_seconds,
+                0.0,
+                3600.0,
+            ),
         )
 
 
@@ -600,15 +608,116 @@ class WindowOverride:
     """Per window / door tweak inside a mode/room."""
 
     action: str | None = None
+    scene: str | None = None  # "light_on": this scene instead of the motion light
+    delay_seconds: float | None = None  # None = like the room
 
     def to_dict(self) -> dict[str, Any]:
-        return {"action": self.action}
+        return {"action": self.action, "scene": self.scene, "delay_seconds": self.delay_seconds}
 
     @classmethod
     def from_dict(cls, raw: Any) -> WindowOverride:
         if not isinstance(raw, dict):
             return cls()
-        return cls(action=_optional_choice(raw.get("action"), WINDOW_ACTIONS))
+        return cls(
+            action=_optional_choice(raw.get("action"), WINDOW_ACTIONS),
+            scene=_optional_entity(raw.get("scene"), ("scene",)),
+            delay_seconds=_optional_float(raw.get("delay_seconds"), 0.0, 3600.0),
+        )
+
+
+@dataclass
+class VariantCondition:
+    """One condition of a room variant: entity is in `state` (case-insensitive)."""
+
+    entity_id: str
+    state: str = "on"
+
+    def to_dict(self) -> dict[str, Any]:
+        return {"entity_id": self.entity_id, "state": self.state}
+
+    @classmethod
+    def from_dict(cls, raw: Any) -> VariantCondition | None:
+        if not isinstance(raw, dict):
+            return None
+        eid = str(raw.get("entity_id") or "").strip()
+        if "." not in eid:
+            return None
+        state = str(raw.get("state") if raw.get("state") is not None else "on").strip()
+        return cls(entity_id=eid, state=state or "on")
+
+
+VARIANT_LIGHT_MODES = ("normal", "scene", "color")
+
+
+@dataclass
+class RoomVariant:
+    """Zustandsvariante: special motion behaviour while its conditions hold.
+
+    Example "Im Bett": input_boolean.im_bett on OR alarm armed_night → motion
+    only switches light.bett_rechts red at 10 % and switches it off right away.
+    """
+
+    name: str = "Variante"
+    match: str = "any"  # any (ODER) | all (UND)
+    conditions: list[VariantCondition] = field(default_factory=list)
+    lights: list[str] = field(default_factory=list)  # empty = like normal
+    light_mode: str = "normal"  # normal | scene | color
+    scene: str | None = None
+    rgb_color: list[int] | None = None
+    brightness_pct: int | None = None
+    off_seconds: float | None = None  # None = like normal, 0 = right away
+    motion_time_from: str | None = None
+    motion_time_to: str | None = None
+    enabled: bool = True
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "name": self.name,
+            "match": self.match,
+            "conditions": [c.to_dict() for c in self.conditions],
+            "lights": list(self.lights),
+            "light_mode": self.light_mode,
+            "scene": self.scene,
+            "rgb_color": list(self.rgb_color) if self.rgb_color else None,
+            "brightness_pct": self.brightness_pct,
+            "off_seconds": self.off_seconds,
+            "motion_time_from": self.motion_time_from,
+            "motion_time_to": self.motion_time_to,
+            "enabled": self.enabled,
+        }
+
+    @classmethod
+    def from_dict(cls, raw: Any) -> RoomVariant | None:
+        if not isinstance(raw, dict):
+            return None
+        conditions = [
+            c for c in (VariantCondition.from_dict(x) for x in raw.get("conditions") or []) if c
+        ]
+        rgb = raw.get("rgb_color")
+        rgb_color = None
+        if isinstance(rgb, (list, tuple)) and len(rgb) == 3:
+            try:
+                rgb_color = [max(0, min(255, int(v))) for v in rgb]
+            except (TypeError, ValueError):
+                rgb_color = None
+        time_from = _optional_hhmm(raw.get("motion_time_from"))
+        time_to = _optional_hhmm(raw.get("motion_time_to"))
+        if not (time_from and time_to):
+            time_from = time_to = None
+        return cls(
+            name=str(raw.get("name") or "Variante").strip()[:60] or "Variante",
+            match=_choice(raw.get("match"), ("any", "all"), "any"),
+            conditions=conditions,
+            lights=_entity_list(raw.get("lights"), CONTROL_DOMAINS),
+            light_mode=_choice(raw.get("light_mode"), VARIANT_LIGHT_MODES, "normal"),
+            scene=_optional_entity(raw.get("scene"), ("scene",)),
+            rgb_color=rgb_color,
+            brightness_pct=_optional_int(raw.get("brightness_pct"), 1, 100),
+            off_seconds=_optional_float(raw.get("off_seconds"), 0.0, 43200.0),
+            motion_time_from=time_from,
+            motion_time_to=time_to,
+            enabled=bool(raw.get("enabled", True)),
+        )
 
 
 @dataclass
@@ -641,6 +750,8 @@ class ModeRoomSettings:
     # Own ("Eigene") values of a category while it is set to "Global", so switching
     # back to "Eigene" brings them back. Key = use_global_* flag; only the panel reads it.
     parked: dict[str, dict[str, Any]] = field(default_factory=dict)
+    # Zustandsvarianten: the first enabled variant whose conditions hold wins.
+    variants: list[RoomVariant] = field(default_factory=list)
     # Own light assignment in this mode, per motion sensor / switch: a list of
     # lights or ALL_TARGETS. Inputs not listed follow the room's assignment.
     motion_targets: dict[str, list[str] | str] = field(default_factory=dict)
@@ -696,6 +807,7 @@ class ModeRoomSettings:
                 k: v.to_dict() for k, v in self.daylight_phases.items() if not v.is_empty()
             },
             "parked": {k: dict(v) for k, v in self.parked.items()},
+            "variants": [v.to_dict() for v in self.variants],
             "motion_targets": _dump_targets(self.motion_targets),
             "switch_targets": _dump_targets(self.switch_targets),
         }
@@ -775,9 +887,12 @@ class ModeRoomSettings:
             use_global_switch = False
             for key in SWITCH_CATEGORY_FIELDS:
                 setattr(behavior, key, getattr(base, key))
-        if use_global_window and any(o.action for o in win_overrides.values()):
+        if use_global_window and any(
+            o.action or o.scene or o.delay_seconds is not None for o in win_overrides.values()
+        ):
             use_global_window = False
             behavior.window_action = base.window_action
+            behavior.window_delay_seconds = base.window_delay_seconds
 
         # Legacy room-level "Keine Bewegung" action: it used to win over the
         # global value even while the room was on "Global", so changing the global
@@ -831,6 +946,11 @@ class ModeRoomSettings:
             window_overrides=win_overrides,
             daylight_scale=int(_optional_int(raw.get("daylight_scale"), 10, 200) or 100),
             daylight_phases=daylight_phases,
+            variants=[
+                v
+                for v in (RoomVariant.from_dict(x) for x in (raw.get("variants") or []))
+                if v is not None
+            ][:10],
             motion_targets=_mode_targets(raw.get("motion_targets"), MOTION_DOMAINS),
             switch_targets=_mode_targets(raw.get("switch_targets"), SWITCH_DOMAINS),
             # A category on "Eigene" uses its live values; a parked copy is stale then.
