@@ -127,6 +127,23 @@ class TestModels(unittest.TestCase):
         self.assertEqual(loaded.previous_profile_id, "normal")
         self.assertEqual(len(loaded.items), 1)
 
+    def test_versions_and_panel_tag_in_sync(self) -> None:
+        import json
+        from pathlib import Path
+
+        root = Path(__file__).resolve().parent.parent / "custom_components" / "iqlight"
+        manifest = json.loads((root / "manifest.json").read_text(encoding="utf-8"))
+        version = const.VERSION
+        expected_tag = f"iqlight-panel-{version.replace('.', '-')}"
+        self.assertEqual(manifest["version"], version)
+        self.assertEqual(const.PANEL_WEBCOMPONENT, expected_tag)
+
+        panel_js = (root / "frontend" / "iqlight-panel.js").read_text(encoding="utf-8")
+        self.assertIn(f'const FRONTEND_VERSION = "{version}";', panel_js)
+        self.assertIn(f'const PANEL_TAG = "{expected_tag}";', panel_js)
+        self.assertIn(f"./iqlight-utils.js?v={version}", panel_js)
+        self.assertIn(f"./iqlight-rooms.js?v={version}", panel_js)
+
 
 if __name__ == "__main__":
     unittest.main()

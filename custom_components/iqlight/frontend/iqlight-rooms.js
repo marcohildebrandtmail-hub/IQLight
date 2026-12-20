@@ -1,4 +1,4 @@
-/* IQLight 0.7.0 · rooms tab and per-mode room rules · zero dependencies */
+/* IQLight 0.7.1 · rooms tab and per-mode room rules · zero dependencies */
 import {
   LIGHT_KIND_META,
   brightnessToPercent,
@@ -8,7 +8,7 @@ import {
   itemSwatchColor,
   percentToBrightness,
   roomKindMeta,
-} from "./iqlight-utils.js?v=0.7.0";
+} from "./iqlight-utils.js?v=0.7.1";
 
 export const SWITCH_ACTIONS = [
   ["ignore", "Nichts tun (Schalter gesperrt)"],

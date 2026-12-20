@@ -1,4 +1,4 @@
-/* IQLight 0.7.0 · native ES module sidebar panel · zero build step */
+/* IQLight 0.7.1 · native ES module sidebar panel · zero build step */
 import {
   PRESET_COLORS,
   PRESET_ICONS,
@@ -10,8 +10,11 @@ import {
   itemSwatchColor,
   percentToBrightness,
   profileStatsText,
-} from "./iqlight-utils.js?v=0.7.0";
-import { bindModeRooms, bindRoomsTab, renderModeRooms, renderRoomsTab } from "./iqlight-rooms.js?v=0.7.0";
+} from "./iqlight-utils.js?v=0.7.1";
+import { bindModeRooms, bindRoomsTab, renderModeRooms, renderRoomsTab } from "./iqlight-rooms.js?v=0.7.1";
+
+const FRONTEND_VERSION = "0.7.1";
+const PANEL_TAG = "iqlight-panel-0-7-1";
 
 const PANEL_CSS = `
 :host {
@@ -557,37 +560,24 @@ class IQLightPanel extends HTMLElement {
 
   set hass(hass) {
     const first = !this._hass && hass;
-    const sidebarBefore = this._hass?.dockedSidebar;
     this._hass = hass;
     if (first) {
       this._connect();
-    } else if (hass?.dockedSidebar !== sidebarBefore) {
-      this._renderNav();
     }
   }
 
-  // HA sets `narrow` on panels (phone / Android app). Then the HA sidebar is
-  // hidden and the panel must offer its own menu button to open it.
+  // HA sets `narrow` on custom panels; kept for compatibility.
   set narrow(value) {
     this._narrow = Boolean(value);
-    this._renderNav();
   }
 
   get narrow() {
     return Boolean(this._narrow);
   }
 
-  _showMenuButton() {
-    return (
-      this.narrow ||
-      this._hass?.dockedSidebar === "always_hidden" ||
-      Boolean(this._narrowQuery?.matches)
-    );
-  }
-
-  // The panel body is re-rendered with innerHTML on every state push. The HA
-  // navigation bar lives outside it, so a tap on it is never lost to a
-  // re-render, and it stays reachable while scrolling.
+  // The panel body is re-rendered with innerHTML on every state push. The
+  // IQAlarm-style navigation bar lives outside it, so taps are never lost to a
+  // live re-render and the menu button stays reachable while scrolling.
   _contentRoot() {
     let content = this.shadowRoot.getElementById("iq-content");
     if (!content) {
@@ -600,33 +590,29 @@ class IQLightPanel extends HTMLElement {
 
   _renderNav() {
     const nav = this.shadowRoot.getElementById("iq-nav");
-    if (!nav) return;
-    const show = this._showMenuButton();
-    if (nav.dataset.show === String(show)) return;
-    nav.dataset.show = String(show);
-    if (!show) {
-      nav.innerHTML = "";
-      return;
-    }
+    if (!nav || nav.dataset.ready === "1") return;
+    nav.dataset.ready = "1";
     nav.innerHTML = `
       <style>
         .ha-nav {
           position: sticky;
           top: 0;
-          z-index: 5;
+          z-index: 10;
           display: flex;
           align-items: center;
-          gap: 4px;
-          height: 56px;
-          padding: 0 4px;
-          padding-top: env(safe-area-inset-top, 0px);
-          background: var(--app-header-background-color, var(--primary-color, #03a9f4));
-          color: var(--app-header-text-color, #fff);
-          box-sizing: content-box;
+          gap: 10px;
+          min-height: 58px;
+          padding: 6px 10px;
+          padding-top: calc(6px + env(safe-area-inset-top, 0px));
+          background: var(--card-background-color, #1e293b);
+          color: var(--primary-text-color, #f3f4f6);
+          border-bottom: 1px solid var(--divider-color, rgba(128, 128, 128, 0.22));
+          box-sizing: border-box;
         }
-        .ha-nav button {
-          width: 48px;
-          height: 48px;
+        .ha-nav-btn {
+          width: 42px;
+          height: 42px;
+          flex-shrink: 0;
           border: none;
           border-radius: 50%;
           background: transparent;
@@ -637,31 +623,73 @@ class IQLightPanel extends HTMLElement {
           cursor: pointer;
           -webkit-tap-highlight-color: transparent;
         }
-        .ha-nav button:active {
-          background: rgba(255, 255, 255, 0.2);
-        }
-        .ha-nav .title {
+        .ha-nav-btn:hover { background: rgba(128, 128, 128, 0.14); }
+        .ha-nav-btn:active { background: rgba(128, 128, 128, 0.24); }
+        .ha-nav-brand {
+          display: flex;
+          align-items: center;
+          gap: 10px;
           flex: 1;
-          font-size: 20px;
-          font-weight: 400;
-          margin-left: 4px;
+          min-width: 0;
+        }
+        .ha-nav-logo {
+          width: 36px;
+          height: 36px;
+          flex-shrink: 0;
+          border-radius: 10px;
+          background: linear-gradient(135deg, #3b82f6, #8b5cf6);
+          color: #fff;
+          display: flex;
+          align-items: center;
+          justify-content: center;
+          box-shadow: 0 3px 10px rgba(99, 102, 241, 0.35);
+        }
+        .ha-nav-copy { min-width: 0; }
+        .ha-nav-title {
+          font-size: 17px;
+          font-weight: 700;
+          line-height: 1.15;
+          letter-spacing: -0.01em;
+        }
+        .ha-nav-sub {
+          font-size: 11px;
+          color: var(--secondary-text-color, #9ca3af);
+          white-space: nowrap;
+          overflow: hidden;
+          text-overflow: ellipsis;
         }
       </style>
-      <div class="ha-nav">
-        <button id="btn-ha-menu" title="Home Assistant Menü" aria-label="Home Assistant Menü"><ha-icon icon="mdi:menu"></ha-icon></button>
-        <div class="title">IQLight</div>
-        <button id="btn-ha-home" title="Zur Startseite" aria-label="Zur Startseite"><ha-icon icon="mdi:home"></ha-icon></button>
-      </div>`;
+      <header class="ha-nav">
+        <button class="ha-nav-btn" id="btn-ha-menu" title="Seitenmenü öffnen" aria-label="Seitenmenü öffnen">
+          <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+            <line x1="3" y1="6" x2="21" y2="6"></line>
+            <line x1="3" y1="12" x2="21" y2="12"></line>
+            <line x1="3" y1="18" x2="21" y2="18"></line>
+          </svg>
+        </button>
+        <div class="ha-nav-brand">
+          <div class="ha-nav-logo"><ha-icon icon="mdi:lightbulb-group" style="--mdc-icon-size:20px;"></ha-icon></div>
+          <div class="ha-nav-copy">
+            <div class="ha-nav-title">IQLight</div>
+            <div class="ha-nav-sub">Lichtmodi, Räume &amp; Bewegungsmelder · v${FRONTEND_VERSION}</div>
+          </div>
+        </div>
+        <button class="ha-nav-btn" id="btn-ha-home" title="Zur Startseite" aria-label="Zur Startseite">
+          <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M3 10.5L12 3l9 7.5"></path>
+            <path d="M5 9.5V20h14V9.5"></path>
+          </svg>
+        </button>
+      </header>`;
     nav.querySelector("#btn-ha-menu").addEventListener("click", () => this._toggleHaMenu());
     nav.querySelector("#btn-ha-home").addEventListener("click", () => this._navigateHome());
   }
 
-  // Same event HA's own menu button fires; home-assistant-main opens the
-  // sidebar drawer (or the companion app's native sidebar).
+  // Same event HA's and IQAlarm's menu buttons fire; opens the sidebar drawer.
   _toggleHaMenu() {
-    const ev = new Event("hass-toggle-menu", { bubbles: true, composed: true });
-    ev.detail = {};
-    this.dispatchEvent(ev);
+    this.dispatchEvent(
+      new CustomEvent("hass-toggle-menu", { bubbles: true, composed: true })
+    );
   }
 
   // Escape hatch that always works: go to HA's default dashboard the same way
@@ -674,11 +702,6 @@ class IQLightPanel extends HTMLElement {
   }
 
   connectedCallback() {
-    if (!this._narrowQuery && window.matchMedia) {
-      // HA switches to its narrow layout (hidden sidebar) at 870px.
-      this._narrowQuery = window.matchMedia("(max-width: 870px)");
-      this._narrowQuery.addEventListener?.("change", () => this._renderNav());
-    }
     this._renderNav();
     // Lovelace views and HA panels detach and re-attach elements; resubscribe so
     // live updates keep working after the element comes back.
@@ -1454,13 +1477,6 @@ class IQLightPanel extends HTMLElement {
       <style>${PANEL_CSS}</style>
       <div class="wrap">
         <div class="topbar">
-          <div class="brand">
-            <div class="brand-icon"><ha-icon icon="mdi:lightbulb-group"></ha-icon></div>
-            <div>
-              <h1>IQLight</h1>
-              <small>Lichtmodi, Räume &amp; Bewegungsmelder · v${escapeHtml(st.version)}</small>
-            </div>
-          </div>
           <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
             <button class="master-btn ${enabled ? "on" : "off"}" id="btn-master-toggle" title="IQLight Hauptschalter">
               <ha-icon icon="${enabled ? "mdi:power" : "mdi:power-off"}" style="--mdc-icon-size:18px;"></ha-icon>
@@ -1791,6 +1807,9 @@ class IQLightPanel extends HTMLElement {
   }
 }
 
+if (!customElements.get(PANEL_TAG)) {
+  customElements.define(PANEL_TAG, IQLightPanel);
+}
 if (!customElements.get("iqlight-panel")) {
-  customElements.define("iqlight-panel", IQLightPanel);
+  customElements.define("iqlight-panel", class extends IQLightPanel {});
 }

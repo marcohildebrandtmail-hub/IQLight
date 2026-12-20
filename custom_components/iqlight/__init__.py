@@ -15,7 +15,7 @@ from homeassistant.exceptions import ConfigEntryNotReady, HomeAssistantError, Se
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.service import async_register_admin_service
 
-from .const import DOMAIN, NAME, PLATFORMS, VERSION
+from .const import DOMAIN, NAME, PANEL_WEBCOMPONENT, PLATFORMS, VERSION
 from .runtime import IQLightRuntime
 from .websocket_api import get_runtime, register
 
@@ -126,7 +126,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         await panel_custom.async_register_panel(
             hass,
             frontend_url_path=DOMAIN,
-            webcomponent_name="iqlight-panel",
+            webcomponent_name=PANEL_WEBCOMPONENT,
             sidebar_title=NAME,
             sidebar_icon="mdi:lightbulb-group",
             module_url=f"/iqlight_static/iqlight-panel.js?v={VERSION}",
