@@ -610,13 +610,30 @@ class Configuration:
         """Add starter modes once; deleted starter modes stay deleted afterwards."""
         if self.seed_version >= SEED_VERSION:
             return
-        for pid, profile in starter_modes().items():
-            self.profiles.setdefault(pid, profile)
-        normal = self.profiles.get(NORMAL_PROFILE_ID)
-        if normal is not None and normal.name == OLD_NORMAL_NAME:
-            normal.name = NORMAL_NAME
-            normal.icon = "mdi:white-balance-sunny"
+        if self.seed_version < 2:
+            for pid, profile in starter_modes().items():
+                self.profiles.setdefault(pid, profile)
+            normal = self.profiles.get(NORMAL_PROFILE_ID)
+            if normal is not None and normal.name == OLD_NORMAL_NAME:
+                normal.name = NORMAL_NAME
+                normal.icon = "mdi:white-balance-sunny"
+        if self.seed_version < 3:
+            self._adopt_shared_lux_sensor()
         self.seed_version = SEED_VERSION
+
+    def _adopt_shared_lux_sensor(self) -> None:
+        """Make the one lux sensor all rooms share the global one (once).
+
+        Older versions kept the house sensor only on the rooms, so the room view
+        showed it under "Global" while the global defaults said "no sensor".
+        """
+        sensors = {r.lux_sensor for r in self.rooms.values() if r.lux_sensor}
+        if len(sensors) != 1:
+            return
+        sensor = sensors.pop()
+        for profile in self.profiles.values():
+            if not profile.room_defaults.motion_lux_sensor:
+                profile.room_defaults.motion_lux_sensor = sensor
 
     def ordered_rooms(self) -> list[Room]:
         return sorted(self.rooms.values(), key=lambda r: (r.sort_order, r.name.lower(), r.id))

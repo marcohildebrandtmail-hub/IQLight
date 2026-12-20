@@ -144,7 +144,7 @@ class ModelTests(unittest.TestCase):
             "Silvester",
         ):
             self.assertIn(expected, names)
-        self.assertEqual(cfg.seed_version, 2)
+        self.assertEqual(cfg.seed_version, 3)
 
     def test_deleted_starter_mode_stays_deleted(self) -> None:
         cfg = models.Configuration.from_dict(None)
@@ -373,6 +373,29 @@ class ModelTests(unittest.TestCase):
         self.assertIsNone(prof.rooms["d"].motion_time_from)
         again = models.LightProfile.from_dict(prof.to_dict())
         self.assertEqual(again.rooms["a"].to_dict(), prof.rooms["a"].to_dict())
+
+    def test_shared_room_lux_sensor_becomes_global_once(self) -> None:
+        raw = {
+            "seed_version": 2,
+            "profiles": {"normal": {"id": "normal", "name": "N"}},
+            "rooms": {
+                "a": {"id": "a", "name": "A", "lux_sensor": "sensor.haus_lux"},
+                "b": {"id": "b", "name": "B", "lux_sensor": "sensor.haus_lux"},
+                "c": {"id": "c", "name": "C"},
+            },
+        }
+        cfg = models.Configuration.from_dict(raw)
+        self.assertEqual(cfg.profiles["normal"].room_defaults.motion_lux_sensor, "sensor.haus_lux")
+        # Deleted starter modes are not re-added by the new seed step.
+        self.assertNotIn("halloween", cfg.profiles)
+        # Cleared on purpose later: stays cleared.
+        cfg.profiles["normal"].room_defaults.motion_lux_sensor = None
+        again = models.Configuration.from_dict(cfg.to_dict())
+        self.assertIsNone(again.profiles["normal"].room_defaults.motion_lux_sensor)
+        # Different sensors per room: nothing is guessed.
+        raw["rooms"]["b"]["lux_sensor"] = "sensor.other"
+        mixed = models.Configuration.from_dict(raw)
+        self.assertIsNone(mixed.profiles["normal"].room_defaults.motion_lux_sensor)
 
     def test_copy_mode_rules(self) -> None:
         src = models.LightProfile.from_dict(
