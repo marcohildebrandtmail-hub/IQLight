@@ -544,6 +544,9 @@ class ModeRoomSettings:
     # Tagesverlauf tweaks (room level, independent of Global/Eigene like the time window).
     daylight_scale: int = 100  # % of the plan brightness
     daylight_phases: dict[str, DaylightRoomPhase] = field(default_factory=dict)
+    # Own ("Eigene") values of a category while it is set to "Global", so switching
+    # back to "Eigene" brings them back. Key = use_global_* flag; only the panel reads it.
+    parked: dict[str, dict[str, Any]] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         if self.use_global_motion is None:
@@ -585,6 +588,7 @@ class ModeRoomSettings:
             "daylight_phases": {
                 k: v.to_dict() for k, v in self.daylight_phases.items() if not v.is_empty()
             },
+            "parked": {k: dict(v) for k, v in self.parked.items()},
         }
 
     @classmethod
@@ -616,6 +620,13 @@ class ModeRoomSettings:
                 phase = DaylightRoomPhase.from_dict(val)
                 if isinstance(pid, str) and pid.strip() and not phase.is_empty():
                     daylight_phases[pid.strip()] = phase
+        parked: dict[str, dict[str, Any]] = {}
+        raw_parked = raw.get("parked")
+        if isinstance(raw_parked, dict):
+            for key in PARKED_KEYS:
+                val = raw_parked.get(key)
+                if isinstance(val, dict) and val:
+                    parked[key] = val
         items = raw.get("items")
         legacy_default = bool(raw.get("use_defaults", True))
         use_global_motion = (
@@ -705,7 +716,26 @@ class ModeRoomSettings:
             window_overrides=win_overrides,
             daylight_scale=int(_optional_int(raw.get("daylight_scale"), 10, 200) or 100),
             daylight_phases=daylight_phases,
+            # A category on "Eigene" uses its live values; a parked copy is stale then.
+            parked={
+                k: v
+                for k, v in parked.items()
+                if {
+                    "use_global_motion": use_global_motion,
+                    "use_global_brightness": use_global_brightness,
+                    "use_global_switch": use_global_switch,
+                    "use_global_window": use_global_window,
+                }[k]
+            },
         )
+
+
+PARKED_KEYS = (
+    "use_global_motion",
+    "use_global_brightness",
+    "use_global_switch",
+    "use_global_window",
+)
 
 
 def new_room_id(name: str, existing: set[str] | dict[str, Any]) -> str:
