@@ -243,7 +243,11 @@ class RoomEngine:
             return f"{domain}.{service}: {err}"
 
     async def _lights(
-        self, room: Room, on: bool, brightness_pct: int | None = None
+        self,
+        room: Room,
+        on: bool,
+        brightness_pct: int | None = None,
+        transition: float | None = None,
     ) -> tuple[int, list[str]]:
         # Always cancel pending ON/scene/verify work for this room (last write wins).
         self.delivery.cancel_scope(room.id, notify=False)
@@ -254,9 +258,11 @@ class RoomEngine:
         errors: list[str] = []
         power_switched_on = False
 
+        fade: dict[str, Any] = {} if transition is None else {"transition": transition}
+
         if not on:
             if lights:
-                err = await self._call("light", service, {"entity_id": lights})
+                err = await self._call("light", service, {"entity_id": lights, **fade})
                 if err:
                     errors.append(err)
                 else:
@@ -323,7 +329,7 @@ class RoomEngine:
                     verify_items.append(item)
 
         if online_lights:
-            data: dict[str, Any] = {"entity_id": online_lights}
+            data: dict[str, Any] = {"entity_id": online_lights, **fade}
             if brightness_pct is not None:
                 data["brightness_pct"] = brightness_pct
             err = await self._call("light", service, data)
@@ -333,7 +339,7 @@ class RoomEngine:
                 applied += len(online_lights)
         for eid, scaled_pct in scaled_lights:
             err = await self._call(
-                "light", service, {"entity_id": eid, "brightness_pct": scaled_pct}
+                "light", service, {"entity_id": eid, "brightness_pct": scaled_pct, **fade}
             )
             if err:
                 errors.append(err)
@@ -742,15 +748,18 @@ class RoomEngine:
             await self._lights(room, on=False)
             rs.switch_on = False
             self._note(room, "Lichtschalter → aus")
-        elif action == "toggle":
+        elif action in ("toggle", "instant"):
+            # "instant" = like an old house: hard on/off, no fade at all.
+            fade = 0.0 if action == "instant" else None
+            suffix = " (ohne Fade)" if action == "instant" else ""
             if self.lights_on(room):
-                await self._lights(room, on=False)
+                await self._lights(room, on=False, transition=fade)
                 rs.switch_on = False
-                self._note(room, "Lichtschalter → aus")
+                self._note(room, f"Lichtschalter → aus{suffix}")
             else:
                 rs.switch_on = True
-                self._note(room, "Lichtschalter → an")
-                await self._lights(room, on=True, brightness_pct=bri_pct)
+                self._note(room, f"Lichtschalter → an{suffix}")
+                await self._lights(room, on=True, brightness_pct=bri_pct, transition=fade)
         else:  # bright / scene: first press on, second press off
             if rs.switch_on and self.lights_on(room):
                 await self._lights(room, on=False)

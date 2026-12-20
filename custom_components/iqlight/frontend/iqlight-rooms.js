@@ -1,4 +1,4 @@
-/* IQLight 0.11.1 · rooms tab and per-mode room rules · zero dependencies */
+/* IQLight 0.12.0 · rooms tab and per-mode room rules · zero dependencies */
 import {
   LIGHT_KIND_META,
   brightnessToPercent,
@@ -8,8 +8,8 @@ import {
   itemSwatchColor,
   percentToBrightness,
   roomKindMeta,
-} from "./iqlight-utils.js?v=0.11.1";
-import { formatCalibrationBadge } from "./iqlight-combined.js?v=0.11.1";
+} from "./iqlight-utils.js?v=0.12.0";
+import { formatCalibrationBadge } from "./iqlight-combined.js?v=0.12.0";
 
 const ROOM_CAL_KELVINS = [2700, 3500, 4000, 5000, 6500];
 
@@ -113,6 +113,7 @@ function renderRoomCalibrationSection(panel, room, cat) {
 export const SWITCH_ACTIONS = [
   ["ignore", "Nichts tun (Schalter gesperrt)"],
   ["toggle", "An / Aus umschalten"],
+  ["instant", "An / Aus sofort (0 Fade, wie ein altes Haus)"],
   ["bright", "Hell schalten (nochmal drücken = aus)"],
   ["off", "Licht ausschalten"],
   ["scene", "Szene schalten (nochmal drücken = aus)"],
@@ -1854,7 +1855,7 @@ export function renderGlobalDefaultsForm(d, cat, rooms = []) {
           <select data-rb="default|switch_action">${options(SWITCH_ACTIONS, d.switch_action)}</select>
         </label>
         ${
-          d.switch_action === "bright" || d.switch_action === "toggle"
+          ["bright", "toggle", "instant"].includes(d.switch_action)
             ? `<label class="field">Helligkeit beim Einschalten (%)
                 <input type="number" min="1" max="100" step="1" value="${d.switch_brightness_pct}" data-rb="default|switch_brightness_pct" />
               </label>`
@@ -1942,7 +1943,7 @@ export function renderSingleRoomModeBody(profile, room, cat, openSubPanels = nul
   ];
   if (defaults.motion_only_when_dark) globalBrightParts.push("nur dunkel");
   const globalSwitchParts = [switchActionShort(defaults.switch_action)];
-  if (defaults.switch_action === "bright" || defaults.switch_action === "toggle") {
+  if (["bright", "toggle", "instant"].includes(defaults.switch_action)) {
     globalSwitchParts.push(`${defaults.switch_brightness_pct} %`);
   }
   if (defaults.motion_enabled && defaults.switch_action !== "ignore" && defaults.switch_pause_minutes > 0) {
@@ -2081,7 +2082,7 @@ export function renderSingleRoomModeBody(profile, room, cat, openSubPanels = nul
                     : ""
                 }
                 ${
-                  effAction === "bright" || effAction === "toggle"
+                  ["bright", "toggle", "instant"].includes(effAction)
                     ? `<input type="number" min="1" max="100" step="1" value="${ov.brightness_pct ?? ""}" placeholder="%" title="Eigene Helligkeit %" style="width:74px;" data-mrsw="${escapeHtml(room.id)}|${escapeHtml(eid)}|brightness_pct" />`
                     : ""
                 }
@@ -2360,7 +2361,7 @@ export function renderSingleRoomModeBody(profile, room, cat, openSubPanels = nul
                       <select data-rb="${escapeHtml(room.id)}|switch_action">${options(SWITCH_ACTIONS, b.switch_action)}</select>
                     </label>
                     ${
-                      b.switch_action === "bright" || b.switch_action === "toggle"
+                      ["bright", "toggle", "instant"].includes(b.switch_action)
                         ? `<label class="field">Helligkeit beim Einschalten (%)
                             <input type="number" min="1" max="100" step="1" value="${b.switch_brightness_pct}" data-rb="${escapeHtml(room.id)}|switch_brightness_pct" />
                           </label>`

@@ -515,6 +515,32 @@ class EngineTests(unittest.TestCase):
 
         run(go())
 
+    def test_switch_instant_has_no_fade(self) -> None:
+        cfg, room = _config_with_room()
+        cfg.profiles["normal"].room_defaults.switch_action = "instant"
+        h = Harness(cfg)
+
+        async def go():
+            await h.change("event.kueche_taster", "t1")
+            self.assertEqual(
+                h.hass.services.calls[0],
+                (
+                    "light",
+                    "turn_on",
+                    {"entity_id": ["light.kueche"], "transition": 0.0, "brightness_pct": 100},
+                ),
+            )
+            h.hass.services.calls.clear()
+            h.clock.t += 5
+            await h.change("event.kueche_taster", "t2")
+            self.assertEqual(
+                h.hass.services.calls[0],
+                ("light", "turn_off", {"entity_id": ["light.kueche"], "transition": 0.0}),
+            )
+            self.assertEqual(h.hass.states.get("light.kueche").state, "off")
+
+        run(go())
+
     def test_switch_second_press_turns_off_and_debounce(self) -> None:
         cfg, room = _config_with_room()
         h = Harness(cfg)
