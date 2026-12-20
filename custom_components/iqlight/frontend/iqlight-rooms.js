@@ -1,4 +1,4 @@
-/* IQLight 0.20.0 · rooms tab and per-mode room rules · zero dependencies */
+/* IQLight 0.20.1 · rooms tab and per-mode room rules · zero dependencies */
 import {
   LIGHT_KIND_META,
   brightnessToPercent,
@@ -8,8 +8,8 @@ import {
   itemSwatchColor,
   percentToBrightness,
   roomKindMeta,
-} from "./iqlight-utils.js?v=0.20.0";
-import { formatCalibrationBadge } from "./iqlight-combined.js?v=0.20.0";
+} from "./iqlight-utils.js?v=0.20.1";
+import { formatCalibrationBadge } from "./iqlight-combined.js?v=0.20.1";
 
 const ROOM_CAL_KELVINS = [2700, 3500, 4000, 5000, 6500];
 
@@ -3317,26 +3317,28 @@ function bindSingleRoomModeEvents(panel, p, { onDirty = null, root = null } = {}
     el.addEventListener("click", () => {
       const [rid, field, val] = el.dataset.mrcat.split("|");
       const rs = settingsFor(rid);
-      if (val === "1" && rs[field] === false) {
-        const key = OVERRIDE_KEYS[field];
-        const count = key ? countActiveOverrides(key, rs) : 0;
-        if (
-          count > 0 &&
-          !window.confirm(
-            `${count} Einzel-Regel${count === 1 ? "" : "n"} gelten nur bei „Eigene“. Mit „Global“ folgen alle Geräte der globalen Vorgabe und die Einzel-Regeln werden entfernt. Fortfahren?`
-          )
-        ) {
-          return;
-        }
-        if (key) rs[key] = {};
-      }
+      const key = OVERRIDE_KEYS[field];
+      const useGlobal = val === "1";
       ensureOwnFlags(rs);
       rs.behavior = { ...p.room_defaults, ...(rs.behavior || {}) };
-      const useGlobal = val === "1";
-      if (!useGlobal && rs[field] !== false) {
-        for (const key of CATEGORY_FIELDS[field] || []) {
-          rs.behavior[key] = p.room_defaults[key];
+      rs.parked = rs.parked || {};
+      if (useGlobal && rs[field] === false) {
+        // Park the own values (incl. device rules) so "Eigene" can bring them back later.
+        const parked = { behavior: {} };
+        for (const k of CATEGORY_FIELDS[field] || []) parked.behavior[k] = rs.behavior[k];
+        if (key) {
+          parked[key] = rs[key] || {};
+          rs[key] = {};
         }
+        rs.parked[field] = parked;
+      } else if (!useGlobal && rs[field] !== false) {
+        const parked = rs.parked[field];
+        for (const k of CATEGORY_FIELDS[field] || []) {
+          rs.behavior[k] =
+            parked?.behavior && k in parked.behavior ? parked.behavior[k] : p.room_defaults[k];
+        }
+        if (key && parked?.[key]) rs[key] = { ...parked[key], ...(rs[key] || {}) };
+        delete rs.parked[field];
         if (field === "use_global_motion" && rs.motion_off_action) {
           rs.behavior.motion_off_action = rs.motion_off_action;
           rs.motion_off_action = null;
