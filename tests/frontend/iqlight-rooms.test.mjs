@@ -20,6 +20,7 @@ import {
   renderModeTargets,
   renderTargets,
   renderRoomAutomations,
+  automationOptionsHtml,
   renderVariants,
   renderSingleRoomModeBody,
   slotOptions,
@@ -686,7 +687,7 @@ test("Sonder-Automatisierungen je Raum und Modus", () => {
   ] };
   const empty = renderRoomAutomations({ id: "flur" }, cat, panel);
   assert.match(empty, /Noch keine Automatisierung/);
-  assert.match(empty, /<option value="automation.treppe">Treppe<\/option>/);
+  assert.match(empty, /<option value="automation.treppe">Treppe \(automation.treppe\)<\/option>/);
   const html = renderRoomAutomations({ id: "flur", automations: { "automation.wandregal": ["party"] } }, cat, panel);
   assert.match(html, /data-ra="automation.wandregal\|party"\s+aria-pressed="true"/);
   assert.match(html, /data-ra="automation.wandregal\|normal"\s+aria-pressed="false"/);
@@ -750,4 +751,19 @@ test("Zustandsvariante: Bewegungsmelder deaktiviert", () => {
   assert.match(html, /Bewegungsmelder deaktiviert/);
   assert.doesNotMatch(html, /data-mrv-light=/);
   assert.doesNotMatch(html, /data-mrv="wohnen\|0\|off_seconds"/);
+});
+
+test("Sonder-Automatisierungen: Suchfeld + Auswahl + Plus", () => {
+  const cat = { automations: [
+    { entity_id: "automation.wandregal", name: "Wandregal Flur", state: "on" },
+    { entity_id: "automation.treppe", name: "Treppen-Lauflicht", state: "off" },
+  ] };
+  const html = renderRoomAutomations({ id: "flur", automations: {} }, cat, { _state: { profiles: [] } });
+  assert.match(html, /id="room-auto-search"/);
+  assert.match(html, /id="room-auto-add"/);
+  assert.match(html, /disabled class="btn btn-primary" type="button" id="btn-room-auto-add"/);
+  const f = automationOptionsHtml(cat.automations, "trep");
+  assert.match(f, /automation.treppe/);
+  assert.doesNotMatch(f, /automation.wandregal/);
+  assert.match(automationOptionsHtml(cat.automations, "xyz"), /Keine Treffer/);
 });

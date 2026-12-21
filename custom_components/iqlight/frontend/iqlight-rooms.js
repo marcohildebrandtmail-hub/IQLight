@@ -1,4 +1,4 @@
-/* IQLight 0.26.2 · rooms tab and per-mode room rules · zero dependencies */
+/* IQLight 0.26.3 · rooms tab and per-mode room rules · zero dependencies */
 import {
   LIGHT_KIND_META,
   brightnessToPercent,
@@ -8,8 +8,8 @@ import {
   itemSwatchColor,
   percentToBrightness,
   roomKindMeta,
-} from "./iqlight-utils.js?v=0.26.2";
-import { formatCalibrationBadge } from "./iqlight-combined.js?v=0.26.2";
+} from "./iqlight-utils.js?v=0.26.3";
+import { formatCalibrationBadge } from "./iqlight-combined.js?v=0.26.3";
 
 const ROOM_CAL_KELVINS = [2700, 3500, 4000, 5000, 6500];
 
@@ -1297,6 +1297,7 @@ export function renderRoomAutomations(room, cat, panel = null) {
   const linked = room.automations || {};
   const all = cat.automations || [];
   const free = all.filter((a) => !(a.entity_id in linked));
+  const query = panel?._roomAutoQuery || "";
   const rows = Object.entries(linked).map(([eid, modes]) => {
     const st = all.find((a) => a.entity_id === eid);
     const label = escapeHtml(st?.name || eid);
@@ -1320,14 +1321,28 @@ export function renderRoomAutomations(room, cat, panel = null) {
       <p>Für Sonderfälle, die besser eine eigene Home-Assistant-Automatisierung bleiben. Wähle die Modi, in denen sie laufen soll:
         IQLight schaltet sie beim Moduswechsel dort ein und in allen anderen Modi aus. Das passiert nur, solange IQLight diesen Raum steuert.</p>
       ${rows.join("") || `<p class="item-meta">Noch keine Automatisierung verknüpft.</p>`}
-      <div class="room-area-field" style="margin-top:8px;">
-        <select id="room-auto-add">
-          <option value="">Automatisierung wählen…</option>
-          ${free.map((a) => `<option value="${escapeHtml(a.entity_id)}">${escapeHtml(a.name)}</option>`).join("")}
-        </select>
-        <button class="btn btn-sm" type="button" id="btn-room-auto-add"><ha-icon icon="mdi:plus"></ha-icon> Hinzufügen</button>
+      <div class="device-picker" style="margin-top:8px;">
+        <label class="search">
+          <ha-icon icon="mdi:magnify"></ha-icon>
+          <input type="search" id="room-auto-search" value="${escapeHtml(query)}" aria-label="Automatisierungen durchsuchen" placeholder="Name oder Entität suchen" />
+        </label>
+        <select id="room-auto-add" aria-label="Automatisierung auswählen">${automationOptionsHtml(free, query)}</select>
+        <button disabled class="btn btn-primary" type="button" id="btn-room-auto-add" aria-label="Automatisierung hinzufügen"><ha-icon icon="mdi:plus"></ha-icon></button>
       </div>
     </section>`;
+}
+
+/** Options for the automation picker, filtered by the search text. */
+export function automationOptionsHtml(automations, query = "") {
+  const q = String(query || "").trim().toLowerCase();
+  const opts = (automations || []).filter(
+    (a) => !q || `${a.entity_id} ${a.name || ""}`.toLowerCase().includes(q)
+  );
+  const head = `<option value="">${opts.length ? "Automatisierung auswählen" : "Keine Treffer"}</option>`;
+  return head + opts
+    .slice(0, 300)
+    .map((a) => `<option value="${escapeHtml(a.entity_id)}">${escapeHtml(a.name || a.entity_id)} (${escapeHtml(a.entity_id)})</option>`)
+    .join("");
 }
 
 function targetCount(selected, count, total) {
@@ -1336,9 +1351,22 @@ function targetCount(selected, count, total) {
 }
 
 function bindTargets(root, room, panel = null) {
-  root.getElementById?.("btn-room-auto-add")?.addEventListener("click", () => {
-    const eid = root.getElementById("room-auto-add")?.value;
+  const autoSel = root.getElementById?.("room-auto-add");
+  const autoBtn = root.getElementById?.("btn-room-auto-add");
+  root.getElementById?.("room-auto-search")?.addEventListener("input", (ev) => {
+    if (panel) panel._roomAutoQuery = ev.target.value;
+    const linked = room.automations || {};
+    const free = (panel?._catalog?.automations || []).filter((a) => !(a.entity_id in linked));
+    if (autoSel) autoSel.innerHTML = automationOptionsHtml(free, ev.target.value);
+    if (autoBtn) autoBtn.disabled = true;
+  });
+  autoSel?.addEventListener("change", () => {
+    if (autoBtn) autoBtn.disabled = !autoSel.value;
+  });
+  autoBtn?.addEventListener("click", () => {
+    const eid = autoSel?.value;
     if (!eid) return;
+    if (panel) panel._roomAutoQuery = "";
     const active = panel?._state?.active_profile_id;
     room.automations = { ...(room.automations || {}), [eid]: active ? [active] : [] };
     panel._render();
