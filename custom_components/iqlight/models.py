@@ -219,7 +219,8 @@ class LightProfile:
         settings = self.rooms.get(room_id)
         if settings is None:
             return ModeRoomSettings(behavior=RoomBehavior.from_dict(None, self.room_defaults))
-        if settings.use_global_motion and (settings.daylight_phases or settings.daylight_scale != 100):
+        tweaked = settings.daylight_phases or settings.daylight_scale != 100
+        if settings.use_global_motion and tweaked:
             # "Global": the room follows the global Tagesverlauf; room tweaks stay
             # stored (back on "Eigene") but do not apply.
             return replace(settings, daylight_phases={}, daylight_scale=100)
