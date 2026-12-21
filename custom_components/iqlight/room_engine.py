@@ -15,6 +15,7 @@ from typing import Any
 
 from homeassistant.core import HomeAssistant
 
+from .activity_log import ActivityLog, async_switch, current_action
 from .daylight import DayMoment, moment_light_values
 from .delivery import SmartDelivery, is_available
 from .device_triggers import DEVICE_TRIGGER_DOMAIN
@@ -121,8 +122,10 @@ class RoomEngine:
         delivery: SmartDelivery | None = None,
         on_change: Callable[[], None] | None = None,
         get_phase: Callable[[], DayMoment | None] | None = None,
+        log: ActivityLog | None = None,
     ) -> None:
         self.hass = hass
+        self.log = log or ActivityLog(now=now, get_mode_name=lambda: self._get_mode().name)
         self._get_phase = get_phase or (lambda: None)
         self._get_config = get_config
         self._get_mode = get_mode
@@ -227,7 +230,13 @@ class RoomEngine:
         rs.last_event = text
         rs.last_event_at = self._now()
         _LOGGER.debug("IQLight %s: %s", room.name, text)
+        if (action := current_action()) is not None and action.room_id == room.id:
+            action.note(text)
         self._on_change()
+
+    def _action(self, source: str, room: Room, **kwargs: Any):
+        """Log everything switched inside this block as one entry of `room`."""
+        return self.log.action(source, room_id=room.id, room_name=room.name, **kwargs)
 
     def record_delivery_note(self, scope: str, text: str) -> None:
         """Store Smart Delivery status notes on the matching room card."""
@@ -396,7 +405,7 @@ class RoomEngine:
 
     async def _call(self, domain: str, service: str, data: dict[str, Any]) -> str | None:
         try:
-            await self.hass.services.async_call(domain, service, data, blocking=True)
+            await async_switch(self.hass, domain, service, data)
             return None
         except Exception as err:  # noqa: BLE001
             _LOGGER.warning("IQLight %s.%s fehlgeschlagen: %s", domain, service, err)
@@ -709,15 +718,17 @@ class RoomEngine:
         rooms = [r for r in self._get_config().ordered_rooms() if self.is_enabled(r.id)]
         if not rooms:
             return total
-        outcomes = await asyncio.gather(
-            *(
-                self._apply_mode_light(
+
+        async def _apply(room: Room) -> ExecutionResult:
+            with self._action("mode", room, mode=mode.name) as action:
+                desc, res = await self._apply_mode_light(
                     self._eff(room, mode), mode.room_settings(room.id), transition
                 )
-                for room in rooms
-            )
-        )
-        for _desc, res in outcomes:
+                if desc:
+                    action.note(f"Modus „{mode.name}“ → {desc}")
+                return res
+
+        for res in await asyncio.gather(*(_apply(room) for room in rooms)):
             total.applied += res.applied
             total.skipped += res.skipped
             total.errors.extend(res.errors)
@@ -728,9 +739,10 @@ class RoomEngine:
     ) -> ExecutionResult:
         """Live-test one room's 'on activate' light setting without changing the active mode."""
         room = room.with_mode_targets(settings)
-        desc, res = await self._apply_mode_light(room, settings, transition)
-        if desc:
-            self._note(room, f"Vorschau: {desc}")
+        with self._action("manual", room):
+            desc, res = await self._apply_mode_light(room, settings, transition)
+            if desc:
+                self._note(room, f"Vorschau: {desc}")
         return res
 
     async def async_mode_activated(
@@ -773,17 +785,19 @@ class RoomEngine:
             for eid, on in room.automation_states(mode.id).items():
                 wanted[eid] = wanted.get(eid, False) or on
         errors: list[str] = []
-        for eid, on in wanted.items():
-            st = self.hass.states.get(eid)
-            if st is None:
-                errors.append(f"Automatisierung nicht gefunden: {eid}")
-                continue
-            if (_state(st) == "on") == on:
-                continue
-            service = "turn_on" if on else "turn_off"
-            err = await self._call("automation", service, {"entity_id": eid})
-            if err:
-                errors.append(err)
+        text = f"Automatisierungen für Modus „{mode.name}“ umgeschaltet"
+        with self.log.action("mode", mode=mode.name, text=text):
+            for eid, on in wanted.items():
+                st = self.hass.states.get(eid)
+                if st is None:
+                    errors.append(f"Automatisierung nicht gefunden: {eid}")
+                    continue
+                if (_state(st) == "on") == on:
+                    continue
+                service = "turn_on" if on else "turn_off"
+                err = await self._call("automation", service, {"entity_id": eid})
+                if err:
+                    errors.append(err)
         return errors
 
     def adopt_leftover_light(self, room: Room, mode: LightProfile) -> None:
@@ -839,6 +853,12 @@ class RoomEngine:
         self, room: Room, sensor: str, *, door_scene: str | None = None, door: bool = False
     ) -> None:
         """Motion (or, with `door`, an opened door/window set to "Licht an")."""
+        with self._action("window" if door else "motion", room, trigger=sensor):
+            await self._motion_detected(room, sensor, door_scene=door_scene, door=door)
+
+    async def _motion_detected(
+        self, room: Room, sensor: str, *, door_scene: str | None, door: bool
+    ) -> None:
         room = self._eff(room)
         groups = room.control_groups()
         ready = []
@@ -1057,6 +1077,10 @@ class RoomEngine:
         self._cancel_off(rs)
 
         async def _off() -> None:
+            with self._action("motion", room):
+                await _run_off()
+
+        async def _run_off() -> None:
             rs.off_cancel = None
             rs.off_at = None
             if (
@@ -1165,6 +1189,10 @@ class RoomEngine:
         self._note(room, "Bewegung → wieder hell")
 
     async def async_switch_pressed(self, room: Room, switch: str) -> None:
+        with self._action("switch", room, trigger=switch):
+            await self._switch_pressed(room, switch)
+
+    async def _switch_pressed(self, room: Room, switch: str) -> None:
         room = self._eff(room)
         if not self.is_enabled(room.id):
             return
@@ -1366,8 +1394,9 @@ class RoomEngine:
                 rs.active_off_minutes = None
                 rs.active_off_action = None
                 rs.active_off_scene = None
-            await self._lights(room, on=False, grouped=False)
-            self._note(room, "Fenster offen → Licht aus")
+            with self._action("window", room, trigger=window):
+                await self._lights(room, on=False, grouped=False)
+                self._note(room, "Fenster offen → Licht aus")
         elif action == "block_motion":
             self._note(room, "Fenster offen → Bewegungsmelder pausiert")
         elif action == "light_on":
@@ -1653,24 +1682,31 @@ class RoomEngine:
             for groups, values_only in ((new_phase, False), (nudge, True)):
                 if not groups:
                     continue
-                await self._apply_daylight(
-                    room,
-                    groups,
-                    moment,
-                    settings,
-                    unrestricted=not room.has_targets,
-                    source="Neue Tagesphase",
-                    transition=fade,
-                    values_only=values_only,
-                )
+                with self._action("daylight", room) as action:
+                    if values_only:
+                        action.note(
+                            f"Tagesverlauf nachgeführt → {moment.phase.name} "
+                            f"({bri} %, {kelvin} K)"
+                        )
+                    await self._apply_daylight(
+                        room,
+                        groups,
+                        moment,
+                        settings,
+                        unrestricted=not room.has_targets,
+                        source="Neue Tagesphase",
+                        transition=fade,
+                        values_only=values_only,
+                    )
 
     async def async_preview_daylight(
         self, room: Room, settings: ModeRoomSettings, moment: DayMoment
     ) -> ExecutionResult:
         """Test a phase/moment in one room (whole room, independent of the active mode)."""
-        return await self._apply_daylight(
-            room, [room], moment, settings, unrestricted=True, source="Test"
-        )
+        with self._action("manual", room):
+            return await self._apply_daylight(
+                room, [room], moment, settings, unrestricted=True, source="Test"
+            )
 
     # ------------------------------------------------------------- pause/resume
     def pause(self, room: Room, minutes: float) -> None:

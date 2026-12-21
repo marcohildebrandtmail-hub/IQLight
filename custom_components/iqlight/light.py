@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from typing import Any
 
 from homeassistant.components.light import (
@@ -22,6 +23,7 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.event import async_track_state_change_event
 from homeassistant.helpers.restore_state import RestoreEntity
 
+from .activity_log import current_action, describe_call, record_failure
 from .combined_lights import CombinedLight, cct_to_channels, channels_to_cct
 from .entity import IQLightEntity
 from .runtime import IQLightRuntime
@@ -238,6 +240,28 @@ class IQLightCombinedLight(IQLightEntity, RestoreEntity, LightEntity):
         self._tracked_channels = None
         await super().async_will_remove_from_hass()
 
+    @contextmanager
+    def _logged(self, service: str, kwargs: dict[str, Any]) -> Iterator[None]:
+        """Log a switch from outside IQLight (app, voice, automation).
+
+        If IQLight switches this light itself, the running action has it already.
+        The two channels behind the light are not logged separately.
+        """
+        if current_action() is not None:
+            yield
+            return
+        room = next(
+            (r for r in self.runtime.config.ordered_rooms() if self.entity_id in r.lights), None
+        )
+        with self.runtime.log.action(
+            "external",
+            room_id=room.id if room else None,
+            room_name=room.name if room else None,
+            text=f"Kombi-Leuchte von außen {'aus' if service == 'turn_off' else 'an'}",
+        ) as action:
+            action.add(describe_call(service, {"entity_id": self.entity_id, **kwargs}))
+            yield
+
     async def _set_channel(
         self, entity_id: str, bri: int, transition: float | None
     ) -> None:
@@ -260,6 +284,14 @@ class IQLightCombinedLight(IQLightEntity, RestoreEntity, LightEntity):
             await self.hass.services.async_call("light", "turn_off", data, blocking=True)
 
     async def async_turn_on(self, **kwargs: Any) -> None:
+        with self._logged("turn_on", kwargs):
+            await self._turn_on(**kwargs)
+
+    async def async_turn_off(self, **kwargs: Any) -> None:
+        with self._logged("turn_off", kwargs):
+            await self._turn_off(**kwargs)
+
+    async def _turn_on(self, **kwargs: Any) -> None:
         cfg = self._cfg()
         if cfg is None:
             return
@@ -299,10 +331,11 @@ class IQLightCombinedLight(IQLightEntity, RestoreEntity, LightEntity):
         )
         for eid, res in zip((cfg.warm_entity_id, cfg.cold_entity_id), results, strict=True):
             if isinstance(res, Exception):
+                record_failure(eid, str(res))
                 _LOGGER.warning("IQLight Kombi-Leuchte %s (%s) Fehler: %s", cfg.name, eid, res)
         self.async_write_ha_state()
 
-    async def async_turn_off(self, **kwargs: Any) -> None:
+    async def _turn_off(self, **kwargs: Any) -> None:
         cfg = self._cfg()
         if cfg is None:
             return
@@ -314,6 +347,7 @@ class IQLightCombinedLight(IQLightEntity, RestoreEntity, LightEntity):
         )
         for eid, res in zip((cfg.warm_entity_id, cfg.cold_entity_id), results, strict=True):
             if isinstance(res, Exception):
+                record_failure(eid, str(res))
                 _LOGGER.warning("IQLight Kombi-Leuchte %s (%s) Aus-Fehler: %s", cfg.name, eid, res)
         self.async_write_ha_state()
 

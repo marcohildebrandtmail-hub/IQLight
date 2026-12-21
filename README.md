@@ -4,6 +4,14 @@ Lokale Home-Assistant-Integration für **Lichtprofile, Live-Snapshots und Automa
 
 > **Wichtig:** IQLight greift nach der Installation **nicht** in bestehende Home-Assistant-Automatisierungen ein. Alles läuft vollständig lokal und opt-in.
 
+## Protokoll der letzten 7 Tage (v0.28.0)
+
+Der Reiter **Protokoll** zeigt jede Schaltaktion von IQLight mit Uhrzeit, Raum, Auslöser (Melder, Taster, Fenster, Modus, Tagesverlauf, Bedienung im Panel), aktivem Modus und allen geschalteten Geräten samt Helligkeit, Kelvin oder Farbe. Nicht erreichbare Geräte und Fehler sind rot markiert.
+
+- Filter nach Raum, Auslöser und Tag, dazu eine Suche nach Lampe, Melder oder Raum.
+- Einträge bleiben 7 Tage gespeichert, auch über einen Neustart von Home Assistant hinweg. Ältere werden automatisch gelöscht. Gespeichert wird lokal in `.storage`, gebündelt höchstens alle 30 Sekunden.
+- Nicht enthalten sind Lampen, die Home Assistant, eine App oder ein Schalter ohne IQLight schaltet (Ausnahme: Kombi-Leuchten, weil IQLight deren Kanäle steuert), und Bewegungen, bei denen IQLight nichts geschaltet hat.
+
 ## Stufenloser Tagesverlauf nach Sonnenstand (v0.17.0)
 
 - Die Phase **Tag** folgt jetzt der Sonnenhöhe (aus Breiten-/Längengrad von Home Assistant): mittags der Höchstwert (100 %, 4600 K), zum Horizont hin der Horizontwert (80 %, 3100 K). Mittags wird immer der Höchstwert erreicht, im Winter wie im Sommer. Jede Phase kann „Fest“ oder „Nach Sonnenstand“ sein.

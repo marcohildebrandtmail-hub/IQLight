@@ -23,6 +23,7 @@ jobs:
       - run: node --check custom_components/iqlight/frontend/iqlight-rooms.js
       - run: node --check custom_components/iqlight/frontend/iqlight-card.js
       - run: node --check custom_components/iqlight/frontend/iqlight-utils.js
+      - run: node --check custom_components/iqlight/frontend/iqlight-log.js
       - run: node --check custom_components/iqlight/frontend/iqlight-rooms.js
       - run: node --test tests/frontend/*.test.mjs
   hassfest:

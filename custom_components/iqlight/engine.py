@@ -8,6 +8,7 @@ from typing import Any
 
 from homeassistant.core import HomeAssistant
 
+from .activity_log import async_switch, record_failure
 from .models import ExecutionResult, GlobalSettings, LightProfile, ProfileItem
 
 _LOGGER = logging.getLogger(__name__)
@@ -37,32 +38,27 @@ async def apply_item(
 
     state_obj = hass.states.get(eid)
     if state_obj is None:
+        record_failure(eid, "nicht gefunden")
         return False, f"Entität nicht gefunden: {eid}"
     if state_obj.state == "unavailable" and dom != "scene":
+        record_failure(eid, "nicht erreichbar")
         return False, f"Entität nicht erreichbar: {eid}"
 
     try:
         if dom == "switch":
             service = "turn_on" if item.state == "on" else "turn_off"
-            await hass.services.async_call(
-                "switch", service, {"entity_id": eid}, blocking=True
-            )
+            await async_switch(hass, "switch", service, {"entity_id": eid})
             return True, None
 
         if dom == "scene":
-            await hass.services.async_call(
-                "scene", "turn_on", {"entity_id": eid}, blocking=True
-            )
+            await async_switch(hass, "scene", "turn_on", {"entity_id": eid})
             return True, None
 
         if dom in ("select", "input_select"):
             if not item.option:
                 return False, None
-            await hass.services.async_call(
-                dom,
-                "select_option",
-                {"entity_id": eid, "option": item.option},
-                blocking=True,
+            await async_switch(
+                hass, dom, "select_option", {"entity_id": eid, "option": item.option}
             )
             return True, None
 
@@ -70,7 +66,7 @@ async def apply_item(
             if item.state == "off":
                 data: dict[str, Any] = {"entity_id": eid}
                 _set_transition(data, item, default_transition)
-                await hass.services.async_call("light", "turn_off", data, blocking=True)
+                await async_switch(hass, "light", "turn_off", data)
                 return True, None
 
             data = {"entity_id": eid}
@@ -91,7 +87,7 @@ async def apply_item(
             if item.effect is not None:
                 data["effect"] = item.effect
             _set_transition(data, item, default_transition)
-            await hass.services.async_call("light", "turn_on", data, blocking=True)
+            await async_switch(hass, "light", "turn_on", data)
             return True, None
 
     except Exception as err:  # noqa: BLE001
@@ -173,9 +169,7 @@ async def sync_external_blockers(
             errors.append(f"Blocker-Helfer nicht gefunden: {eid}")
             continue
         try:
-            await hass.services.async_call(
-                "input_boolean", service, {"entity_id": eid}, blocking=True
-            )
+            await async_switch(hass, "input_boolean", service, {"entity_id": eid})
         except Exception as err:  # noqa: BLE001
             errors.append(f"{eid}: {err}")
     return errors

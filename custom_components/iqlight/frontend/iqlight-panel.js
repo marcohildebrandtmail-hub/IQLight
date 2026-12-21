@@ -1,5 +1,5 @@
-/* IQLight 0.27.2 · native ES module sidebar panel · zero build step */
-import { DESIGN_CSS, LOGO, masterSwitch } from "./iqlight-design.js?v=0.27.2";
+/* IQLight 0.28.0 · native ES module sidebar panel · zero build step */
+import { DESIGN_CSS, LOGO, masterSwitch } from "./iqlight-design.js?v=0.28.0";
 import {
   PRESET_COLORS,
   PRESET_ICONS,
@@ -10,16 +10,16 @@ import {
   itemSwatchColor,
   percentToBrightness,
   profileStatsText,
-} from "./iqlight-utils.js?v=0.27.2";
-import { bindCombinedTab, renderCombinedTab } from "./iqlight-combined.js?v=0.27.2";
+} from "./iqlight-utils.js?v=0.28.0";
+import { bindCombinedTab, renderCombinedTab } from "./iqlight-combined.js?v=0.28.0";
 import {
   bindModeRooms,
   bindRoomsTab,
   renderModeRooms,
   renderRoomsTab,
   setDaylightContext,
-} from "./iqlight-rooms.js?v=0.27.2";
-import { bindDaylightTab, renderDaylightTab } from "./iqlight-daylight.js?v=0.27.2";
+} from "./iqlight-rooms.js?v=0.28.0";
+import { bindDaylightTab, renderDaylightTab } from "./iqlight-daylight.js?v=0.28.0";
 import {
   OVERVIEW_CSS,
   bindOverviewTab,
@@ -27,14 +27,16 @@ import {
   litRooms,
   renderOverviewTab,
   tickOverview,
-} from "./iqlight-overview.js?v=0.27.2";
+} from "./iqlight-overview.js?v=0.28.0";
+import { LOG_CSS, bindLogTab, renderLogTab, tickLog } from "./iqlight-log.js?v=0.28.0";
 
-const FRONTEND_VERSION = "0.27.2";
-const PANEL_TAG = "iqlight-panel-0-27-2";
+const FRONTEND_VERSION = "0.28.0";
+const PANEL_TAG = "iqlight-panel-0-28-0";
 
 const PANEL_CSS = `
 ${DESIGN_CSS}
 ${OVERVIEW_CSS}
+${LOG_CSS}
 :host {
   display: block;
   container: panel / inline-size;
@@ -1110,6 +1112,7 @@ class IQLightPanel extends HTMLElement {
     clearInterval(this._ticker);
     this._ticker = setInterval(() => {
       if (this._tab === "overview") tickOverview(this.shadowRoot);
+      if (this._tab === "log" && this._hass && this._state) tickLog(this);
     }, 1000);
     // Lovelace views and HA panels detach and re-attach elements; resubscribe so
     // live updates keep working after the element comes back.
@@ -1759,6 +1762,7 @@ class IQLightPanel extends HTMLElement {
       ["rooms", "floor-plan", "Räume", "Räume", rooms.length],
       ["daylight", "weather-sunset", "Tagesverlauf", "Tag"],
       ["combined", "lightbulb-multiple-outline", "Kombi-Leuchten", "Kombi", st.combined_lights?.length],
+      ["log", "history", "Protokoll", "Protokoll"],
     ];
     const candidates = this._catalog?.combined_candidates?.length;
     setDaylightContext(st.daylight, st.daylight_status);
@@ -1773,6 +1777,8 @@ class IQLightPanel extends HTMLElement {
             ? renderDaylightTab(this)
           : this._tab === "combined"
             ? renderCombinedTab(this)
+          : this._tab === "log"
+            ? renderLogTab(this)
             : this._renderEditorTab();
 
     this._contentRoot().innerHTML = `
@@ -1939,6 +1945,7 @@ class IQLightPanel extends HTMLElement {
     if (this._tab === "combined") bindCombinedTab(this);
     if (this._tab === "daylight") bindDaylightTab(this);
     if (this._tab === "overview") bindOverviewTab(this);
+    if (this._tab === "log") bindLogTab(this);
     r.getElementById("btn-normal")?.addEventListener("click", () => this._activate("normal"));
 
     r.querySelectorAll(".more-actions button").forEach((el) =>
