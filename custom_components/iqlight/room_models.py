@@ -646,7 +646,8 @@ class VariantCondition:
         return cls(entity_id=eid, state=state or "on")
 
 
-VARIANT_LIGHT_MODES = ("normal", "scene", "color")
+# "disabled": motion is ignored while the variant holds (e.g. helper "Melder aus").
+VARIANT_LIGHT_MODES = ("normal", "scene", "color", "disabled")
 
 
 @dataclass
