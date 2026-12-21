@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 from .combined_lights import CombinedLight, LightCalibration
@@ -219,6 +219,11 @@ class LightProfile:
         settings = self.rooms.get(room_id)
         if settings is None:
             return ModeRoomSettings(behavior=RoomBehavior.from_dict(None, self.room_defaults))
+        tweaked = settings.daylight_phases or settings.daylight_scale != 100
+        if settings.use_global_motion and tweaked:
+            # "Global": the room follows the global Tagesverlauf; room tweaks stay
+            # stored (back on "Eigene") but do not apply.
+            return replace(settings, daylight_phases={}, daylight_scale=100)
         return settings
 
     def room_behavior(self, room_id: str) -> RoomBehavior:

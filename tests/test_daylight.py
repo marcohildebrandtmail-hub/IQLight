@@ -162,7 +162,10 @@ class EngineTests(unittest.IsolatedAsyncioTestCase):
         mode = cfg.profiles["normal"]
         mode.room_defaults.motion_daylight = True
         if settings:
-            mode.rooms[room.id] = models.ModeRoomSettings.from_dict(settings)
+            # Room tweaks of the Tagesverlauf only apply under "Eigene".
+            mode.rooms[room.id] = models.ModeRoomSettings.from_dict(
+                {"use_global_motion": False, **settings}, mode.room_defaults
+            )
         h = Harness(cfg)
         h.phase = _phase(phase_id)
         h.engine._get_phase = lambda: h.phase
@@ -191,6 +194,17 @@ class EngineTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(call["brightness"], round(18 * 255 / 100))  # 35 % × 50 % → 18 %
         self.assertEqual(call["color_temp_kelvin"], 2900)
 
+    async def test_room_tweaks_ignored_under_global(self) -> None:
+        """Marco: on "Global" the room follows the global Tagesverlauf, no room tweaks."""
+        h, room = self._harness("abend")
+        mode = h.cfg.profiles["normal"]
+        mode.rooms[room.id] = models.ModeRoomSettings.from_dict(
+            {"use_global_motion": True, "daylight_scale": 50}, mode.room_defaults
+        )
+        await h.change("binary_sensor.kueche_bewegung", "on")
+        self.assertEqual(self._light_calls(h)[-1]["brightness"], round(35 * 255 / 100))
+        self.assertEqual(mode.rooms[room.id].daylight_scale, 50)  # kept for "Eigene"
+
     async def test_brightness_only_light_gets_no_kelvin(self) -> None:
         h, _room = self._harness()
         h.hass.states.set("light.kueche", "off", supported_color_modes=["brightness"])
@@ -204,9 +218,11 @@ class EngineTests(unittest.IsolatedAsyncioTestCase):
         mode.room_settings(room.id)
         mode.rooms[room.id] = models.ModeRoomSettings.from_dict(
             {
+                "use_global_motion": False,
                 "motion_scene": "scene.hue_ignored",
                 "daylight_phases": {"tag": {"scene": "scene.spots_tag"}},
-            }
+            },
+            mode.room_defaults,
         )
         h = Harness(cfg)
         h.engine._get_phase = lambda: _phase("tag")

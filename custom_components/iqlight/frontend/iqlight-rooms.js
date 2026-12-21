@@ -1,4 +1,4 @@
-/* IQLight 0.26.0 · rooms tab and per-mode room rules · zero dependencies */
+/* IQLight 0.26.1 · rooms tab and per-mode room rules · zero dependencies */
 import {
   LIGHT_KIND_META,
   brightnessToPercent,
@@ -8,8 +8,8 @@ import {
   itemSwatchColor,
   percentToBrightness,
   roomKindMeta,
-} from "./iqlight-utils.js?v=0.26.0";
-import { formatCalibrationBadge } from "./iqlight-combined.js?v=0.26.0";
+} from "./iqlight-utils.js?v=0.26.1";
+import { formatCalibrationBadge } from "./iqlight-combined.js?v=0.26.1";
 
 const ROOM_CAL_KELVINS = [2700, 3500, 4000, 5000, 6500];
 
@@ -2594,7 +2594,7 @@ export function renderVariants(room, rs, cat, openSubPanels = null) {
     .join("");
   return `<div class="sub-card">
     <button type="button" class="subpanel-toggle" data-subpanel="${escapeHtml(key)}" data-default-open="${variants.length ? "1" : "0"}">
-      <span><ha-icon icon="mdi:state-machine" style="--mdc-icon-size:17px;"></ha-icon> <strong>Zustandsvarianten</strong> · Sonderfälle wie „Im Bett“</span>
+      <span><ha-icon icon="mdi:state-machine" style="--mdc-icon-size:17px;"></ha-icon> <strong>Zustandsvarianten</strong> · Sonderfälle</span>
       ${variants.length ? `<span class="badge badge-info">${variants.length}</span>` : ""}
       <span style="margin-left:auto;">${isOpen ? "▴" : "▾"}</span>
     </button>
@@ -3274,7 +3274,7 @@ export function renderSingleRoomModeBody(profile, room, cat, openSubPanels = nul
                         : ""
                     }
                   </div>
-                  ${b.motion_daylight ? renderRoomDaylight(room, rs, cat, openSubPanels) : ""}
+                  ${b.motion_daylight && !gMotion ? renderRoomDaylight(room, rs, cat, openSubPanels) : ""}
                   ${
                     !b.motion_daylight &&
                     !rs.motion_scene &&
