@@ -20,6 +20,7 @@ import {
   renderModeTargets,
   renderTargets,
   renderRoomAutomations,
+  renderRoomsTab,
   ROOM_ICONS,
   automationRoomSummary,
   roomOnlyRelays,
@@ -819,4 +820,13 @@ test("Automatisierungsraum: Schalter und Kartenübersicht", () => {
   assert.match(summary, /Treppen-Lauflicht/);
   assert.match(summary, /Natürliches Licht/);
   assert.ok(ROOM_ICONS.includes("mdi:robot"));
+});
+
+test("Automatisierungsraum-Karte ohne Bewegungsmelder-Status und Pause", () => {
+  const room = { id: "auto", name: "Automatisierungen", icon: "mdi:robot", automation_room: true, automations: {} };
+  const panel = { _state: { rooms: [room], profiles: [], room_status: { auto: { status: "motion", room_switch: true } }, enabled: false }, _catalog: {} };
+  const html = renderRoomsTab(panel);
+  assert.match(html, /Raumschalter AN/);
+  assert.doesNotMatch(html, /Bewegungsmelder aktiv/);
+  assert.doesNotMatch(html, /data-room-pause="auto"/);
 });

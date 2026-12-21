@@ -1,4 +1,4 @@
-/* IQLight 0.27.1 · rooms tab and per-mode room rules · zero dependencies */
+/* IQLight 0.27.2 · rooms tab and per-mode room rules · zero dependencies */
 import {
   LIGHT_KIND_META,
   brightnessToPercent,
@@ -8,8 +8,8 @@ import {
   itemSwatchColor,
   percentToBrightness,
   roomKindMeta,
-} from "./iqlight-utils.js?v=0.27.1";
-import { formatCalibrationBadge } from "./iqlight-combined.js?v=0.27.1";
+} from "./iqlight-utils.js?v=0.27.2";
+import { formatCalibrationBadge } from "./iqlight-combined.js?v=0.27.2";
 
 const ROOM_CAL_KELVINS = [2700, 3500, 4000, 5000, 6500];
 
@@ -1104,7 +1104,7 @@ export function renderRoomsTab(panel) {
                     : ""
                 }
                 ${
-                  hideDisabledBadge
+                  hideDisabledBadge || room.automation_room
                     ? ""
                     : `<span class="badge ${meta.cls}"><ha-icon icon="${meta.icon}" style="--mdc-icon-size:14px;"></ha-icon> ${meta.label}${pausedText}</span>`
                 }
@@ -1114,7 +1114,7 @@ export function renderRoomsTab(panel) {
                     : ""
                 }
               ${s.partially_paused ? '<span class="badge badge-lock">Teilweise pausiert</span>' : ""}
-              ${roomKindSummaryBadges(room, cat)}
+              ${room.automation_room ? "" : roomKindSummaryBadges(room, cat)}
             </div>
             ${room.automation_room ? automationRoomSummary(room, cat, st.profiles || []) : `<div class="room-slots">
               ${ROOM_SLOTS.map(
@@ -1141,7 +1141,9 @@ export function renderRoomsTab(panel) {
                 ? `<button class="btn btn-sm btn-primary" data-room-edit="${escapeHtml(room.id)}"><ha-icon icon="mdi:robot"></ha-icon> Automatisierungen</button>`
                 : `<button class="btn btn-sm btn-primary" data-room-rules="${escapeHtml(room.id)}"><ha-icon icon="mdi:tune"></ha-icon> Modus-Regeln</button>`}
               ${
-                s.status === "paused" || s.partially_paused
+                room.automation_room
+                  ? ""
+                  : s.status === "paused" || s.partially_paused
                   ? `<button class="btn btn-sm" data-room-resume="${escapeHtml(room.id)}"><ha-icon icon="mdi:play"></ha-icon> Fortsetzen</button>`
                   : s.status === "motion"
                     ? `<button class="btn btn-sm" title="Bewegungsmelder 30 Minuten pausieren" data-room-pause="${escapeHtml(room.id)}"><ha-icon icon="mdi:pause"></ha-icon> 30 min</button>`
