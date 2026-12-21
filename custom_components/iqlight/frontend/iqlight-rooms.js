@@ -1104,7 +1104,11 @@ export function renderRoomsTab(panel) {
                     : ""
                 }
                 ${
-                  hideDisabledBadge || room.automation_room
+                  room.automation_room
+                    ? st.enabled !== false || s.room_switch
+                      ? `<span class="badge badge-open"><ha-icon icon="mdi:robot" style="--mdc-icon-size:14px;"></ha-icon> Automatisierungen schalten aktiv</span>`
+                      : `<span class="badge badge-lock"><ha-icon icon="mdi:robot-off" style="--mdc-icon-size:14px;"></ha-icon> Automatisierungen schalten aus</span>`
+                    : hideDisabledBadge
                     ? ""
                     : `<span class="badge ${meta.cls}"><ha-icon icon="${meta.icon}" style="--mdc-icon-size:14px;"></ha-icon> ${meta.label}${pausedText}</span>`
                 }

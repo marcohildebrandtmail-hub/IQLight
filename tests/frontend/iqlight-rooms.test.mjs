@@ -828,5 +828,6 @@ test("Automatisierungsraum-Karte ohne Bewegungsmelder-Status und Pause", () => {
   const html = renderRoomsTab(panel);
   assert.match(html, /Raumschalter AN/);
   assert.doesNotMatch(html, /Bewegungsmelder aktiv/);
+  assert.match(html, /Automatisierungen schalten aktiv/);
   assert.doesNotMatch(html, /data-room-pause="auto"/);
 });
