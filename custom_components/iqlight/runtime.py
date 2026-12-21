@@ -18,6 +18,7 @@ from homeassistant.helpers.event import (
 )
 from homeassistant.util import dt as dt_util
 
+from .activity_log import ActivityLog, async_switch
 from .combined_lights import (
     CombinedLight,
     LightCalibration,
@@ -51,7 +52,7 @@ from .models import (
 from .room_engine import RoomEngine
 from .room_models import ModeRoomSettings, Room, new_room_id
 from .snapshot import _resolve_area_id, affected_entities, capture_live_items
-from .store import IQLightStore
+from .store import IQLightStore, make_log_store
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -71,6 +72,10 @@ class IQLightRuntime:
         # Serialises profile switches so two quick clicks cannot interleave and leave
         # lights and the stored active profile out of sync.
         self._apply_lock = asyncio.Lock()
+        self.log = ActivityLog(
+            make_store=lambda slot: make_log_store(hass, slot),
+            get_mode_name=lambda: self.active_profile.name,
+        )
         self.delivery = SmartDelivery(
             hass,
             track_state=self._track_delivery_states,
@@ -86,6 +91,7 @@ class IQLightRuntime:
             delivery=self.delivery,
             on_change=self.publish,
             get_phase=self.current_phase,
+            log=self.log,
         )
         self._room_unsub: CALLBACK_TYPE | None = None
         self._device_trigger_unsub: CALLBACK_TYPE | None = None
@@ -191,10 +197,12 @@ class IQLightRuntime:
 
     async def set_enabled(self, enabled: bool) -> bool:
         """Turn IQLight on or off persistently without losing configuration."""
-        self.config.settings.enabled = bool(enabled)
-        self._apply_enabled_state()
-        if self.enabled:
-            await self.rooms.async_sync_automations(self.active_profile)
+        text = f"Hauptschalter {'an' if enabled else 'aus'}"
+        with self.log.action("system", text=text, keep=True):
+            self.config.settings.enabled = bool(enabled)
+            self._apply_enabled_state()
+            if self.enabled:
+                await self.rooms.async_sync_automations(self.active_profile)
         await self.store.async_save(config=self.config)
         self.publish()
         return self.enabled
@@ -210,6 +218,7 @@ class IQLightRuntime:
         if enabled:
             rooms.append(room_id)
         self.config.settings.enabled_rooms = rooms
+        self._log_room(room, "system", f"Raumschalter {'an' if enabled else 'aus'}")
         self._apply_enabled_state()
         if not was_enabled and self.rooms.is_enabled(room_id):
             # Lights already on are handed to motion control so they time out normally.
@@ -219,8 +228,16 @@ class IQLightRuntime:
         self.publish()
         return self.room_switch_on(room_id)
 
+    def _log_room(self, room: Room, source: str, text: str) -> None:
+        """Log something that switches no light itself but explains later behaviour."""
+        with self.log.action(
+            source, room_id=room.id, room_name=room.name, text=text, keep=True
+        ):
+            pass
+
     async def start(self) -> None:
         await self.store.async_load()
+        await self.log.async_load()
         self._refresh_auto_reset_listener()
         self._refresh_room_listener()
         self._last_phase_id = (phase := self.current_phase()) and phase.id
@@ -370,6 +387,7 @@ class IQLightRuntime:
         self.delivery.stop()
         self.rooms.stop()
         self._listeners.clear()
+        await self.log.async_flush()
 
     def _clear_device_triggers(self) -> None:
         self._device_trigger_gen += 1
@@ -494,11 +512,15 @@ class IQLightRuntime:
             return
         target_state = profile.auto_reset_state or "on"
 
+        async def _reset() -> None:
+            with self.log.action("mode", trigger=reset_entity):
+                await self.reset_normal(restore_previous=False)
+
         @callback
         def _on_state_change(event: Event) -> None:
             new_state = event.data.get("new_state")
             if new_state is not None and str(new_state.state) == target_state:
-                self.hass.async_create_task(self.reset_normal(restore_previous=False))
+                self.hass.async_create_task(_reset())
 
         self._auto_reset_unsub = async_track_state_change_event(
             self.hass, [reset_entity], _on_state_change
@@ -565,7 +587,11 @@ class IQLightRuntime:
         if profile_id not in self.config.profiles:
             raise ValueError(f"Unbekanntes Profil: {profile_id}")
         async with self._apply_lock:
-            return await self._activate_locked(profile_id, transition)
+            name = self.config.profiles[profile_id].name
+            with self.log.action(
+                "mode", mode=name, text=f"Modus „{name}“ aktiviert", keep=True
+            ):
+                return await self._activate_locked(profile_id, transition)
 
     def _room_affected_entities(self, profile: LightProfile) -> list[str]:
         """Collect entities changed by per-room 'on_activate' rules (for Undo backup)."""
@@ -702,15 +728,18 @@ class IQLightRuntime:
                 if self.stopped or self.active_profile_id != profile.id:
                     return
                 items = self._enabled_room_filter(profile.items)
-                if items:
-                    await apply_items(
-                        self.hass,
-                        profile.id,
-                        items,
-                        transition=transition,
-                        switch_settle_seconds=0.0,
-                    )
-                await self.rooms.async_apply_mode_lights(profile, transition)
+                with self.log.action(
+                    "mode", mode=profile.name, text=f"Modus „{profile.name}“ → Wiederholung"
+                ):
+                    if items:
+                        await apply_items(
+                            self.hass,
+                            profile.id,
+                            items,
+                            transition=transition,
+                            switch_settle_seconds=0.0,
+                        )
+                    await self.rooms.async_apply_mode_lights(profile, transition)
         except asyncio.CancelledError:
             return
 
@@ -729,7 +758,10 @@ class IQLightRuntime:
                 "einschalten."
             )
         async with self._apply_lock:
-            return await self._restore_locked(switch_to_normal)
+            with self.log.action("mode", text="Rückgängig → vorheriger Zustand") as action:
+                result = await self._restore_locked(switch_to_normal)
+                action.keep()
+                return result
 
     async def _restore_locked(self, switch_to_normal: bool) -> ExecutionResult:
         undo = self.store.last_undo
@@ -1048,10 +1080,15 @@ class IQLightRuntime:
         self.publish()
 
     async def pause_room(self, room_id: str, minutes: float) -> None:
-        self.rooms.pause(self.get_room(room_id), max(0.5, min(720.0, float(minutes))))
+        room = self.get_room(room_id)
+        minutes = max(0.5, min(720.0, float(minutes)))
+        self._log_room(room, "manual", f"Bewegungsmelder pausiert für {minutes:g} min")
+        self.rooms.pause(room, minutes)
 
     async def resume_room(self, room_id: str) -> None:
-        await self.rooms.async_resume(self.get_room(room_id))
+        room = self.get_room(room_id)
+        self._log_room(room, "manual", "Bewegungsmelder wieder freigegeben")
+        await self.rooms.async_resume(room)
 
     async def preview_room_mode(
         self, room_id: str, raw_settings: dict[str, Any], transition: float = 1.0
@@ -1063,6 +1100,21 @@ class IQLightRuntime:
         if settings.on_activate == "scene" and not settings.activate_scene:
             settings.on_activate = "keep"
         return await self.rooms.async_preview_room(room, settings, transition)
+
+    # --------------------------------------------------------------- Protokoll
+    def _entity_name(self, entity_id: str) -> str:
+        state = self.hass.states.get(entity_id)
+        return str(state.attributes.get("friendly_name") or "") if state else ""
+
+    def query_log(self, *, room_id: str | None = None, **filters: Any) -> dict[str, Any]:
+        """Log entries for the panel, newest first."""
+        room = self.config.rooms.get(room_id) if room_id else None
+        return self.log.query(
+            room_id=room_id,
+            room_lights=room.lights if room else (),
+            name_of=self._entity_name,
+            **filters,
+        )
 
     # --------------------------------------------------------- combined lights
     def combined_light_entity_id(self, light_id: str) -> str:
@@ -1243,6 +1295,24 @@ class IQLightRuntime:
         brightness_scale: int = 100,
     ) -> dict[str, Any]:
         """Apply temporary calibration values live without modifying stored config."""
+        with self.log.action("manual", text="Licht-Korrektur getestet"):
+            return await self._preview_calibration(
+                entity_id,
+                test_kelvin=test_kelvin,
+                test_brightness_pct=test_brightness_pct,
+                kelvin_offset=kelvin_offset,
+                brightness_scale=brightness_scale,
+            )
+
+    async def _preview_calibration(
+        self,
+        entity_id: str,
+        *,
+        test_kelvin: int,
+        test_brightness_pct: int,
+        kelvin_offset: int,
+        brightness_scale: int,
+    ) -> dict[str, Any]:
         eid = str(entity_id or "").strip()
         if entity_domain(eid) != "light":
             raise ValueError(f"Ungültige Licht-Entität: {eid}")
@@ -1269,16 +1339,11 @@ class IQLightRuntime:
                 if ch_st is None or str(ch_st.state) in ("unavailable", "unknown"):
                     return
                 if ch_bri > 0:
-                    await self.hass.services.async_call(
-                        "light",
-                        "turn_on",
-                        {"entity_id": ch_eid, "brightness": ch_bri},
-                        blocking=True,
+                    await async_switch(
+                        self.hass, "light", "turn_on", {"entity_id": ch_eid, "brightness": ch_bri}
                     )
                 else:
-                    await self.hass.services.async_call(
-                        "light", "turn_off", {"entity_id": ch_eid}, blocking=True
-                    )
+                    await async_switch(self.hass, "light", "turn_off", {"entity_id": ch_eid})
 
             results = await asyncio.gather(
                 _push_ch(cl.warm_entity_id, warm_bri),
@@ -1317,7 +1382,7 @@ class IQLightRuntime:
             if hi_k is not None:
                 send_k = min(int(hi_k), send_k)
             data["color_temp_kelvin"] = send_k
-        await self.hass.services.async_call("light", "turn_on", data, blocking=True)
+        await async_switch(self.hass, "light", "turn_on", data)
         return {
             "entity_id": eid,
             "effective_kelvin": data.get("color_temp_kelvin"),
@@ -1329,11 +1394,19 @@ class IQLightRuntime:
     ) -> dict[str, Any]:
         """Set all lights in a room to the same target kelvin using saved calibrations."""
         room = self.get_room(room_id)
+        with self.log.action(
+            "manual", room_id=room.id, room_name=room.name, text=f"Test mit {kelvin} K"
+        ):
+            return await self._preview_room_kelvin(room, kelvin, brightness_pct)
+
+    async def _preview_room_kelvin(
+        self, room: Room, kelvin: int, brightness_pct: int
+    ) -> dict[str, Any]:
         if room.power_switches:
             await self.delivery.turn_on_power_switches(room.power_switches)
         targets = [eid for eid in room.lights if entity_domain(eid) == "light"]
         if not targets:
-            return {"room_id": room_id, "applied": 0, "errors": []}
+            return {"room_id": room.id, "applied": 0, "errors": []}
 
         coros = []
         for eid in targets:
@@ -1346,7 +1419,7 @@ class IQLightRuntime:
                 k_off = cal.kelvin_offset
                 b_scale = cal.brightness_scale
             coros.append(
-                self.preview_calibration(
+                self._preview_calibration(
                     eid,
                     test_kelvin=kelvin,
                     test_brightness_pct=brightness_pct,
@@ -1362,4 +1435,4 @@ class IQLightRuntime:
                 errors.append(f"{eid}: {outcome}")
             else:
                 applied += 1
-        return {"room_id": room_id, "applied": applied, "errors": errors}
+        return {"room_id": room.id, "applied": applied, "errors": errors}

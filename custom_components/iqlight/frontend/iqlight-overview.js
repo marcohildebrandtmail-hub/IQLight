@@ -1,5 +1,5 @@
-/* IQLight 0.27.2 · live overview tab (rooms with lights on, running timers) */
-import { brightnessToPercent, escapeHtml, formatTimestamp } from "./iqlight-utils.js?v=0.27.2";
+/* IQLight 0.28.0 · live overview tab (rooms with lights on, running timers) */
+import { brightnessToPercent, escapeHtml, formatTimestamp } from "./iqlight-utils.js?v=0.28.0";
 
 const SOURCE = {
   motion: { label: "Per Bewegungsmelder an", icon: "mdi:motion-sensor" },
@@ -31,7 +31,7 @@ export function automationsBehind(group, room, state, hass) {
   return Object.keys(room?.automations || {}).filter((eid) => hass?.states?.[eid]?.state === "on");
 }
 
-function entityName(id, hass, catalog) {
+export function entityName(id, hass, catalog) {
   const fn = hass?.states?.[id]?.attributes?.friendly_name;
   if (fn) return fn;
   for (const list of Object.values(catalog || {})) {

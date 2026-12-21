@@ -10,6 +10,13 @@ from homeassistant.helpers.storage import Store
 from .const import DOMAIN, NORMAL_PROFILE_ID, STORAGE_VERSION
 from .models import Configuration, UndoSnapshot
 
+LOG_STORAGE_VERSION = 1
+
+
+def make_log_store(hass: HomeAssistant, slot: int) -> Store[dict[str, Any]]:
+    """One of the rotating day files of the activity log."""
+    return Store(hass, LOG_STORAGE_VERSION, f"{DOMAIN}.log_{slot}", private=True)
+
 
 class IQLightStore:
     """Manages versioned atomic HA storage for profiles, settings, and state."""

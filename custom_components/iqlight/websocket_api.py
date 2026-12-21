@@ -7,6 +7,7 @@ from homeassistant.components import websocket_api
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 
+from .activity_log import SOURCES
 from .const import DOMAIN
 from .runtime import IQLightRuntime
 from .snapshot import async_build_catalog, capture_live_items
@@ -49,6 +50,7 @@ def register(hass: HomeAssistant) -> None:
         ws_test_room_kelvin,
         ws_save_daylight,
         ws_preview_daylight,
+        ws_get_log,
     ):
         websocket_api.async_register_command(hass, handler)
 
@@ -737,3 +739,37 @@ async def ws_preview_daylight(
         connection.send_result(msg["id"], {"result": res.to_dict(), "state": rt.snapshot()})
     except (ValueError, TypeError, HomeAssistantError) as err:
         connection.send_error(msg["id"], "daylight_preview_failed", str(err))
+
+
+@websocket_api.websocket_command(
+    {
+        "type": "iqlight/log/get",
+        vol.Optional("room_id"): vol.Any(str, None),
+        vol.Optional("source"): vol.Any(None, vol.In(SOURCES)),
+        vol.Optional("since"): vol.Any(None, vol.Coerce(float)),
+        vol.Optional("until"): vol.Any(None, vol.Coerce(float)),
+        vol.Optional("text", default=""): str,
+        vol.Optional("limit", default=100): vol.All(int, vol.Range(min=1, max=5000)),
+        # Set while polling: nothing is sent back if the log has not changed since.
+        vol.Optional("revision"): int,
+    }
+)
+@websocket_api.require_admin
+@callback
+def ws_get_log(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict,
+) -> None:
+    try:
+        rt = get_runtime(hass)
+    except HomeAssistantError as err:
+        connection.send_error(msg["id"], "not_loaded", str(err))
+        return
+    if msg.get("revision") == rt.log.revision:
+        connection.send_result(msg["id"], {"unchanged": True})
+        return
+    filters = {key: msg.get(key) for key in ("room_id", "source", "since", "until")}
+    connection.send_result(
+        msg["id"], rt.query_log(**filters, text=msg["text"], limit=msg["limit"])
+    )

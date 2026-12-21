@@ -23,6 +23,13 @@ from typing import Any
 
 from homeassistant.core import HomeAssistant
 
+from .activity_log import (
+    Action,
+    async_switch,
+    current_action,
+    follow_up,
+    record_failure,
+)
 from .combined_lights import LightCalibration, calibrate_profile_item
 from .engine import apply_item
 from .models import ExecutionResult, ProfileItem
@@ -107,6 +114,8 @@ class _ScopeDelivery:
     scene_watch: set[str] = field(default_factory=set)
     timers: list[Callable[[], None]] = field(default_factory=list)
     unsub: Callable[[], None] | None = None
+    # What caused this delivery, so late retries are logged with the same trigger.
+    origin: Action | None = None
 
     def has_pending(self) -> bool:
         return bool(self.pending_items or (self.pending_scene and self.scene_watch))
@@ -163,6 +172,8 @@ class SmartDelivery:
 
     def _emit_note(self, scope: str, text: str) -> None:
         _LOGGER.debug("IQLight SmartDelivery [%s]: %s", scope, text)
+        if (action := current_action()) is not None:
+            action.note(text)
         for listener in list(self._note_listeners):
             try:
                 listener(scope, text)
@@ -244,11 +255,13 @@ class SmartDelivery:
             self.cancel_scope(scope, notify=False)
         existing = self._scopes.get(scope)
         if existing is not None:
+            existing.origin = current_action() or existing.origin
             return existing
         sc = _ScopeDelivery(
             generation=self._next_gen(),
             started_at=self._now(),
             transition=transition,
+            origin=current_action(),
         )
         self._scopes[scope] = sc
         return sc
@@ -318,9 +331,7 @@ class SmartDelivery:
         if not off_switches:
             return 0, [], False
         try:
-            await self.hass.services.async_call(
-                "switch", "turn_on", {"entity_id": off_switches}, blocking=True
-            )
+            await async_switch(self.hass, "switch", "turn_on", {"entity_id": off_switches})
             return len(off_switches), [], True
         except Exception as err:  # noqa: BLE001
             _LOGGER.warning("IQLight switch.turn_on fehlgeschlagen: %s", err)
@@ -403,6 +414,7 @@ class SmartDelivery:
                     continue
                 st = self.hass.states.get(item.entity_id)
                 if st is None:
+                    record_failure(item.entity_id, "nicht gefunden")
                     result.errors.append(f"Entität nicht gefunden: {item.entity_id}")
                     continue
                 if not is_available(st):
@@ -506,9 +518,7 @@ class SmartDelivery:
                 result.errors.append(err)
 
         try:
-            await self.hass.services.async_call(
-                "scene", "turn_on", {"entity_id": scene_id}, blocking=True
-            )
+            await async_switch(self.hass, "scene", "turn_on", {"entity_id": scene_id})
             result.applied += 1
         except Exception as err:  # noqa: BLE001
             _LOGGER.warning("IQLight scene.turn_on %s fehlgeschlagen: %s", scene_id, err)
@@ -564,60 +574,67 @@ class SmartDelivery:
             return
         for scope in list(self._scopes):
             sc = self._scopes.get(scope)
-            if sc is None:
-                continue
-            gen = sc.generation
-            changed = False
+            if sc is not None:
+                with follow_up(sc.origin):
+                    await self._deliver_late(scope, sc, entity_id)
 
-            if entity_id in sc.pending_items:
-                item = sc.pending_items.pop(entity_id)
-                name = _friendly_name(self.hass, entity_id)
-                cal_item = self._apply_calibration(item)
-                applied, err = await apply_item(self.hass, cal_item, sc.transition)
+    async def _deliver_late(self, scope: str, sc: _ScopeDelivery, entity_id: str) -> None:
+        gen = sc.generation
+        changed = False
+
+        if entity_id in sc.pending_items:
+            item = sc.pending_items.pop(entity_id)
+            name = _friendly_name(self.hass, entity_id)
+            cal_item = self._apply_calibration(item)
+            applied, err = await apply_item(self.hass, cal_item, sc.transition)
+            if self._scopes.get(scope) is not sc or sc.generation != gen:
+                return
+            elapsed = max(0.0, self._now() - sc.started_at)
+            if applied:
+                self._emit_note(scope, f"Nachgeliefert ({elapsed:.1f} s): {name}")
+                sc.verify_items[entity_id] = (item, 0)
+                self._schedule(
+                    sc,
+                    VERIFY_DELAYS_SECONDS[0],
+                    lambda s=scope, g=gen: self._run_verify(s, g, 0),
+                )
+            elif err:
+                self._emit_note(scope, f"Nachlieferung fehlgeschlagen ({name}): {err}")
+            changed = True
+
+        if sc.pending_scene and entity_id in sc.scene_watch:
+            sc.scene_watch.discard(entity_id)
+            scene_id = sc.pending_scene
+            try:
+                await async_switch(self.hass, "scene", "turn_on", {"entity_id": scene_id})
                 if self._scopes.get(scope) is not sc or sc.generation != gen:
-                    continue
+                    return
                 elapsed = max(0.0, self._now() - sc.started_at)
-                if applied:
-                    self._emit_note(scope, f"Nachgeliefert ({elapsed:.1f} s): {name}")
-                    sc.verify_items[entity_id] = (item, 0)
-                    self._schedule(
-                        sc,
-                        VERIFY_DELAYS_SECONDS[0],
-                        lambda s=scope, g=gen: self._run_verify(s, g, 0),
-                    )
-                elif err:
-                    self._emit_note(scope, f"Nachlieferung fehlgeschlagen ({name}): {err}")
-                changed = True
+                name = _friendly_name(self.hass, entity_id)
+                self._emit_note(scope, f"Nachgeliefert ({elapsed:.1f} s): {name}")
+            except Exception as err:  # noqa: BLE001
+                _LOGGER.warning(
+                    "IQLight Szene %s Nachlieferung fehlgeschlagen: %s", scene_id, err
+                )
+            if not sc.scene_watch:
+                sc.pending_scene = None
+            changed = True
 
-            if sc.pending_scene and entity_id in sc.scene_watch:
-                sc.scene_watch.discard(entity_id)
-                scene_id = sc.pending_scene
-                try:
-                    await self.hass.services.async_call(
-                        "scene", "turn_on", {"entity_id": scene_id}, blocking=True
-                    )
-                    if self._scopes.get(scope) is not sc or sc.generation != gen:
-                        continue
-                    elapsed = max(0.0, self._now() - sc.started_at)
-                    name = _friendly_name(self.hass, entity_id)
-                    self._emit_note(scope, f"Nachgeliefert ({elapsed:.1f} s): {name}")
-                except Exception as err:  # noqa: BLE001
-                    _LOGGER.warning(
-                        "IQLight Szene %s Nachlieferung fehlgeschlagen: %s", scene_id, err
-                    )
-                if not sc.scene_watch:
-                    sc.pending_scene = None
-                changed = True
-
-            if changed:
-                self._refresh_watch(scope, sc)
-                self._cleanup_if_idle(scope, sc)
-                self._on_change()
+        if changed:
+            self._refresh_watch(scope, sc)
+            self._cleanup_if_idle(scope, sc)
+            self._on_change()
 
     async def _run_verify(self, scope: str, generation: int, retry_idx: int) -> None:
         sc = self._scopes.get(scope)
         if sc is None or sc.generation != generation:
             return
+        with follow_up(sc.origin):
+            await self._verify(scope, sc, generation, retry_idx)
+
+    async def _verify(
+        self, scope: str, sc: _ScopeDelivery, generation: int, retry_idx: int
+    ) -> None:
         targets = [
             (eid, item)
             for eid, (item, idx) in list(sc.verify_items.items())
@@ -683,9 +700,12 @@ class SmartDelivery:
         )
         if light_candidates and not any_on:
             try:
-                await self.hass.services.async_call(
-                    "scene", "turn_on", {"entity_id": scene_id}, blocking=True
-                )
+                with follow_up(sc.origin) as action:
+                    if action is not None:
+                        action.note("Szene nachgezogen (nach Vorschalt-Schalter)")
+                    await async_switch(
+                        self.hass, "scene", "turn_on", {"entity_id": scene_id}
+                    )
                 if self._scopes.get(scope) is sc and sc.generation == generation:
                     self._emit_note(scope, "Szene nachgezogen (nach Vorschalt-Schalter)")
             except Exception as err:  # noqa: BLE001
@@ -720,5 +740,8 @@ class SmartDelivery:
         remaining = sorted(set(sc.pending_items.keys()) | set(sc.scene_watch))
         if remaining:
             names = ", ".join(_friendly_name(self.hass, eid) for eid in remaining)
-            self._emit_note(scope, f"Nicht erreichbar (übersprungen): {names}")
+            with follow_up(sc.origin):
+                self._emit_note(scope, f"Nicht erreichbar (übersprungen): {names}")
+                for eid in remaining:
+                    record_failure(eid, "nicht erreichbar")
         self.cancel_scope(scope)
