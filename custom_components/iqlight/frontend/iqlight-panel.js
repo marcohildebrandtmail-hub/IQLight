@@ -1,5 +1,5 @@
-/* IQLight 0.27.0 · native ES module sidebar panel · zero build step */
-import { DESIGN_CSS, LOGO, masterSwitch } from "./iqlight-design.js?v=0.27.0";
+/* IQLight 0.27.1 · native ES module sidebar panel · zero build step */
+import { DESIGN_CSS, LOGO, masterSwitch } from "./iqlight-design.js?v=0.27.1";
 import {
   PRESET_COLORS,
   PRESET_ICONS,
@@ -10,16 +10,16 @@ import {
   itemSwatchColor,
   percentToBrightness,
   profileStatsText,
-} from "./iqlight-utils.js?v=0.27.0";
-import { bindCombinedTab, renderCombinedTab } from "./iqlight-combined.js?v=0.27.0";
+} from "./iqlight-utils.js?v=0.27.1";
+import { bindCombinedTab, renderCombinedTab } from "./iqlight-combined.js?v=0.27.1";
 import {
   bindModeRooms,
   bindRoomsTab,
   renderModeRooms,
   renderRoomsTab,
   setDaylightContext,
-} from "./iqlight-rooms.js?v=0.27.0";
-import { bindDaylightTab, renderDaylightTab } from "./iqlight-daylight.js?v=0.27.0";
+} from "./iqlight-rooms.js?v=0.27.1";
+import { bindDaylightTab, renderDaylightTab } from "./iqlight-daylight.js?v=0.27.1";
 import {
   OVERVIEW_CSS,
   bindOverviewTab,
@@ -27,10 +27,10 @@ import {
   litRooms,
   renderOverviewTab,
   tickOverview,
-} from "./iqlight-overview.js?v=0.27.0";
+} from "./iqlight-overview.js?v=0.27.1";
 
-const FRONTEND_VERSION = "0.27.0";
-const PANEL_TAG = "iqlight-panel-0-27-0";
+const FRONTEND_VERSION = "0.27.1";
+const PANEL_TAG = "iqlight-panel-0-27-1";
 
 const PANEL_CSS = `
 ${DESIGN_CSS}
