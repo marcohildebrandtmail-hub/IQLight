@@ -226,11 +226,31 @@ class LightProfile:
             return replace(settings, daylight_phases={}, daylight_scale=100)
         return settings
 
-    def room_behavior(self, room_id: str) -> RoomBehavior:
-        """Effective rules for a room: merged per category from mode defaults or room rules."""
+    def room_behavior(self, room_id: str, relay: bool = False) -> RoomBehavior:
+        """Effective rules for a room: merged per category from mode defaults or room rules.
+
+        `relay`: the room only has on/off lights; categories on Global then use the
+        mode's relay defaults (motion on + off timer, switch action) instead of the
+        light ones (no daylight, no dimming).
+        """
         settings = self.rooms.get(room_id)
         if settings is None:
-            return self.room_defaults
+            settings = ModeRoomSettings(behavior=RoomBehavior(**self.room_defaults.to_dict()))
+        merged = self._merged_behavior(settings)
+        if not relay:
+            return merged
+        d = self.room_defaults
+        if settings.use_global_motion:
+            merged.motion_enabled = d.relay_motion_enabled
+            merged.motion_off_minutes = d.relay_motion_off_minutes
+            merged.motion_off_action = "off"
+        merged.motion_daylight = False
+        merged.motion_dim_before_off = False
+        if settings.use_global_switch:
+            merged.switch_action = d.relay_switch_action
+        return merged
+
+    def _merged_behavior(self, settings: ModeRoomSettings) -> RoomBehavior:
         d = self.room_defaults
         b = settings.behavior
         g_motion = settings.use_global_motion

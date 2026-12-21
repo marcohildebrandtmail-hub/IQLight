@@ -49,6 +49,7 @@ MOTION_DOMAINS = ("binary_sensor",)
 WINDOW_DOMAINS = ("binary_sensor", "input_boolean")
 LUX_DOMAINS = ("sensor",)
 
+RELAY_SWITCH_ACTIONS = ("ignore", "toggle", "on", "off")
 SWITCH_ACTIONS = (
     "ignore", "toggle", "instant", "bright", "on", "max_on", "max_toggle",
     "off", "scene", "scene_on", "restore",
@@ -356,6 +357,10 @@ class RoomBehavior:
     switch_kelvin: int | None = None  # colour temperature on switch-on (None = unchanged)
     window_action: str = "normal"
     window_delay_seconds: float = 0.0  # react only after the contact stayed open this long
+    # Global defaults for rooms whose lights only switch on/off (relays, onoff lights).
+    relay_motion_enabled: bool = True
+    relay_motion_off_minutes: float = 5.0
+    relay_switch_action: str = "toggle"
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -377,6 +382,9 @@ class RoomBehavior:
             "switch_kelvin": self.switch_kelvin,
             "window_action": self.window_action,
             "window_delay_seconds": self.window_delay_seconds,
+            "relay_motion_enabled": self.relay_motion_enabled,
+            "relay_motion_off_minutes": self.relay_motion_off_minutes,
+            "relay_switch_action": self.relay_switch_action,
         }
 
     @classmethod
@@ -466,6 +474,16 @@ class RoomBehavior:
                 base.window_delay_seconds,
                 0.0,
                 3600.0,
+            ),
+            relay_motion_enabled=bool(raw.get("relay_motion_enabled", base.relay_motion_enabled)),
+            relay_motion_off_minutes=_float(
+                raw.get("relay_motion_off_minutes", base.relay_motion_off_minutes),
+                base.relay_motion_off_minutes,
+                0.0,
+                720.0,
+            ),
+            relay_switch_action=_choice(
+                raw.get("relay_switch_action"), RELAY_SWITCH_ACTIONS, base.relay_switch_action
             ),
         )
 

@@ -110,7 +110,9 @@ class IQLightRoomSensor(IQLightEntity, SensorEntity):
         if room is None:
             return {"room_id": self._room_id}
         status = self.runtime.rooms.room_status(room)
-        behavior = self.runtime.active_profile.room_behavior(room.id)
+        behavior = self.runtime.active_profile.room_behavior(
+            room.id, relay=self.runtime.rooms.relay_only(room)
+        )
         return {
             **status,
             "mode": self.runtime.active_profile.name,

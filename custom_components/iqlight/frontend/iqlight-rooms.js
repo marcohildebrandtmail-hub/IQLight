@@ -1,4 +1,4 @@
-/* IQLight 0.26.5 · rooms tab and per-mode room rules · zero dependencies */
+/* IQLight 0.26.6 · rooms tab and per-mode room rules · zero dependencies */
 import {
   LIGHT_KIND_META,
   brightnessToPercent,
@@ -8,8 +8,8 @@ import {
   itemSwatchColor,
   percentToBrightness,
   roomKindMeta,
-} from "./iqlight-utils.js?v=0.26.5";
-import { formatCalibrationBadge } from "./iqlight-combined.js?v=0.26.5";
+} from "./iqlight-utils.js?v=0.26.6";
+import { formatCalibrationBadge } from "./iqlight-combined.js?v=0.26.6";
 
 const ROOM_CAL_KELVINS = [2700, 3500, 4000, 5000, 6500];
 
@@ -248,7 +248,33 @@ export const DEFAULT_BEHAVIOR = {
   switch_kelvin: null,
   window_action: "normal",
   window_delay_seconds: 0,
+  relay_motion_enabled: true,
+  relay_motion_off_minutes: 5,
+  relay_switch_action: "toggle",
 };
+
+export const RELAY_SWITCH_ACTIONS = [
+  ["toggle", "An / Aus umschalten"],
+  ["on", "Einschalten"],
+  ["off", "Ausschalten"],
+  ["ignore", "Nichts tun (Schalter gesperrt)"],
+];
+
+/** Mode defaults as they apply to a relay-only room (see LightProfile.room_behavior). */
+export function relayDefaults(defaults) {
+  const d = { ...DEFAULT_BEHAVIOR, ...(defaults || {}) };
+  return {
+    ...d,
+    motion_enabled: d.relay_motion_enabled,
+    motion_off_minutes: d.relay_motion_off_minutes,
+    motion_off_action: "off",
+    motion_daylight: false,
+    motion_dim_before_off: false,
+    switch_action: d.relay_switch_action,
+  };
+}
+
+let GLOBAL_TAB = "lights";
 
 const CATEGORY_FIELDS = {
   use_global_motion: [
@@ -2082,8 +2108,15 @@ export function bindRoomsTab(panel) {
   bindAdoptLux(r.getElementById("rg-form"));
   bindKelvinPresets(r.getElementById("rg-form"));
   const rgForm = r.getElementById("rg-form");
+  rgForm?.querySelectorAll("[data-gd-tab]").forEach((el) =>
+    el.addEventListener("click", () => {
+      GLOBAL_TAB = el.dataset.gdTab === "relays" ? "relays" : "lights";
+      panel._render();
+    })
+  );
   if (panel._roomsGlobalOpen && panel._roomsGlobalDraft && rgForm) {
     const rerenderOnChange = new Set([
+      "relay_motion_enabled",
       "motion_enabled",
       "motion_off_action",
       "switch_action",
@@ -2703,7 +2736,49 @@ export function roomLuxSensors(rooms) {
   return [...counts.entries()].sort((a, b) => b[1] - a[1]);
 }
 
-export function renderGlobalDefaultsForm(d, cat, rooms = []) {
+export function renderGlobalDefaultsForm(d, cat, rooms = [], tab = GLOBAL_TAB) {
+  const tabs = `<div class="seg-toggle" role="tablist" style="margin:4px 0 10px;display:inline-flex;">
+      <button type="button" class="seg-btn ${tab === "relays" ? "" : "active"}" role="tab" aria-selected="${tab !== "relays"}" data-gd-tab="lights"><ha-icon icon="mdi:lightbulb-outline" style="--mdc-icon-size:16px;"></ha-icon> Lichter</button>
+      <button type="button" class="seg-btn ${tab === "relays" ? "active" : ""}" role="tab" aria-selected="${tab === "relays"}" data-gd-tab="relays"><ha-icon icon="mdi:electric-switch" style="--mdc-icon-size:16px;"></ha-icon> Relais / Schalter</button>
+    </div>`;
+  return tabs + (tab === "relays" ? renderRelayDefaultsForm(d) : renderLightDefaultsForm(d, cat, rooms));
+}
+
+function renderRelayDefaultsForm(d) {
+  const r = { ...DEFAULT_BEHAVIOR, ...(d || {}) };
+  return `
+    <div class="item-meta" style="margin-bottom:8px;">Für Räume, in denen nur Relais bzw. reine An/Aus-Leuchten hängen. Mehr als an und aus geht dort nicht, darum gibt es hier keinen Tagesverlauf, keine Helligkeit und kein Abdunkeln. Zeitfenster, Helligkeitssensor und Fenster gelten wie bei den Lichtern.</div>
+    <div class="sub-card">
+      <div class="sub-card-title">
+        <ha-icon icon="mdi:motion-sensor" style="--mdc-icon-size:17px;"></ha-icon>
+        Bewegungsmelder (Relais)
+        <span class="badge ${r.relay_motion_enabled ? "badge-open" : "badge-lock"}" style="margin-left:auto;">${r.relay_motion_enabled ? "Aktiv" : "Aus"}</span>
+      </div>
+      <label class="check-row"><input type="checkbox" data-rb="default|relay_motion_enabled" ${r.relay_motion_enabled ? "checked" : ""} /> Bewegung schaltet an</label>
+      ${
+        r.relay_motion_enabled
+          ? `<div class="form-grid compact" style="margin-top:8px;">
+              <label class="field">Aus nach … Minuten ohne Bewegung (0 = bleibt an)
+                <input type="number" min="0" max="720" step="0.5" value="${r.relay_motion_off_minutes}" data-rb="default|relay_motion_off_minutes" />
+              </label>
+            </div>`
+          : ""
+      }
+    </div>
+    <div class="sub-card">
+      <div class="sub-card-title">
+        <ha-icon icon="mdi:light-switch" style="--mdc-icon-size:17px;"></ha-icon>
+        Lichtschalter / Taster (Relais)
+      </div>
+      <div class="form-grid compact">
+        <label class="field">Lichtschalter gedrückt
+          <select data-rb="default|relay_switch_action">${options(RELAY_SWITCH_ACTIONS, r.relay_switch_action)}</select>
+        </label>
+      </div>
+    </div>`;
+}
+
+function renderLightDefaultsForm(d, cat, rooms = []) {
   const offAction = d.motion_off_action || "off";
   const luxOpts = slotOptions(cat, "lux_sensor", null);
   return `
@@ -2845,13 +2920,16 @@ function buildMotionFlowHtml(flowOn, effOffAction, motionOffMinutes, flowOff) {
 }
 
 export function renderSingleRoomModeBody(profile, room, cat, openSubPanels = null) {
-  const defaults = { ...DEFAULT_BEHAVIOR, ...(profile.room_defaults || {}) };
+  const relayRoom = roomOnlyRelays(room, cat);
+  const defaults = relayRoom
+    ? relayDefaults(profile.room_defaults)
+    : { ...DEFAULT_BEHAVIOR, ...(profile.room_defaults || {}) };
   const rs = { ...emptyRoomSettings(defaults), ...((profile.rooms || {})[room.id] || {}) };
   const gMotion = categoryFlag(rs, "use_global_motion");
   const gBright = categoryFlag(rs, "use_global_brightness");
   const gSwitch = categoryFlag(rs, "use_global_switch");
   const gWindow = categoryFlag(rs, "use_global_window");
-  const relay = roomOnlyRelays(room, cat);
+  const relay = relayRoom;
   const b = effectiveRoomBehavior(defaults, rs);
   const effOffAction = b.motion_off_action || "off";
   const flowOn = b.motion_daylight && !relay
@@ -2901,8 +2979,12 @@ export function renderSingleRoomModeBody(profile, room, cat, openSubPanels = nul
     defaults.motion_max_lux != null ? `nur unter ${defaults.motion_max_lux} lx` : "keine Lux-Grenze",
   ];
   if (defaults.motion_only_when_dark) globalBrightParts.push("nur dunkel");
-  const globalSwitchParts = [switchActionShort(defaults.switch_action)];
-  if (["bright", "toggle", "instant"].includes(defaults.switch_action)) {
+  const globalSwitchParts = [
+    relay
+      ? RELAY_SWITCH_ACTIONS.find(([k]) => k === defaults.switch_action)?.[1] || switchActionShort(defaults.switch_action)
+      : switchActionShort(defaults.switch_action),
+  ];
+  if (!relay && ["bright", "toggle", "instant"].includes(defaults.switch_action)) {
     globalSwitchParts.push(`${defaults.switch_brightness_pct} %`);
     if (defaults.switch_kelvin) globalSwitchParts.push(kelvinLabel(defaults.switch_kelvin));
   }
@@ -3257,7 +3339,7 @@ export function renderSingleRoomModeBody(profile, room, cat, openSubPanels = nul
             ${
               gMotion
                 ? `<div class="global-hint">
-                    <span><b>Global</b> („${escapeHtml(profile.name)}“): ${escapeHtml(globalMotionParts.join(" · "))}</span>
+                    <span><b>Global${relay ? " · Relais" : ""}</b> („${escapeHtml(profile.name)}“): ${escapeHtml(globalMotionParts.join(" · "))}</span>
                     ${
                       !defaults.motion_enabled
                         ? `<button type="button" class="btn btn-sm btn-primary" data-mr-enable-motion="${escapeHtml(room.id)}">Für diesen Raum aktivieren</button>`
@@ -3402,10 +3484,10 @@ export function renderSingleRoomModeBody(profile, room, cat, openSubPanels = nul
             </div>
             ${
               gSwitch
-                ? `<div class="global-hint"><span><b>Global</b>: ${escapeHtml(globalSwitchParts.join(" · "))}</span></div>`
+                ? `<div class="global-hint"><span><b>Global${relay ? " · Relais" : ""}</b>: ${escapeHtml(globalSwitchParts.join(" · "))}</span></div>`
                 : `<div class="form-grid compact" style="margin-bottom:8px;">
                     <label class="field">Lichtschalter gedrückt
-                      <select data-rb="${escapeHtml(room.id)}|switch_action">${options(relay ? SWITCH_ACTIONS.filter(([k]) => ["ignore", "toggle", "on", "off"].includes(k) || k === b.switch_action) : SWITCH_ACTIONS, b.switch_action)}</select>
+                      <select data-rb="${escapeHtml(room.id)}|switch_action">${options(relay ? [...RELAY_SWITCH_ACTIONS, ...SWITCH_ACTIONS.filter(([k]) => k === b.switch_action && !RELAY_SWITCH_ACTIONS.some(([r]) => r === k))] : SWITCH_ACTIONS, b.switch_action)}</select>
                     </label>
                     ${
                       !relay && ["bright", "toggle", "instant"].includes(b.switch_action)
@@ -3801,11 +3883,17 @@ function parseBehaviorValue(field, el) {
     field === "motion_enabled" ||
     field === "motion_only_when_dark" ||
     field === "motion_daylight" ||
-    field === "motion_dim_before_off"
+    field === "motion_dim_before_off" ||
+    field === "relay_motion_enabled"
   ) {
     return el.checked;
   }
-  if (field === "switch_action" || field === "window_action" || field === "motion_off_action") {
+  if (
+    field === "switch_action" ||
+    field === "window_action" ||
+    field === "motion_off_action" ||
+    field === "relay_switch_action"
+  ) {
     return el.value;
   }
   if (field === "motion_time_from" || field === "motion_time_to" || field === "motion_lux_sensor") {
@@ -3852,6 +3940,7 @@ function bindSingleRoomModeEvents(panel, p, { onDirty = null, root = null } = {}
   };
   const rerenderFields = new Set([
     "motion_enabled",
+    "relay_motion_enabled",
     "motion_daylight",
     "motion_off_action",
     "motion_dim_before_off",
@@ -3885,6 +3974,12 @@ function bindSingleRoomModeEvents(panel, p, { onDirty = null, root = null } = {}
   };
 
   bindAdoptLux(r.querySelector("#global-defaults"));
+  r.querySelectorAll("[data-gd-tab]").forEach((el) =>
+    el.addEventListener("click", () => {
+      GLOBAL_TAB = el.dataset.gdTab === "relays" ? "relays" : "lights";
+      panel._render();
+    })
+  );
   bindKelvinPresets(r);
   r.querySelectorAll("[data-rb]").forEach((el) => {
     const apply = (shouldRerender) => {

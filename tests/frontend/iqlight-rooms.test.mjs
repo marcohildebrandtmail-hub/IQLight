@@ -788,3 +788,21 @@ test("Raum nur mit Relais: keine Dimm-, Farb- und Tagesverlauf-Optionen", () => 
   assert.equal(roomOnlyRelays(dimmable, cat2), false);
   assert.match(renderSingleRoomModeBody(profile, dimmable, cat2, null), /Wie Hue: vor dem Ausschalten/);
 });
+
+test("Globale Vorgaben: Kategorien Lichter und Relais", () => {
+  const d = { motion_enabled: true, motion_daylight: true, relay_motion_enabled: true, relay_motion_off_minutes: 2, relay_switch_action: "toggle" };
+  const lights = renderGlobalDefaultsForm(d, {}, [], "lights");
+  assert.match(lights, /data-gd-tab="relays"/);
+  assert.match(lights, /Tagesverlauf: Licht folgt/);
+  const relays = renderGlobalDefaultsForm(d, {}, [], "relays");
+  assert.match(relays, /data-rb="default\|relay_motion_enabled" checked/);
+  assert.match(relays, /value="2" data-rb="default\|relay_motion_off_minutes"/);
+  assert.match(relays, /data-rb="default\|relay_switch_action"/);
+  assert.doesNotMatch(relays, /Tagesverlauf: Licht folgt/);
+  assert.doesNotMatch(relays, /Helligkeit beim Einschalten/);
+  const room = { id: "lager", name: "Lagerplatz", lights: ["switch.lager"], motion_sensors: ["binary_sensor.lager"], switches: ["event.t"] };
+  const body = renderSingleRoomModeBody({ id: "normal", name: "N", room_defaults: { ...d, relay_motion_off_minutes: 3 }, rooms: {} }, room, {}, null);
+  assert.match(body, /Global · Relais/);
+  assert.match(body, /3 min/);
+  assert.doesNotMatch(body, /Tagesverlauf: Licht folgt|Bewegung: <b>Tagesverlauf/);
+});

@@ -1017,6 +1017,42 @@ class EngineTests(unittest.TestCase):
 
         run(go())
 
+    def test_relay_room_uses_relay_defaults(self) -> None:
+        """A room with only relays follows the mode's relay defaults on Global."""
+        cfg, room = _config_with_room(lights=["switch.kueche_led"])
+        d = cfg.profiles["normal"].room_defaults
+        d.motion_daylight = True
+        d.motion_dim_before_off = True
+        d.motion_off_minutes = 5
+        d.relay_motion_off_minutes = 1
+        d.switch_action = "max_on"
+        h = Harness(cfg)
+        self.assertTrue(h.engine.relay_only(room))
+        b = h.engine._behavior(cfg.profiles["normal"], room)
+        self.assertFalse(b.motion_daylight)
+        self.assertFalse(b.motion_dim_before_off)
+        self.assertEqual(b.motion_off_minutes, 1)
+        self.assertEqual(b.switch_action, "toggle")
+
+        async def go():
+            await h.change("binary_sensor.kueche_bewegung", "on")
+            self.assertEqual(h.hass.states.get("switch.kueche_led").state, "on")
+            await h.change("binary_sensor.kueche_bewegung", "off")
+            await h.clock.advance(61)
+            self.assertEqual(h.hass.states.get("switch.kueche_led").state, "off")
+            d.relay_motion_enabled = False
+            await h.change("binary_sensor.kueche_bewegung", "on")
+            self.assertEqual(h.hass.states.get("switch.kueche_led").state, "off")
+
+        run(go())
+        # A dimmable light in the room: the normal light defaults apply again.
+        cfg2, room2 = _config_with_room()
+        self.assertFalse(Harness(cfg2).engine.relay_only(room2))
+        raw = d.to_dict()
+        self.assertEqual(room_models.RoomBehavior.from_dict(raw).relay_motion_enabled, False)
+        bad = room_models.RoomBehavior.from_dict({"relay_switch_action": "max_on"})
+        self.assertEqual(bad.relay_switch_action, "toggle")
+
     def test_window_blocks_motion_or_turns_off(self) -> None:
         cfg, room = _config_with_room()
         cfg.profiles["normal"].room_defaults.window_action = "block_motion"
