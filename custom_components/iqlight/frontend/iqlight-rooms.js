@@ -1,4 +1,4 @@
-/* IQLight 0.26.3 · rooms tab and per-mode room rules · zero dependencies */
+/* IQLight 0.26.4 · rooms tab and per-mode room rules · zero dependencies */
 import {
   LIGHT_KIND_META,
   brightnessToPercent,
@@ -8,8 +8,8 @@ import {
   itemSwatchColor,
   percentToBrightness,
   roomKindMeta,
-} from "./iqlight-utils.js?v=0.26.3";
-import { formatCalibrationBadge } from "./iqlight-combined.js?v=0.26.3";
+} from "./iqlight-utils.js?v=0.26.4";
+import { formatCalibrationBadge } from "./iqlight-combined.js?v=0.26.4";
 
 const ROOM_CAL_KELVINS = [2700, 3500, 4000, 5000, 6500];
 
@@ -2621,7 +2621,7 @@ export function renderVariants(room, rs, cat, openSubPanels = null) {
       </div>`;
     })
     .join("");
-  return `<div class="sub-card">
+  return `<div class="motion-variants" style="margin-top:12px;padding-top:10px;border-top:1px solid var(--divider-color, rgba(0,0,0,.12));">
     <button type="button" class="subpanel-toggle" data-subpanel="${escapeHtml(key)}" data-default-open="${variants.length ? "1" : "0"}">
       <span><ha-icon icon="mdi:state-machine" style="--mdc-icon-size:17px;"></ha-icon> <strong>Zustandsvarianten</strong> · Sonderfälle</span>
       ${variants.length ? `<span class="badge badge-info">${variants.length}</span>` : ""}
@@ -3317,10 +3317,9 @@ export function renderSingleRoomModeBody(profile, room, cat, openSubPanels = nul
                   ? ""
                   : `<div class="item-meta">In diesem Raum sind Bewegungsmelder in „${escapeHtml(profile.name)}“ ausgeschaltet.</div>`
             }
+            ${renderVariants(room, rs, cat, openSubPanels)}
           </div>`
     }
-
-    ${motionSensors.length > 0 ? renderVariants(room, rs, cat, openSubPanels) : ""}
 
     ${
       motionSensors.length > 0 && b.motion_enabled
