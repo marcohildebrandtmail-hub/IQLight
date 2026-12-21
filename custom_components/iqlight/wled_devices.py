@@ -30,6 +30,17 @@ def device_entities(hass: Any, target: str) -> list[Any]:
     ]
 
 
+def expand_targets(hass: Any, targets: list[str]) -> list[str]:
+    """Entity ids of `targets`; a WLED device stands for all its entities."""
+    out: list[str] = []
+    for target in targets:
+        if target.startswith(WLED_DEVICE_PREFIX):
+            out.extend(entry.entity_id for entry in device_entities(hass, target))
+        else:
+            out.append(target)
+    return out
+
+
 def device_light(hass: Any, target: str) -> str | None:
     """Prefer the master light, falling back to whole-strip control in single-segment mode."""
     master = None

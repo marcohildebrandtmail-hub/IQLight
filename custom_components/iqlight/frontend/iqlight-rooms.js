@@ -1,4 +1,4 @@
-/* IQLight 0.28.0 · rooms tab and per-mode room rules · zero dependencies */
+/* IQLight 0.28.1 · rooms tab and per-mode room rules · zero dependencies */
 import {
   LIGHT_KIND_META,
   brightnessToPercent,
@@ -8,8 +8,8 @@ import {
   itemSwatchColor,
   percentToBrightness,
   roomKindMeta,
-} from "./iqlight-utils.js?v=0.28.0";
-import { formatCalibrationBadge } from "./iqlight-combined.js?v=0.28.0";
+} from "./iqlight-utils.js?v=0.28.1";
+import { formatCalibrationBadge } from "./iqlight-combined.js?v=0.28.1";
 
 const ROOM_CAL_KELVINS = [2700, 3500, 4000, 5000, 6500];
 
@@ -2151,7 +2151,9 @@ export function bindRoomsTab(panel) {
     const rerenderOnChange = new Set([
       "relay_motion_enabled",
       "motion_enabled",
+      "motion_daylight",
       "motion_off_action",
+      "motion_dim_before_off",
       "switch_action",
       "motion_only_when_dark",
       "motion_lux_sensor",
@@ -2224,9 +2226,16 @@ export function bindRoomsTab(panel) {
         panel._render();
       })
     );
+    // Only this room was edited here: keep everything saved elsewhere in the meantime.
+    const mergedDraft = () =>
+      mergeRoomRules(
+        (panel._state.profiles || []).find((x) => x.id === panel._roomRulesDraft.id),
+        panel._roomRulesDraft,
+        panel._roomRulesId
+      );
     const saveRoomRules = async () => {
       const res = await call(
-        { type: "iqlight/profile/save", profile: panel._roomRulesDraft },
+        { type: "iqlight/profile/save", profile: mergedDraft() },
         `Regeln für „${panel._roomRulesDraft.name}“ gespeichert`
       );
       if (res?.profile) {
@@ -2280,7 +2289,7 @@ export function bindRoomsTab(panel) {
       const what = msg.room_ids ? "die Regeln dieses Raums" : "die Regeln aller Räume und die Globalen Vorgaben";
       if (!window.confirm(`${what} aus „${draft.name}“ nach ${names.map((n) => `„${n}“`).join(", ")} kopieren? Bestehende Regeln dort werden überschrieben.`)) return;
       if (panel._roomRulesDirty) {
-        const saved = await call({ type: "iqlight/profile/save", profile: draft });
+        const saved = await call({ type: "iqlight/profile/save", profile: mergedDraft() });
         if (!saved?.profile) return;
         panel._roomRulesDirty = false;
         panel._roomRulesDraft = JSON.parse(JSON.stringify(saved.profile));
@@ -2633,6 +2642,14 @@ export const VARIANT_LIGHT_MODES = [
 function rgbToHex(rgb) {
   if (!Array.isArray(rgb) || rgb.length !== 3) return "#ff0000";
   return `#${rgb.map((v) => Number(v).toString(16).padStart(2, "0")).join("")}`;
+}
+
+/** `current` (as stored now) with the rules of one room taken from the edited `draft`. */
+export function mergeRoomRules(current, draft, roomId) {
+  const merged = JSON.parse(JSON.stringify(current || draft));
+  const rules = draft?.rooms?.[roomId];
+  if (rules) merged.rooms = { ...(merged.rooms || {}), [roomId]: JSON.parse(JSON.stringify(rules)) };
+  return merged;
 }
 
 /** Zustandsvarianten: special motion behaviour while conditions hold (e.g. "Im Bett"). */
@@ -3055,7 +3072,7 @@ export function renderSingleRoomModeBody(profile, room, cat, openSubPanels = nul
         ${
           ov.enabled !== false
             ? `<div class="override-fields">
-                ${sceneSelect(`data-mro="${escapeHtml(room.id)}|${escapeHtml(eid)}|scene"`, cat, room, ov.scene, rs.switch_scene ? "Szene: wie Raum" : "Szene auswählen")}
+                ${sceneSelect(`data-mro="${escapeHtml(room.id)}|${escapeHtml(eid)}|scene"`, cat, room, ov.scene, rs.motion_scene ? "Szene: wie Raum" : "Szene auswählen")}
                 <select title="Aktion bei keiner Bewegung" style="min-width:175px;" data-mro="${escapeHtml(room.id)}|${escapeHtml(eid)}|off_action">
                   <option value="" ${!ov.off_action ? "selected" : ""}>Danach: wie Raum (${escapeHtml(offActionLabel(effOffAction))})</option>
                   ${options(MOTION_OFF_ACTIONS, ov.off_action)}

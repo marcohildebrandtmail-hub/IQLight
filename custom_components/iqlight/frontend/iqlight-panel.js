@@ -1,5 +1,5 @@
-/* IQLight 0.28.0 · native ES module sidebar panel · zero build step */
-import { DESIGN_CSS, LOGO, masterSwitch } from "./iqlight-design.js?v=0.28.0";
+/* IQLight 0.28.1 · native ES module sidebar panel · zero build step */
+import { DESIGN_CSS, LOGO, masterSwitch } from "./iqlight-design.js?v=0.28.1";
 import {
   PRESET_COLORS,
   PRESET_ICONS,
@@ -8,18 +8,19 @@ import {
   formatTimestamp,
   itemSummary,
   itemSwatchColor,
+  liveSubscription,
   percentToBrightness,
   profileStatsText,
-} from "./iqlight-utils.js?v=0.28.0";
-import { bindCombinedTab, renderCombinedTab } from "./iqlight-combined.js?v=0.28.0";
+} from "./iqlight-utils.js?v=0.28.1";
+import { bindCombinedTab, renderCombinedTab } from "./iqlight-combined.js?v=0.28.1";
 import {
   bindModeRooms,
   bindRoomsTab,
   renderModeRooms,
   renderRoomsTab,
   setDaylightContext,
-} from "./iqlight-rooms.js?v=0.28.0";
-import { bindDaylightTab, renderDaylightTab } from "./iqlight-daylight.js?v=0.28.0";
+} from "./iqlight-rooms.js?v=0.28.1";
+import { bindDaylightTab, renderDaylightTab } from "./iqlight-daylight.js?v=0.28.1";
 import {
   OVERVIEW_CSS,
   bindOverviewTab,
@@ -27,11 +28,11 @@ import {
   litRooms,
   renderOverviewTab,
   tickOverview,
-} from "./iqlight-overview.js?v=0.28.0";
-import { LOG_CSS, bindLogTab, renderLogTab, tickLog } from "./iqlight-log.js?v=0.28.0";
+} from "./iqlight-overview.js?v=0.28.1";
+import { LOG_CSS, bindLogTab, renderLogTab, tickLog } from "./iqlight-log.js?v=0.28.1";
 
-const FRONTEND_VERSION = "0.28.0";
-const PANEL_TAG = "iqlight-panel-0-28-0";
+const FRONTEND_VERSION = "0.28.1";
+const PANEL_TAG = "iqlight-panel-0-28-1";
 
 const PANEL_CSS = `
 ${DESIGN_CSS}
@@ -1015,7 +1016,7 @@ class IQLightPanel extends HTMLElement {
     const first = !this._hass && hass;
     this._hass = hass;
     if (first) {
-      this._connect();
+      if (this.isConnected) this._connect(); // otherwise connectedCallback does it
       return;
     }
     // The live overview shows the lights' real values: follow HA state changes.
@@ -1116,7 +1117,7 @@ class IQLightPanel extends HTMLElement {
     }, 1000);
     // Lovelace views and HA panels detach and re-attach elements; resubscribe so
     // live updates keep working after the element comes back.
-    if (this._hass && !this._unsub && !this._connecting) {
+    if (this._hass && !this._unsub) {
       this._connect();
     }
   }
@@ -1132,30 +1133,20 @@ class IQLightPanel extends HTMLElement {
     }
   }
 
-  async _connect() {
-    this._connecting = true;
-    try {
-      if (!this._state) this._render();
-      const sub = await this._hass.connection.subscribeMessage(
-        (msg) => {
-          this._state = msg;
-          this._renderUnlessTyping();
-        },
-        { type: "iqlight/subscribe" }
-      );
-      if (!this.isConnected) {
-        sub();
-        return;
-      }
-      this._unsub = sub;
-      this._state = await this._hass.callWS({ type: "iqlight/get" });
-      this._catalog = await this._hass.callWS({ type: "iqlight/catalog" });
-      this._render();
-    } catch (err) {
-      this._showToast(`Verbindungsfehler: ${err?.message || err}`, true);
-    } finally {
-      this._connecting = false;
-    }
+  _connect() {
+    if (!this._state) this._render();
+    this._unsub = liveSubscription(this._hass.connection, {
+      onState: (msg) => {
+        this._state = msg;
+        this._renderUnlessTyping();
+      },
+      onOpen: async () => {
+        this._state = await this._hass.callWS({ type: "iqlight/get" });
+        this._catalog = await this._hass.callWS({ type: "iqlight/catalog" });
+        this._renderUnlessTyping();
+      },
+      onError: (err) => this._showToast(`Verbindungsfehler: ${err?.message || err}`, true),
+    });
   }
 
   // Live pushes (e.g. motion in a room) must not steal focus while typing.
@@ -1736,6 +1727,7 @@ class IQLightPanel extends HTMLElement {
   }
 
   _render() {
+    this._deferredRender = false; // everything is up to date after this
     const st = this._state;
     if (!st) {
       this._contentRoot().innerHTML = `<div class="wrap"><div class="section" role="status">${this._toast?.isErr ? escapeHtml(this._toast.message) : "IQLight wird geladen…"}</div></div>`;

@@ -4,6 +4,16 @@ Lokale Home-Assistant-Integration für **Lichtprofile, Live-Snapshots und Automa
 
 > **Wichtig:** IQLight greift nach der Installation **nicht** in bestehende Home-Assistant-Automatisierungen ein. Alles läuft vollständig lokal und opt-in.
 
+## Fehlerbehebungen nach kompletter Durchsicht (v0.28.1)
+
+- **Licht geht zuverlässig wieder aus:** auch wenn eine Zustandsvariante (z. B. „Im Bett“) beginnt oder endet, während das Licht an ist, wenn die Leuchten eines Raums bearbeitet werden, wenn der aktive Modus gelöscht wird oder wenn „Modus-Licht wiederherstellen“ gewählt ist, der Modus für den Raum aber kein Licht vorgibt.
+- **Modus-Licht bleibt an:** Nach einer Pause der Bewegungsmelder oder nach „Rückgängig“ schaltet die Bewegungsautomatik das vom Modus gesetzte Licht nicht mehr aus.
+- **WLED-Presets** werden auch gesendet, wenn am WLED gerade kein Preset aktiv ist.
+- **Licht-Korrekturen** gelten jetzt überall gleich (Taster mit Farbtemperatur, Wiederholung beim Modus-Start) und werden bei „Rückgängig“ und „Aktuelles Licht übernehmen“ nicht mehr doppelt angewendet.
+- **Automatisch zurück auf Normal** reagiert nur noch auf einen echten Wechsel der Entität, nicht auf Attribut-Änderungen oder einen Neustart.
+- **Taster:** Das Loslassen nach langem Druck (Zigbee2MQTT) zählt nicht mehr als zweiter Druck. Ein Fenster ohne Aktion schaltet beim Schließen kein Licht mehr ein.
+- **Panel und Karte** verbinden sich nach einem Neustart von Home Assistant selbst wieder. Die Übersicht zeigt auch Lampen sofort, die per App oder Sprache geschaltet werden.
+
 ## Protokoll der letzten 7 Tage (v0.28.0)
 
 Der Reiter **Protokoll** zeigt jede Schaltaktion von IQLight mit Uhrzeit, Raum, Auslöser (Melder, Taster, Fenster, Modus, Tagesverlauf, Bedienung im Panel), aktivem Modus und allen geschalteten Geräten samt Helligkeit, Kelvin oder Farbe. Nicht erreichbare Geräte und Fehler sind rot markiert.
@@ -71,7 +81,7 @@ In den Raum-Regeln gibt es keinen versteckten „Eigene Raum-Regeln“-Haken meh
 Statt starrer `delay`-Timer schaltet IQLight **event-gesteuert**:
 
 - **Sofort schalten (0 ms):** Alles, was bereits erreichbar ist, reagiert sofort – Vorschalt-Schalter gehen parallel an, ohne andere Lampen auszubremsen.
-- **Event-Nachlieferung:** Geräte, die noch `unavailable`/`unknown` sind (z. B. WLED/Shelly nach Kaltstart), werden im Event-Bus beobachtet und **sofort** in dem Moment nachgeliefert, in dem sie online kommen.
+- **Event-Nachlieferung:** Geräte, die noch `unavailable` sind (z. B. WLED/Shelly nach Kaltstart), werden im Event-Bus beobachtet und **sofort** in dem Moment nachgeliefert, in dem sie online kommen.
 - **Kein Geisterlicht (Last Write Wins):** Ein neuer Befehl, Aus-Schalten, Bewegungsende oder Moduswechsel verwirft offene Nachlieferungen sofort.
 - **Soll/Ist-Prüfung & sanftes Aufwecken:** Springt ein frisch gebootetes Gerät kurz auf seinen Einschalt-Standard zurück, korrigiert IQLight gezielt nur dieses Gerät. Bleibt ein Gerät hinter einem Vorschalt-Schalter offline, stößt IQLight `homeassistant.update_entity` an.
 - **Sauberer Abbruch & Live-Status:** Dauerhaft nicht erreichbare Geräte werden nach 60 s übersprungen; solange ein Raum wartet, zeigt die Raum-Karte das Live-Badge *„Warte auf X Gerät(e)“*.
@@ -86,7 +96,7 @@ In jedem Modus und Raum (und optional pro einzelnem Bewegungsmelder) kannst du j
 
 - **Lichter ausschalten** (klassisches An → Aus)
 - **Szene aktivieren** (z. B. `Haus Vorne`: `Hell` → `Gedimmt` – funktioniert auch, wenn die Grundszene schon an ist)
-- **Modus-Licht wiederherstellen** (kurz aufhellen, danach zurück auf die feste Stimmung/Szene des Modus)
+- **Modus-Licht wiederherstellen** (kurz aufhellen, danach zurück auf die feste Stimmung/Szene des Modus; gibt der Modus für den Raum kein Licht vor, geht es aus)
 - **An lassen (nichts ändern)**
 
 ### Hauptschalter (An / Aus)

@@ -1,0 +1,204 @@
+"""Runtime tests: mode switches, undo, deletion and live updates (Home Assistant stubbed)."""
+
+from __future__ import annotations
+
+import asyncio
+import unittest
+from types import SimpleNamespace
+from typing import Any
+
+from tests._ha_stub import load_submodule
+from tests.test_rooms import FakeServices, FakeStates
+
+load_submodule("const")
+models = load_submodule("models")
+room_models = load_submodule("room_models")
+combined = load_submodule("combined_lights")
+runtime_mod = load_submodule("runtime")
+
+LIGHT = "light.kueche"
+MOTION = "binary_sensor.kueche_bewegung"
+
+
+class FakeEntityRegistry:
+    def __init__(self) -> None:
+        self.entities: dict[str, Any] = {}
+
+    def async_get(self, entity_id: str) -> Any:
+        return self.entities.get(entity_id)
+
+    def async_get_entity_id(self, domain: str, _platform: str, unique_id: str) -> str | None:
+        return next(
+            (
+                eid
+                for eid, entry in self.entities.items()
+                if eid.startswith(f"{domain}.") and entry.unique_id == unique_id
+            ),
+            None,
+        )
+
+    def async_remove(self, entity_id: str) -> None:
+        self.entities.pop(entity_id)
+
+
+class FakeHass:
+    def __init__(self) -> None:
+        self.loop = asyncio.get_running_loop()
+        self.states = FakeStates()
+        self.services = FakeServices(self.states)
+        self.data: dict[str, Any] = {}
+        self.config = SimpleNamespace(latitude=None, longitude=None)
+        self._ent_reg = FakeEntityRegistry()
+        self._dev_reg = self._area_reg = SimpleNamespace(async_get=lambda _key: None)
+        self._trackers: list[tuple[set[str], Any]] = []
+
+    def async_create_task(self, coro: Any) -> asyncio.Task[Any]:
+        return self.loop.create_task(coro)
+
+    def track(self, entity_ids: list[str], cb: Any) -> Any:
+        entry = (set(entity_ids), cb)
+        self._trackers.append(entry)
+        return lambda: self._trackers.remove(entry)
+
+    async def change(self, eid: str, state: str, **attrs: Any) -> None:
+        old, new = self.states.set(eid, state, **attrs)
+        await self.fire(eid, old, new)
+
+    async def fire(self, eid: str, old: Any, new: Any) -> None:
+        event = SimpleNamespace(data={"entity_id": eid, "old_state": old, "new_state": new})
+        for ids, cb in list(self._trackers):
+            if eid in ids:
+                cb(event)
+        for _ in range(20):
+            await asyncio.sleep(0)
+
+
+def _mode(mode_id: str, **raw: Any) -> Any:
+    return models.LightProfile.from_dict({"id": mode_id, "name": mode_id.title(), **raw})
+
+
+class RuntimeTests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self) -> None:
+        self.hass = FakeHass()
+        for eid in (LIGHT, MOTION):
+            self.hass.states.set(eid, "off")
+        self.rt = runtime_mod.IQLightRuntime(self.hass, SimpleNamespace(entry_id="x"))
+        await self.rt.start()
+        self.cfg = self.rt.config
+        self.room = await self.rt.save_room(
+            {"name": "Küche", "lights": [LIGHT], "motion_sensors": [MOTION]}
+        )
+
+    async def asyncTearDown(self) -> None:
+        await self.rt.stop()
+
+    def _add_mode(self, mode_id: str, room: dict[str, Any] | None = None, **raw: Any) -> Any:
+        mode = _mode(mode_id, **raw)
+        if room is not None:
+            mode.rooms[self.room.id] = room_models.ModeRoomSettings.from_dict(
+                room, mode.room_defaults
+            )
+        self.cfg.profiles[mode_id] = mode
+        return mode
+
+    async def test_deleting_the_active_mode_hands_its_light_to_motion(self) -> None:
+        self._add_mode(
+            "party",
+            {"on_activate": "items", "items": [{"entity_id": LIGHT, "state": "on"}]},
+        )
+        await self.rt.activate_profile("party")
+        self.assertTrue(self.rt.rooms.states[self.room.id].mode_on)
+        await self.rt.delete_profile("party")
+        self.assertEqual(self.rt.active_profile_id, "normal")
+        self.assertNotIn("party", self.cfg.profiles)
+        rs = self.rt.rooms.states[self.room.id]
+        self.assertFalse(rs.mode_on)
+        self.assertTrue(rs.auto_on)
+        self.assertIsNotNone(rs.off_at)
+
+    async def test_auto_reset_needs_a_real_change(self) -> None:
+        self._add_mode("besuch", auto_reset_entity="sun.sun", auto_reset_state="above_horizon")
+        self.hass.states.set("sun.sun", "above_horizon")
+        await self.rt.activate_profile("besuch")
+        await self.hass.change("sun.sun", "above_horizon", elevation=12)
+        self.assertEqual(self.rt.active_profile_id, "besuch")
+        await self.hass.change("sun.sun", "unavailable")
+        await self.hass.change("sun.sun", "above_horizon")
+        self.assertEqual(self.rt.active_profile_id, "besuch")
+        await self.hass.change("sun.sun", "below_horizon")
+        await self.hass.change("sun.sun", "above_horizon")
+        self.assertEqual(self.rt.active_profile_id, "normal")
+
+    async def test_undo_returns_a_corrected_light_to_its_old_brightness(self) -> None:
+        self.cfg.light_calibrations[LIGHT] = combined.LightCalibration(
+            kelvin_offset=-300, brightness_scale=50
+        )
+        self.hass.states.set(
+            LIGHT, "on", brightness=100, color_mode="color_temp", color_temp_kelvin=3000
+        )
+        self._add_mode("aus", {"on_activate": "off"})
+        await self.rt.activate_profile("aus")
+        self.hass.services.calls.clear()
+        await self.rt.restore_previous()
+        data = next(d for dom, s, d in self.hass.services.calls if (dom, s) == ("light", "turn_on"))
+        self.assertEqual((data["brightness"], data["color_temp_kelvin"]), (100, 3000))
+
+    async def test_undo_without_backup_goes_to_normal(self) -> None:
+        self._add_mode("leer")
+        await self.rt.activate_profile("leer")
+        self.rt.store.last_undo = models.UndoSnapshot(
+            captured_at=0.0, previous_profile_id="normal", target_profile_id="leer", items=[]
+        )
+        await self.rt.reset_normal(restore_previous=True)
+        self.assertEqual(self.rt.active_profile_id, "normal")
+
+    async def test_repeat_pass_keeps_the_light_correction(self) -> None:
+        self.cfg.light_calibrations[LIGHT] = combined.LightCalibration(brightness_scale=50)
+        mode = self._add_mode(
+            "party", items=[{"entity_id": LIGHT, "state": "on", "brightness": 200}]
+        )
+        mode.repeat_count, mode.repeat_delay_seconds = 2, 0
+        await self.rt.activate_profile("party")
+        await self.rt._repeat_task
+        sent = [d["brightness"] for dom, _s, d in self.hass.services.calls if dom == "light"]
+        self.assertEqual(sent, [100, 100])
+
+    async def test_capture_keeps_look_and_lock_of_an_existing_mode(self) -> None:
+        self._add_mode("kino", icon="mdi:movie", color="#112233", lock_automations=False)
+        self.hass.states.set(LIGHT, "on")
+        saved = await self.rt.capture_profile(name="Kino", profile_id="kino", entities=[LIGHT])
+        self.assertEqual((saved.icon, saved.color), ("mdi:movie", "#112233"))
+        self.assertFalse(saved.lock_automations)
+        new = await self.rt.capture_profile(name="Neu", entities=[LIGHT])
+        self.assertTrue(new.lock_automations)
+
+    async def test_editing_room_lights_keeps_the_running_light_timed(self) -> None:
+        await self.hass.change(MOTION, "on")
+        await self.hass.change(MOTION, "off")
+        self.assertTrue(self.rt.rooms.states[self.room.id].auto_on)
+        self.hass.states.set("light.neu", "off")
+        await self.rt.save_room({**self.room.to_dict(), "lights": [LIGHT, "light.neu"]})
+        rs = self.rt.rooms.states[self.room.id]
+        self.assertTrue(rs.auto_on)
+        self.assertIsNotNone(rs.off_at)
+
+    async def test_light_switched_from_outside_updates_the_live_view(self) -> None:
+        pushes = []
+        self.rt.subscribe(lambda: pushes.append(1))
+        await self.hass.change(LIGHT, "on", brightness=10)
+        await self.hass.change(LIGHT, "on", brightness=20)
+        self.assertEqual(pushes, [])
+        await asyncio.sleep(runtime_mod.LIGHT_PUBLISH_DELAY + 0.05)
+        self.assertEqual(pushes, [1])
+
+    async def test_deleting_a_room_removes_its_entities(self) -> None:
+        registry = self.hass._ent_reg
+        for eid, key in (("sensor.r", "room"), ("switch.r", "room_enabled")):
+            registry.entities[eid] = SimpleNamespace(unique_id=f"iqlight_{key}_{self.room.id}")
+        registry.entities["sensor.other"] = SimpleNamespace(unique_id="iqlight_room_flur")
+        await self.rt.delete_room(self.room.id)
+        self.assertEqual(list(registry.entities), ["sensor.other"])
+
+
+if __name__ == "__main__":
+    unittest.main()

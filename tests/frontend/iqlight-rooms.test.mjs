@@ -12,6 +12,7 @@ import {
   hasActiveSensorOverride,
   hasActiveSwitchOverride,
   hasActiveWindowOverride,
+  mergeRoomRules,
   parseDeviceTriggerInput,
   renderGlobalDefaultsForm,
   roomLuxSensors,
@@ -830,4 +831,26 @@ test("Automatisierungsraum-Karte ohne Bewegungsmelder-Status und Pause", () => {
   assert.doesNotMatch(html, /Bewegungsmelder aktiv/);
   assert.match(html, /Automatisierungen schalten aktiv/);
   assert.doesNotMatch(html, /data-room-pause="auto"/);
+});
+
+test("saving one room's rules keeps changes saved elsewhere meanwhile", () => {
+  const draft = {
+    id: "normal",
+    name: "Alt",
+    room_defaults: { motion_off_minutes: 5 },
+    rooms: { bad: { on_activate: "off" }, flur: { on_activate: "keep" } },
+  };
+  const current = {
+    id: "normal",
+    name: "Neu",
+    room_defaults: { motion_off_minutes: 9 },
+    rooms: { bad: { on_activate: "keep" }, flur: { on_activate: "scene" } },
+  };
+  const merged = mergeRoomRules(current, draft, "bad");
+  assert.equal(merged.name, "Neu");
+  assert.equal(merged.room_defaults.motion_off_minutes, 9);
+  assert.equal(merged.rooms.bad.on_activate, "off");
+  assert.equal(merged.rooms.flur.on_activate, "scene");
+  assert.equal(current.rooms.bad.on_activate, "keep");
+  assert.deepEqual(mergeRoomRules(undefined, draft, "bad"), draft);
 });

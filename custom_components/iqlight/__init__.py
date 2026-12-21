@@ -81,7 +81,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                         vol.Optional("areas", default=[]): cv.ensure_list,
                         vol.Optional("include_off", default=False): bool,
                         vol.Optional("include_presets", default=True): bool,
-                        vol.Optional("lock_automations", default=True): bool,
+                        vol.Optional("lock_automations"): bool,
                     }
                 ),
             )
@@ -180,7 +180,7 @@ async def _svc_capture_profile(hass: HomeAssistant, call: ServiceCall) -> None:
             areas=call.data.get("areas") or None,
             include_off=bool(call.data.get("include_off", False)),
             include_presets=bool(call.data.get("include_presets", True)),
-            lock_automations=bool(call.data.get("lock_automations", True)),
+            lock_automations=call.data.get("lock_automations"),
         )
     except ValueError as err:
         raise ServiceValidationError(str(err)) from err

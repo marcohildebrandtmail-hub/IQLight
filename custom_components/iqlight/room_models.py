@@ -251,14 +251,10 @@ class Room:
     def replace_lights(self, old: set[str], new: str | None = None) -> None:
         """Keep assignments when merging warm/cold channels or removing a light."""
 
-        def update(ids: list[str]) -> list[str]:
-            replaced = (new if e in old else e for e in ids)
-            return list(dict.fromkeys(e for e in replaced if e is not None))
-
-        self.lights = update(self.lights)
+        self.lights = _replace_ids(self.lights, old, new)
         for mapping in (self.motion_targets, self.switch_targets):
             for source, targets in mapping.items():
-                mapping[source] = update(targets)
+                mapping[source] = _replace_ids(targets, old, new)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -811,8 +807,10 @@ class ModeRoomSettings:
             for source, targets in mapping.items():
                 if targets == ALL_TARGETS:
                     continue
-                replaced = (new if e in old else e for e in targets)
-                mapping[source] = list(dict.fromkeys(e for e in replaced if e is not None))
+                mapping[source] = _replace_ids(targets, old, new)
+        for variant in self.variants:
+            # An empty list means "all lights": never widen a variant by removing a light.
+            variant.lights = _replace_ids(variant.lights, old, new) or variant.lights
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -1012,6 +1010,12 @@ def _room_automations(raw: Any) -> dict[str, list[str]]:
 
 
 ALL_TARGETS = "all"
+
+
+def _replace_ids(ids: list[str], old: set[str], new: str | None) -> list[str]:
+    """`ids` with every entity of `old` replaced by `new` (or dropped)."""
+    replaced = (new if e in old else e for e in ids)
+    return list(dict.fromkeys(e for e in replaced if e is not None))
 
 
 def _dump_targets(mapping: dict[str, list[str] | str]) -> dict[str, list[str] | str]:

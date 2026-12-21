@@ -1,4 +1,4 @@
-/* IQLight 0.28.0 · pure frontend utilities · zero dependencies */
+/* IQLight 0.28.1 · pure frontend utilities · zero dependencies */
 
 export const PRESET_ICONS = [
   "mdi:lightbulb-group",
@@ -211,4 +211,75 @@ export function profileStatsText(profile) {
   }
   if (count === 0) return "Keine Lichter hinterlegt";
   return count === 1 ? "1 Element" : `${count} Elemente`;
+}
+
+/** Minutes for display: "5 min", "30 s", "sofort" (variant with 0 s, kept as 1 s). */
+export function formatOffDelay(minutes) {
+  const secs = Math.round(Number(minutes) * 60);
+  if (minutes == null || !Number.isFinite(secs)) return "?";
+  if (secs <= 1) return "sofort";
+  if (secs < 60) return `${secs} s`;
+  return `${(Math.round((secs / 60) * 10) / 10).toLocaleString("de-DE")} min`;
+}
+
+/**
+ * Live state updates that survive a Home Assistant restart.
+ *
+ * After a restart the browser reconnects before IQLight is loaded. The connection's
+ * own resubscribe then fails once and never tries again, which would leave an open
+ * page with old values. So subscribe anew after every reconnect, until it works.
+ *
+ * `onOpen` runs after each successful subscription. Returns a function that stops it.
+ */
+export function liveSubscription(connection, { onState, onOpen, onError, retryMs = 3000 }) {
+  let stopped = false;
+  let unsub = null;
+  let timer = null;
+  let run = 0;
+  const drop = () => {
+    const old = unsub;
+    unsub = null;
+    if (old) Promise.resolve().then(old).catch(() => {});
+  };
+  const open = async () => {
+    const mine = ++run;
+    let failures = 0;
+    clearTimeout(timer);
+    const attempt = async () => {
+      try {
+        const sub = await connection.subscribeMessage(
+          (msg) => {
+            if (!stopped && mine === run) onState(msg);
+          },
+          { type: "iqlight/subscribe" },
+          { resubscribe: false }
+        );
+        if (stopped || mine !== run) {
+          Promise.resolve().then(sub).catch(() => {});
+          return;
+        }
+        unsub = sub;
+        await onOpen?.();
+      } catch (err) {
+        if (stopped || mine !== run) return;
+        drop();
+        failures += 1;
+        if (failures === 1) onError?.(err);
+        timer = setTimeout(attempt, retryMs);
+      }
+    };
+    await attempt();
+  };
+  const onReady = () => {
+    unsub = null; // the old subscription died with the old connection
+    open();
+  };
+  connection.addEventListener?.("ready", onReady);
+  open();
+  return () => {
+    stopped = true;
+    clearTimeout(timer);
+    connection.removeEventListener?.("ready", onReady);
+    drop();
+  };
 }

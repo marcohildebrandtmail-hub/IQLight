@@ -90,3 +90,11 @@ test("Licht von bekannter Automatisierung: Automatisierung aktiv statt von auße
   assert.deepEqual(automationsBehind(group, room, state, hass), []);
   assert.deepEqual(automationsBehind(group, room, { rooms: [] }, hass), []);
 });
+
+test("a variant that switches off at once shows no odd fraction of a minute", () => {
+  const state = structuredClone(STATE);
+  Object.assign(state.room_status.kueche.groups[0], { motion: true, off_at: null, off_minutes: 1 / 60 });
+  const html = renderOverviewTab({ _state: state, _hass: HASS, _catalog: {} });
+  assert.match(html, /keine Bewegung mehr \(sofort\)/);
+  assert.doesNotMatch(html, /0\.01/);
+});

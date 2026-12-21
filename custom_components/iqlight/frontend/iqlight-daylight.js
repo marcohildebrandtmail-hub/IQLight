@@ -1,6 +1,6 @@
-/* IQLight 0.28.0 · Tagesverlauf (day plan) tab · zero dependencies */
-import { escapeHtml } from "./iqlight-utils.js?v=0.28.0";
-import { DEFAULT_BEHAVIOR, effectiveRoomBehavior } from "./iqlight-rooms.js?v=0.28.0";
+/* IQLight 0.28.1 · Tagesverlauf (day plan) tab · zero dependencies */
+import { escapeHtml } from "./iqlight-utils.js?v=0.28.1";
+import { DEFAULT_BEHAVIOR, effectiveRoomBehavior } from "./iqlight-rooms.js?v=0.28.1";
 
 export const START_TYPES = [
   ["time", "Uhrzeit"],
@@ -64,7 +64,8 @@ function daylightRooms(state) {
 
 export function renderDaylightTab(panel) {
   const st = panel._state || {};
-  if (!panel._dlDraft) panel._dlDraft = JSON.parse(JSON.stringify(st.daylight || { phases: [] }));
+  // Without own edits always show what is stored now (it may change in another window).
+  if (!panel._dlDraft || !panel._dlDirty) panel._dlDraft = JSON.parse(JSON.stringify(st.daylight || { phases: [] }));
   const plan = panel._dlDraft;
   const status = st.daylight_status || null;
   const spans = phaseSpans(status?.schedule, plan.phases);

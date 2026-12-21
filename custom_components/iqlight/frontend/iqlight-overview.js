@@ -1,5 +1,5 @@
-/* IQLight 0.28.0 · live overview tab (rooms with lights on, running timers) */
-import { brightnessToPercent, escapeHtml, formatTimestamp } from "./iqlight-utils.js?v=0.28.0";
+/* IQLight 0.28.1 · live overview tab (rooms with lights on, running timers) */
+import { brightnessToPercent, escapeHtml, formatOffDelay, formatTimestamp } from "./iqlight-utils.js?v=0.28.1";
 
 const SOURCE = {
   motion: { label: "Per Bewegungsmelder an", icon: "mdi:motion-sensor" },
@@ -111,7 +111,7 @@ function groupHtml(group, ctx) {
   }
   if (group.source === "motion") {
     if (group.motion) {
-      lines.push(`<ha-icon icon="mdi:run"></ha-icon> Bewegung erkannt · Timer startet, sobald keine Bewegung mehr (${group.off_minutes ?? "?"} min)`);
+      lines.push(`<ha-icon icon="mdi:run"></ha-icon> Bewegung erkannt · Timer startet, sobald keine Bewegung mehr (${formatOffDelay(group.off_minutes)})`);
     } else if (group.off_at) {
       const after = group.off_action && group.off_action !== "off" ? ` (${OFF_ACTION[group.off_action] || group.off_action})` : "";
       lines.push(`<ha-icon icon="mdi:timer-outline"></ha-icon> Aus in ${countdown(group.off_at, nowSec)} · um ${clock(group.off_at)}${after}`);

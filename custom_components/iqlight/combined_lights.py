@@ -125,6 +125,26 @@ def calibrate_profile_item(item: Any, cal: LightCalibration | None) -> Any:
     return replace(item, **updates) if updates else item
 
 
+def uncalibrate_profile_item(item: Any, cal: LightCalibration | None) -> Any:
+    """Inverse of `calibrate_profile_item` for values read from the light itself.
+
+    Captured values are calibrated again when they are applied. Without this a light with
+    a correction would come back darker or warmer than it was.
+    """
+    if cal is None or cal.is_identity() or item.domain != "light" or item.state != "on":
+        return item
+    updates: dict[str, int] = {}
+    if item.brightness is not None and cal.brightness_scale != 100:
+        updates["brightness"] = max(
+            1, min(255, int(round(item.brightness * 100.0 / cal.brightness_scale)))
+        )
+    if item.color_temp_kelvin is not None and cal.kelvin_offset != 0:
+        updates["color_temp_kelvin"] = max(
+            1500, min(10000, int(round(item.color_temp_kelvin - cal.kelvin_offset)))
+        )
+    return replace(item, **updates) if updates else item
+
+
 @dataclass
 class CombinedLight:
     """A virtual CCT light backed by one warm-white and one cold-white channel."""
