@@ -43,8 +43,14 @@ test("room rules show Tagesverlauf instead of the motion scene", () => {
     id: "normal",
     name: "Natürliches Licht",
     room_defaults: { motion_enabled: true, motion_daylight: true },
-    rooms: { hwr: { daylight_scale: 80, daylight_phases: { tag: { kelvin: 5000 } } } },
+    rooms: { hwr: { use_global_motion: true, daylight_scale: 80, daylight_phases: { tag: { kelvin: 5000 } } } },
   };
+  // Global: the room follows the global Tagesverlauf, no room tweaks offered.
+  const glob = renderSingleRoomModeBody(profile, room, { scenes: [] });
+  assert.match(glob, /Tagesverlauf \(Abend\)/);
+  assert.doesNotMatch(glob, /Tagesverlauf für diesen Raum anpassen/);
+  profile.rooms.hwr.use_global_motion = false;
+  profile.rooms.hwr.behavior = { motion_enabled: true, motion_daylight: true };
   const closed = renderSingleRoomModeBody(profile, room, { scenes: [] });
   assert.match(closed, /Tagesverlauf \(Abend\)/);
   assert.doesNotMatch(closed, /data-mr="hwr\|motion_scene"/);
