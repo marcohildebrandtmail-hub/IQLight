@@ -2594,7 +2594,7 @@ export function renderVariants(room, rs, cat, openSubPanels = null) {
     .join("");
   return `<div class="sub-card">
     <button type="button" class="subpanel-toggle" data-subpanel="${escapeHtml(key)}" data-default-open="${variants.length ? "1" : "0"}">
-      <span><ha-icon icon="mdi:state-machine" style="--mdc-icon-size:17px;"></ha-icon> <strong>Zustandsvarianten</strong> · Sonderfälle wie „Im Bett“</span>
+      <span><ha-icon icon="mdi:state-machine" style="--mdc-icon-size:17px;"></ha-icon> <strong>Zustandsvarianten</strong> · Sonderfälle</span>
       ${variants.length ? `<span class="badge badge-info">${variants.length}</span>` : ""}
       <span style="margin-left:auto;">${isOpen ? "▴" : "▾"}</span>
     </button>
