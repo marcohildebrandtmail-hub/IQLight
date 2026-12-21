@@ -743,6 +743,7 @@ test("Zustandsvarianten im Modus-Raum", () => {
   assert.match(html, /<datalist id="iq-cond-schlafen"><option value="input_boolean.im_bett">/);
   const body = renderSingleRoomModeBody({ id: "normal", room_defaults: {}, rooms: { schlafen: rs } }, room, {}, null);
   assert.match(body, /Zustandsvarianten/);
+  assert.match(body, /class="motion-variants"/); // inside the Bewegungsmelder card
 });
 
 test("Zustandsvariante: Bewegungsmelder deaktiviert", () => {
