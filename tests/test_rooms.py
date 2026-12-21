@@ -932,7 +932,7 @@ class EngineTests(unittest.TestCase):
                 (
                     "light",
                     "turn_on",
-                    {"entity_id": ["light.kueche"], "rgb_color": [255, 0, 0], "brightness_pct": 10},
+                    {"entity_id": "light.kueche", "rgb_color": [255, 0, 0], "brightness": 26},
                 ),
             )
             self.assertEqual(h.hass.states.get("switch.kueche_led").state, "off")

@@ -499,5 +499,107 @@ class SmartDeliveryTests(unittest.TestCase):
         run(go())
 
 
+class UnknownStateTests(unittest.TestCase):
+    """`unknown` means reachable without a known value, e.g. a WLED without a preset."""
+
+    def test_wled_preset_is_sent_while_no_preset_is_active(self) -> None:
+        h = DeliveryHarness()
+        h.hass.states.set("select.wled_preset", "unknown", friendly_name="WLED Preset")
+        items = [models.ProfileItem(entity_id="select.wled_preset", state="option", option="Rot")]
+
+        async def go() -> None:
+            res = await h.delivery.deliver_items("mode", items, transition=0.0)
+            self.assertEqual(res.applied, 1)
+            self.assertEqual(h.hass.states.get("select.wled_preset").state, "Rot")
+            self.assertEqual(h.delivery.pending_for_scope("mode"), [])
+            await h.clock.advance(120)
+            self.assertEqual(len(h.hass.services.calls), 1)
+            self.assertEqual(h.notes, [])
+
+        run(go())
+
+    def test_wled_behind_relay_gets_its_preset_when_it_boots_without_one(self) -> None:
+        h = DeliveryHarness()
+        h.hass.states.set("select.wled_preset", "unavailable", friendly_name="WLED Preset")
+        items = [models.ProfileItem(entity_id="select.wled_preset", state="option", option="Rot")]
+
+        async def go() -> None:
+            await h.delivery.deliver_items("mode", items, transition=0.0)
+            self.assertEqual(h.delivery.pending_for_scope("mode"), ["select.wled_preset"])
+            await h.change("select.wled_preset", "unknown", friendly_name="WLED Preset")
+            self.assertEqual(h.hass.states.get("select.wled_preset").state, "Rot")
+
+        run(go())
+
+    def test_command_sent_blindly_is_checked_and_repeated(self) -> None:
+        h = DeliveryHarness(auto_apply=False)
+        h.hass.states.set("light.neu", "unknown")
+        items = [models.ProfileItem(entity_id="light.neu", state="on", brightness=100)]
+
+        async def go() -> None:
+            await h.delivery.deliver_items("mode", items, transition=0.0)
+            self.assertEqual(len(h.hass.services.calls), 1)
+            await h.clock.advance(2.0)
+            self.assertEqual(len(h.hass.services.calls), 2)
+            h.hass.states.set("light.neu", "on", brightness=100)
+            await h.clock.advance(120)
+            self.assertEqual(len(h.hass.services.calls), 2)
+
+        run(go())
+
+    def test_newer_command_for_one_light_leaves_the_others(self) -> None:
+        h = DeliveryHarness()
+        for eid in ("switch.netzteil", "light.a", "light.b"):
+            h.hass.states.set(eid, "off")
+        items = [
+            models.ProfileItem(entity_id="switch.netzteil", state="on"),
+            models.ProfileItem(entity_id="light.a", state="on"),
+            models.ProfileItem(entity_id="light.b", state="on"),
+        ]
+        original = h.hass.services.async_call
+
+        async def call(domain: str, service: str, data: dict[str, Any], blocking: bool = False):
+            await original(domain, service, data, blocking)
+            if domain == "switch":
+                h.delivery.cancel_items("profile", ["light.a"])
+
+        h.hass.services.async_call = call
+
+        async def go() -> None:
+            await h.delivery.deliver_items("profile", items, transition=0.0)
+            await h.clock.advance(60)
+            self.assertEqual(h.hass.states.get("light.a").state, "off")
+            self.assertEqual(h.hass.states.get("light.b").state, "on")
+
+        run(go())
+
+    def test_newer_command_stops_the_running_one(self) -> None:
+        h = DeliveryHarness()
+        h.hass.states.set("switch.netzteil", "off")
+        h.hass.states.set("light.a", "off")
+        h.hass.states.set("light.b", "unavailable")
+        items = [
+            models.ProfileItem(entity_id="switch.netzteil", state="on"),
+            models.ProfileItem(entity_id="light.a", state="on"),
+            models.ProfileItem(entity_id="light.b", state="on"),
+        ]
+        original = h.hass.services.async_call
+
+        async def call(domain: str, service: str, data: dict[str, Any], blocking: bool = False):
+            await original(domain, service, data, blocking)
+            if domain == "switch":
+                h.delivery.cancel_scope("mode")  # "off" pressed while the relay switches
+
+        h.hass.services.async_call = call
+
+        async def go() -> None:
+            await h.delivery.deliver_items("mode", items, transition=0.0)
+            self.assertEqual(h.hass.states.get("light.a").state, "off")
+            self.assertEqual(h._watchers, [])
+            self.assertEqual(h.delivery.pending_for_scope("mode"), [])
+
+        run(go())
+
+
 if __name__ == "__main__":
     unittest.main()

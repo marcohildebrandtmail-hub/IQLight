@@ -101,6 +101,7 @@ class TestPartialModeFilter(IsolatedAsyncioTestCase):
                 "er": fake_reg,
                 "dr": fake_reg,
                 "_resolve_area_id": lambda eid, ent, dev: areas.get(eid),
+                "expand_targets": lambda hass, lights: list(lights),
             },
         )
         state = SimpleNamespace(

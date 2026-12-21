@@ -10,7 +10,12 @@ from homeassistant.helpers import area_registry as ar
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 
-from .combined_lights import CombinedLight, detect_combined_candidates
+from .combined_lights import (
+    CombinedLight,
+    LightCalibration,
+    detect_combined_candidates,
+    uncalibrate_profile_item,
+)
 from .const import MAX_UNDO_ITEMS
 from .device_triggers import async_discover_device_triggers
 from .models import ProfileItem, entity_domain
@@ -163,6 +168,7 @@ def capture_live_items(
     include_presets: bool = True,
     skip_light_groups: bool = True,
     exclude_entities: set[str] | None = None,
+    calibrations: dict[str, LightCalibration] | None = None,
     max_items: int = MAX_UNDO_ITEMS,
 ) -> list[ProfileItem]:
     """Capture live lighting states from Home Assistant into ProfileItems."""
@@ -210,7 +216,7 @@ def capture_live_items(
         if not explicit_entities and not include_off and item.state == "off":
             continue
         seen.add(st.entity_id)
-        items.append(item)
+        items.append(uncalibrate_profile_item(item, (calibrations or {}).get(st.entity_id)))
         if len(items) >= max_items:
             break
 

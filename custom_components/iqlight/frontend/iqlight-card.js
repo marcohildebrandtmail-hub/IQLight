@@ -1,6 +1,6 @@
-/* IQLight 0.28.0 · custom Lovelace card · zero dependencies */
-import { escapeHtml } from "./iqlight-utils.js?v=0.28.0";
-import { DESIGN_CSS, LOGO, masterSwitch } from "./iqlight-design.js?v=0.28.0";
+/* IQLight 0.28.1 · custom Lovelace card · zero dependencies */
+import { escapeHtml, liveSubscription } from "./iqlight-utils.js?v=0.28.1";
+import { DESIGN_CSS, LOGO, masterSwitch } from "./iqlight-design.js?v=0.28.1";
 
 const CARD_CSS = `
 ${DESIGN_CSS}
@@ -86,15 +86,15 @@ class IQLightCard extends HTMLElement {
   set hass(hass) {
     const first = !this._hass && hass;
     this._hass = hass;
-    if (first) {
-      this._connect();
+    if (first && this.isConnected) {
+      this._connect(); // otherwise connectedCallback does it
     }
   }
 
   connectedCallback() {
     // Lovelace views and HA panels detach and re-attach elements; resubscribe so
     // live updates keep working after the element comes back.
-    if (this._hass && !this._unsub && !this._connecting) {
+    if (this._hass && !this._unsub) {
       this._connect();
     }
   }
@@ -106,28 +106,18 @@ class IQLightCard extends HTMLElement {
     }
   }
 
-  async _connect() {
-    this._connecting = true;
-    try {
-      const sub = await this._hass.connection.subscribeMessage(
-        (msg) => {
-          this._state = msg;
-          this._render();
-        },
-        { type: "iqlight/subscribe" }
-      );
-      if (!this.isConnected) {
-        sub();
-        return;
-      }
-      this._unsub = sub;
-      this._state = await this._hass.callWS({ type: "iqlight/get" });
-      this._render();
-    } catch {
-      this._render();
-    } finally {
-      this._connecting = false;
-    }
+  _connect() {
+    this._unsub = liveSubscription(this._hass.connection, {
+      onState: (msg) => {
+        this._state = msg;
+        this._render();
+      },
+      onOpen: async () => {
+        this._state = await this._hass.callWS({ type: "iqlight/get" });
+        this._render();
+      },
+      onError: () => this._render(),
+    });
   }
 
   async _activate(id) {

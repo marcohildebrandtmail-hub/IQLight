@@ -2,8 +2,9 @@
 
 Replaces blind sleep delays with:
 - immediate (0 ms) execution for every device that is already online,
-- event-bus waiting for ``unavailable`` / ``unknown`` devices (delivered the instant
-  they come online),
+- event-bus waiting for ``unavailable`` devices (delivered the instant they come online);
+  ``unknown`` means "reachable, value not known yet" (e.g. a WLED preset select while no
+  preset is active) and is switched right away, then verified,
 - last-write-wins cancellation (a newer command, off-switch or mode change drops any
   pending delivery so ghost lights cannot happen),
 - non-blocking Soll/Ist self-verification after cold boot / power-on,
@@ -42,7 +43,9 @@ VERIFY_DELAYS_SECONDS = (1.5, 3.5)
 SCENE_POWER_VERIFY_DELAY = 2.5
 BRIGHTNESS_TOLERANCE = 8
 KELVIN_TOLERANCE = 150
-_UNAVAILABLE = ("unavailable", "unknown")
+
+# Scope of the active mode's own items (rooms use their room id as scope).
+PROFILE_SCOPE = "profile"
 
 CallLater = Callable[[float, Callable[[], Coroutine[Any, Any, None]]], Callable[[], None]]
 AsyncStateCallback = Callable[[str, Any, Any], Coroutine[Any, Any, None]]
@@ -51,8 +54,17 @@ NoteListener = Callable[[str, str], None]
 
 
 def is_available(state_obj: Any) -> bool:
-    """True when HA has a live (non-unavailable, non-unknown) state for the entity."""
-    return state_obj is not None and str(state_obj.state) not in _UNAVAILABLE
+    """True when HA can reach the entity right now.
+
+    ``unknown`` counts as reachable: WLED preset selects stay ``unknown`` for as long as
+    no preset is active, so waiting for another state would never send the preset.
+    """
+    return state_obj is not None and str(state_obj.state) != "unavailable"
+
+
+def needs_verify(state_obj: Any) -> bool:
+    """True if a command sent now should be checked: HA does not know the state yet."""
+    return state_obj is not None and str(state_obj.state) == "unknown"
 
 
 def _friendly_name(hass: HomeAssistant, entity_id: str) -> str:
@@ -67,7 +79,7 @@ def _friendly_name(hass: HomeAssistant, entity_id: str) -> str:
 
 def _item_matches_state(item: ProfileItem, state_obj: Any) -> bool:
     """True if the entity's live state matches the desired ProfileItem."""
-    if not is_available(state_obj):
+    if not is_available(state_obj) or needs_verify(state_obj):
         return False
     dom = item.domain
     st = str(state_obj.state)
@@ -114,6 +126,9 @@ class _ScopeDelivery:
     scene_watch: set[str] = field(default_factory=set)
     timers: list[Callable[[], None]] = field(default_factory=list)
     unsub: Callable[[], None] | None = None
+    # deliver_items() is still switching: entities a newer command took over meanwhile.
+    dispatching: bool = False
+    superseded: set[str] = field(default_factory=set)
     # What caused this delivery, so late retries are logged with the same trigger.
     origin: Action | None = None
 
@@ -288,7 +303,9 @@ class SmartDelivery:
         for eid in entities:
             sc.pending_items.pop(eid, None)
             sc.verify_items.pop(eid, None)
-        if sc.has_work():
+        if sc.dispatching:
+            sc.superseded.update(entities)
+        elif sc.has_work():
             self._refresh_watch(scope, sc)
         else:
             self.cancel_scope(scope, notify=False)
@@ -386,7 +403,41 @@ class SmartDelivery:
             return result
 
         sc = self._ensure_scope(scope, transition=transition, cancel_existing=False)
+        sc.superseded.clear()
+        sc.dispatching = True
+        try:
+            sc.power_switched_on = await self._dispatch_items(
+                scope, sc, items, power_switches, transition, result
+            )
+        finally:
+            sc.dispatching = False
+        if self._scopes.get(scope) is not sc:
+            return result  # a newer command took over this scope meanwhile
 
+        if sc.pending_items:
+            names = ", ".join(_friendly_name(self.hass, eid) for eid in sc.pending_items)
+            self._emit_note(scope, f"Warte auf Gerät ({names})…")
+            self._refresh_watch(scope, sc)
+            self._arm_pending_timers(scope, sc)
+        if sc.verify_items:
+            gen = sc.generation
+            self._schedule(
+                sc, VERIFY_DELAYS_SECONDS[0], lambda g=gen: self._run_verify(scope, g, 0)
+            )
+        self._cleanup_if_idle(scope, sc)
+        self._on_change()
+        return result
+
+    async def _dispatch_items(
+        self,
+        scope: str,
+        sc: _ScopeDelivery,
+        items: list[ProfileItem],
+        power_switches: list[str] | None,
+        transition: float,
+        result: ExecutionResult,
+    ) -> bool:
+        """Switch everything that is online now, queue the rest. True if power came on."""
         # Stage 1 (0 ms, no sleep): upstream power switches & explicit switch-on items.
         item_ids = {i.entity_id for i in items}
         power_switched_on = False
@@ -405,10 +456,14 @@ class SmartDelivery:
         lights = [i for i in items if i.domain == "light"]
 
         async def _dispatch_batch(batch: list[ProfileItem]) -> None:
-            if not batch:
-                return
+            if not batch or self._scopes.get(scope) is not sc:
+                return  # nothing to do, or a newer command took over this scope
             to_run: list[ProfileItem] = []
+            unsure: set[str] = set()
             for item in batch:
+                if item.entity_id in sc.superseded:
+                    result.skipped += 1
+                    continue
                 if item.domain == "scene":
                     to_run.append(item)
                     continue
@@ -423,6 +478,8 @@ class SmartDelivery:
                     else:
                         sc.pending_items[item.entity_id] = item
                     continue
+                if needs_verify(st):
+                    unsure.add(item.entity_id)
                 to_run.append(item)
 
             if not to_run:
@@ -438,7 +495,8 @@ class SmartDelivery:
                 if applied:
                     result.applied += 1
                     if (
-                        power_switched_on
+                        item.entity_id not in sc.superseded
+                        and (power_switched_on or item.entity_id in unsure)
                         and item.domain in ("light", "select", "input_select", "switch")
                         and item.state != "off"
                     ):
@@ -455,27 +513,9 @@ class SmartDelivery:
                 power_switched_on = True
 
         # Stage 2 (0 ms): execute all currently online items in deterministic order.
-        await _dispatch_batch(switches_on)
-        await _dispatch_batch(scenes)
-        await _dispatch_batch(selects)
-        await _dispatch_batch(lights)
-        await _dispatch_batch(switches_off)
-
-        sc.power_switched_on = power_switched_on
-
-        if sc.pending_items:
-            names = ", ".join(_friendly_name(self.hass, eid) for eid in sc.pending_items)
-            self._emit_note(scope, f"Warte auf Gerät ({names})…")
-            self._refresh_watch(scope, sc)
-            self._arm_pending_timers(scope, sc)
-        if sc.verify_items:
-            gen = sc.generation
-            self._schedule(
-                sc, VERIFY_DELAYS_SECONDS[0], lambda g=gen: self._run_verify(scope, g, 0)
-            )
-        self._cleanup_if_idle(scope, sc)
-        self._on_change()
-        return result
+        for batch in (switches_on, scenes, selects, lights, switches_off):
+            await _dispatch_batch(batch)
+        return power_switched_on
 
     async def deliver_scene(
         self,
@@ -523,8 +563,11 @@ class SmartDelivery:
         except Exception as err:  # noqa: BLE001
             _LOGGER.warning("IQLight scene.turn_on %s fehlgeschlagen: %s", scene_id, err)
             result.errors.append(f"scene.turn_on: {err}")
-            self.cancel_scope(scope)
+            if self._scopes.get(scope) is sc:
+                self.cancel_scope(scope)
             return result
+        if self._scopes.get(scope) is not sc:
+            return result  # a newer command took over while the scene was running
 
         # Collect candidate entities that belong to this scene/room.
         candidates = list(dict.fromkeys(
@@ -600,6 +643,9 @@ class SmartDelivery:
                 )
             elif err:
                 self._emit_note(scope, f"Nachlieferung fehlgeschlagen ({name}): {err}")
+                if needs_verify(self.hass.states.get(entity_id)):
+                    # Still booting: try again with its first real state.
+                    sc.pending_items[entity_id] = item
             changed = True
 
         if sc.pending_scene and entity_id in sc.scene_watch:

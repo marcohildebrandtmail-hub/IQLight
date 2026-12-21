@@ -16,8 +16,9 @@ from typing import Any
 from homeassistant.core import HomeAssistant
 
 from .activity_log import ActivityLog, async_switch, current_action
+from .combined_lights import calibrate_profile_item
 from .daylight import DayMoment, moment_light_values
-from .delivery import SmartDelivery, is_available
+from .delivery import PROFILE_SCOPE, SmartDelivery, is_available, needs_verify
 from .device_triggers import DEVICE_TRIGGER_DOMAIN
 from .models import Configuration, ExecutionResult, LightProfile, ProfileItem
 from .room_models import (
@@ -28,7 +29,7 @@ from .room_models import (
     SensorOverride,
     VariantCondition,
 )
-from .wled_devices import WLED_DEVICE_PREFIX, device_entities, device_light, device_preset
+from .wled_devices import WLED_DEVICE_PREFIX, device_light, device_preset, expand_targets
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -58,6 +59,10 @@ def _state(obj: Any) -> str | None:
     return None if obj is None else str(obj.state)
 
 
+def _is_release(action: str) -> bool:
+    return action in _IGNORED_EVENT_TYPES or action.endswith(("_release", "_stop"))
+
+
 def is_switch_press(entity_id: str, old: Any, new: Any) -> bool:
     """True if a state change of a wall switch / button entity is a real press."""
     old_s, new_s = _state(old), _state(new)
@@ -68,13 +73,15 @@ def is_switch_press(entity_id: str, old: Any, new: Any) -> bool:
     if (old_s in _INVALID and not first_press) or new_s in _INVALID or old_s == new_s:
         return False
     if domain == "sensor":
-        # Zigbee2MQTT style action sensors fall back to "" after each press.
-        return new_s not in ("", "None", "none")
+        # Zigbee2MQTT style action sensors fall back to "" after each press. Letting go
+        # after a long press is reported as its own action and is not a second press.
+        action = new_s.strip().lower().replace("-", "_")
+        return action not in ("", "none") and not _is_release(action)
     if domain == "event":
         attrs = getattr(new, "attributes", None) or {}
         ev_type = str(attrs.get("event_type") or "").strip().lower()
         if ev_type:
-            if ev_type in _IGNORED_EVENT_TYPES or ev_type.endswith(("_release", "_stop")):
+            if _is_release(ev_type):
                 return False
             ev_types = [str(x).strip().lower() for x in (attrs.get("event_types") or [])]
             if ev_type == "btn_down" and "single_push" in ev_types:
@@ -101,6 +108,9 @@ class RoomRuntimeState:
     daylight_sent: tuple[int, int, str] | None = None
     # Hue-like warning before "no motion → off": brightness of each light before dimming.
     dim_restore: dict[str, int] | None = None
+    # The light group motion switched on. A Zustandsvariante can split the room
+    # differently while the light is on; the old group still has to go off again.
+    motion_group: Room | None = field(default=None, repr=False)
     last_event: str = ""
     last_event_at: float | None = None
     off_cancel: Callable[[], None] | None = field(default=None, repr=False)
@@ -207,18 +217,61 @@ class RoomEngine:
     def _control(self, group: Room) -> RoomRuntimeState:
         return self._rs(self._scope(group))
 
+    def _orphan_groups(self, room: Room) -> list[Room]:
+        """Groups motion switched on before the room was split differently.
+
+        Which lights form a group depends on the active Zustandsvariante. When it
+        starts or ends while the light is on, that group no longer exists, but its
+        lights must still go off once the room is empty.
+        """
+        current = {self._scope(g) for g in room.control_groups()}
+        return [
+            rs.motion_group
+            for scope in self._room_scopes(room.id)
+            if scope not in current
+            and (rs := self.states.get(scope)) is not None
+            and rs.auto_on
+            and rs.motion_group is not None
+        ]
+
+    def _release_orphans(self, room: Room, lights: list[str]) -> None:
+        """Forget former groups whose lights were all taken over by a switch or window."""
+        for group in self._orphan_groups(room):
+            if set(group.lights) <= set(lights):
+                rs = self._control(group)
+                self._cancel_off(rs)
+                rs.auto_on = False
+                rs.dim_restore = None
+
+    def _own_lights(self, group: Room) -> list[str]:
+        """Lights of `group` no other current group of the room is responsible for."""
+        room = self._get_config().rooms.get(group.id)
+        if room is None:
+            return list(group.lights)
+        taken: set[str] = set()
+        for other in self._eff(room).control_groups():
+            rs = self.states.get(self._scope(other))
+            if (
+                self._scope(other) != self._scope(group)
+                and rs is not None
+                and (rs.auto_on or rs.switch_on or rs.mode_on)
+            ):
+                taken.update(other.lights)
+        return [e for e in group.lights if e not in taken]
+
     def _cancel_room_delivery(self, room_id: str) -> None:
         for scope in self._room_scopes(room_id):
             self.delivery.cancel_scope(scope, notify=False)
 
+    def _supersede_mode_items(self, lights: list[str]) -> None:
+        """Motion, a switch or a window decides now: a mode item that still waits for one
+        of these lights to come online must not switch it later on."""
+        self.delivery.cancel_items(PROFILE_SCOPE, expand_targets(self.hass, lights))
+
     def _prepare_delivery(self, room: Room, *, grouped: bool) -> str:
         if grouped and room.has_targets:
             # Supersede only these lights in any pending room-wide mode command.
-            entities = list(room.lights)
-            for target in room.lights:
-                if target.startswith(WLED_DEVICE_PREFIX):
-                    entities.extend(entry.entity_id for entry in device_entities(self.hass, target))
-            self.delivery.cancel_items(room.id, entities)
+            self.delivery.cancel_items(room.id, expand_targets(self.hass, room.lights))
             scope = self._scope(room)
             self.delivery.cancel_scope(scope, notify=False)
             return scope
@@ -390,6 +443,17 @@ class RoomEngine:
             out.update(room.windows)
         return sorted(out)
 
+    def tracked_lights(self) -> list[str]:
+        """Every light a room card shows, incl. the light behind a WLED device."""
+        return sorted(
+            {
+                eid
+                for room in self._get_config().rooms.values()
+                for target in room.lights
+                if (eid := self._light_entity(target))
+            }
+        )
+
     def tracked_device_triggers(self) -> list[str]:
         prefix = f"{DEVICE_TRIGGER_DOMAIN}."
         out: set[str] = set()
@@ -492,13 +556,15 @@ class RoomEngine:
             attrs = getattr(st, "attributes", None) or {}
             cal = calibrations.get(eid)
             is_combined = "iqlight_combined_id" in attrs or eid.startswith("light.iqlight_")
-            if target_pct is not None and cal is not None and not is_combined:
-                target_pct = max(1, min(100, round(target_pct * cal.brightness_scale / 100)))
+            if cal is not None and not is_combined:
+                if target_pct is not None:
+                    target_pct = max(1, min(100, round(target_pct * cal.brightness_scale / 100)))
+                target_kelvin = calibrate_profile_item(item, cal).color_temp_kelvin
             if onoff:
                 onoff_lights.append(eid)
             else:
                 online_lights.setdefault((target_pct, target_kelvin), []).append(eid)
-            if power_switched_on:
+            if power_switched_on or needs_verify(st):
                 verify_items.append(item)
 
         for eid in switches:
@@ -508,7 +574,7 @@ class RoomEngine:
                 offline_items.append(item)
             else:
                 online_switches.append(eid)
-                if power_switched_on:
+                if power_switched_on or needs_verify(st):
                     verify_items.append(item)
 
         if onoff_lights:
@@ -564,7 +630,19 @@ class RoomEngine:
         )
         if action == "scene" and not off_scene:
             action = "off"
+        if action == "restore" and not self._has_mode_light(settings):
+            # Nothing to go back to: without this the light would stay on forever.
+            action = "off"
         return action, off_scene
+
+    @staticmethod
+    def _has_mode_light(settings: ModeRoomSettings) -> bool:
+        """True if the mode defines what this room's light looks like without motion."""
+        return (
+            settings.on_activate == "off"
+            or (settings.on_activate == "scene" and bool(settings.activate_scene))
+            or (settings.on_activate == "items" and bool(settings.items))
+        )
 
     def _expanded_light_set(self, lights: list[str]) -> set[str]:
         """Include both selected light entities and members of any selected light groups."""
@@ -759,7 +837,7 @@ class RoomEngine:
         )
         for room in rooms:
             settings = mode.room_settings(room.id)
-            if apply_lights and settings.on_activate in ("scene", "items"):
+            if settings.on_activate in ("scene", "items"):
                 for group in self._eff(room, mode).control_groups():
                     self._control(group).mode_on = True
             elif settings.on_activate == "keep":
@@ -778,12 +856,14 @@ class RoomEngine:
         Only rooms IQLight controls right now are touched. An automation linked in
         several rooms stays on if any of them wants it on.
         """
-        if rooms is None:
-            rooms = [r for r in self._get_config().ordered_rooms() if self.is_enabled(r.id)]
+        enabled = [r for r in self._get_config().ordered_rooms() if self.is_enabled(r.id)]
         wanted: dict[str, bool] = {}
-        for room in rooms:
+        for room in enabled:
             for eid, on in room.automation_states(mode.id).items():
                 wanted[eid] = wanted.get(eid, False) or on
+        if rooms is not None:
+            touched = {eid for room in rooms for eid in room.automation_states(mode.id)}
+            wanted = {eid: on for eid, on in wanted.items() if eid in touched}
         errors: list[str] = []
         text = f"Automatisierungen für Modus „{mode.name}“ umgeschaltet"
         with self.log.action("mode", mode=mode.name, text=text):
@@ -821,7 +901,10 @@ class RoomEngine:
         if off_action == "keep":
             return
         rs = self._control(room)
+        if rs.mode_on:
+            return  # light the mode set on purpose stays (e.g. after a pause)
         rs.auto_on = True
+        rs.motion_group = room
         rs.active_off_minutes = behavior.motion_off_minutes
         rs.active_off_action = off_action
         rs.active_off_scene = off_scene
@@ -874,6 +957,7 @@ class RoomEngine:
                     await self._undim(group)
         if not ready:
             return
+        self._supersede_mode_items([eid for group in ready for eid in group.lights])
         mode = self._get_mode()
         settings = mode.room_settings(room.id)
         override = settings.sensor_overrides.get(sensor)
@@ -910,21 +994,35 @@ class RoomEngine:
         self, room: Room, groups: list[Room], variant: RoomVariant, source: str
     ) -> None:
         """Zustandsvariante with fixed colour/brightness (e.g. red at 10 %)."""
-        data: dict[str, Any] = {}
-        if variant.rgb_color:
-            data["rgb_color"] = list(variant.rgb_color)
-        if variant.brightness_pct is not None:
-            data["brightness_pct"] = variant.brightness_pct
         label = f"{variant.brightness_pct} %" if variant.brightness_pct is not None else "an"
         self._note(room, f"{source} → {'Farbe, ' if variant.rgb_color else ''}{label}")
+        brightness = (
+            max(1, min(255, int(round(variant.brightness_pct * 255 / 100))))
+            if variant.brightness_pct is not None
+            else None
+        )
         for group in groups:
-            self._prepare_delivery(group, grouped=True)
-            lights = [e for e in group.lights if e.startswith("light.")]
-            others = [e for e in group.lights if e.startswith("switch.")]
-            if lights:
-                await self._call("light", "turn_on", {"entity_id": lights, **data})
-            if others:
-                await self._call("switch", "turn_on", {"entity_id": others})
+            items = []
+            for target in group.lights:
+                eid = self._light_entity(target)
+                if eid and eid.startswith("switch."):
+                    items.append(ProfileItem(entity_id=eid, state="on"))
+                elif eid:
+                    items.append(
+                        ProfileItem(
+                            entity_id=eid,
+                            state="on",
+                            brightness=brightness,
+                            rgb_color=list(variant.rgb_color) if variant.rgb_color else None,
+                        )
+                    )
+            await self.delivery.deliver_items(
+                self._prepare_delivery(group, grouped=True),
+                items,
+                power_switches=room.power_switches,
+                transition=0.0,  # no own fade, like a plain "Licht an"
+                cancel_existing=False,
+            )
 
     def _prepare_motion(self, room: Room, sensor: str) -> bool:
         """Update ownership/timers and tell the caller whether to switch this group on."""
@@ -953,17 +1051,7 @@ class RoomEngine:
             self._note(room, "Bewegung ignoriert (Fenster offen)")
             return False
 
-        eff_off = (
-            override.off_minutes
-            if (override is not None and override.off_minutes is not None)
-            else behavior.motion_off_minutes
-        )
-        eff_off_action, eff_off_scene = self._effective_motion_off(room, mode, override)
-        variant = self.active_variant(room, mode)
-        if variant is not None and variant.off_seconds is not None:
-            # 0 = right away (1 s, so a flickering sensor does not toggle the light).
-            eff_off = max(variant.off_seconds, 1.0) / 60.0
-            eff_off_action, eff_off_scene = "off", None
+        eff_off, eff_off_action, eff_off_scene = self._motion_off_rule(room, mode, override)
 
         # Motion keeps motion-switched lights alive.
         self._cancel_off(rs)
@@ -987,6 +1075,7 @@ class RoomEngine:
                 # Light was on without IQLight (app, voice, HA restart): from now on
                 # motion controls it, so it switches off once the room is empty.
                 rs.auto_on = True
+                rs.motion_group = room
                 rs.active_off_minutes = eff_off
                 rs.active_off_action = eff_off_action
                 rs.active_off_scene = eff_off_scene
@@ -1000,12 +1089,29 @@ class RoomEngine:
             return False
 
         rs.auto_on = True
+        rs.motion_group = room
+        rs.dim_restore = None
         rs.switch_on = False
         rs.mode_on = False
         rs.active_off_minutes = eff_off
         rs.active_off_action = eff_off_action
         rs.active_off_scene = eff_off_scene
         return True
+
+    def _motion_off_rule(
+        self, room: Room, mode: LightProfile, override: SensorOverride | None
+    ) -> tuple[float, str, str | None]:
+        """(minutes, action, scene) for when motion ends, incl. an active Zustandsvariante."""
+        variant = self.active_variant(room, mode)
+        if variant is not None and variant.off_seconds is not None:
+            # 0 = right away (1 s, so a flickering sensor does not toggle the light).
+            return max(variant.off_seconds, 1.0) / 60.0, "off", None
+        minutes = (
+            override.off_minutes
+            if (override is not None and override.off_minutes is not None)
+            else self._behavior(mode, room).motion_off_minutes
+        )
+        return minutes, *self._effective_motion_off(room, mode, override)
 
     def _motion_criteria_reason(
         self,
@@ -1049,7 +1155,8 @@ class RoomEngine:
         return None
 
     async def async_motion_cleared(self, room: Room, sensor: str | None = None) -> None:
-        for group in self._eff(room).control_groups():
+        room = self._eff(room)
+        for group in (*room.control_groups(), *self._orphan_groups(room)):
             if sensor is None or sensor in group.motion_sensors:
                 self._motion_cleared(group)
 
@@ -1099,8 +1206,13 @@ class RoomEngine:
             off_action = rs.active_off_action or default_action
             off_scene = rs.active_off_scene if rs.active_off_action == "scene" else default_scene
             behavior = self._behavior(mode, room)
+            own = self._own_lights(room)
+            split = len(own) < len(room.lights)
+            if split and off_action != "keep":
+                off_action = "off"  # a scene or dimming would reach the other lights too
             if (
                 off_action == "off"
+                and not split
                 and behavior.motion_dim_before_off
                 and rs.dim_restore is None
                 and await self._dim_warning(room, behavior.motion_dim_percent)
@@ -1113,6 +1225,7 @@ class RoomEngine:
                     f"Keine Bewegung mehr → abgedunkelt, aus in {int(round(seconds))} s",
                 )
                 return
+            self._supersede_mode_items(own)
             rs.dim_restore = None
             rs.auto_on = False
             rs.active_off_minutes = None
@@ -1139,8 +1252,8 @@ class RoomEngine:
                     self._note(
                         room, f"Keine Bewegung mehr → Modus-Licht ({done or 'nichts hinterlegt'})"
                     )
-            else:
-                await self._lights(room, on=False)
+            elif own:
+                await self._lights(room, on=False, targets=own)
                 self._note(room, "Keine Bewegung mehr → Licht aus")
 
         rs.off_cancel = self._call_later(minutes * 60.0, _off)
@@ -1285,6 +1398,8 @@ class RoomEngine:
             state.active_off_minutes = None
             state.active_off_action = None
             state.active_off_scene = None
+        self._release_orphans(room, targets)
+        self._supersede_mode_items(targets)
 
         if action == "restore":
             for target in [room] if whole_room else groups:
@@ -1385,6 +1500,8 @@ class RoomEngine:
             return
         action = self.window_action_for(room, window)
         if action in ("lights_off", "lights_off_and_block"):
+            self._release_orphans(room, room.lights)
+            self._supersede_mode_items(room.lights)
             for group in room.control_groups():
                 rs = self._control(group)
                 self._cancel_off(rs)
@@ -1431,9 +1548,11 @@ class RoomEngine:
             return
         mode = self._get_mode()
         room = self._eff(room, mode)
-        if window and self.window_action_for(room, window, mode) == "light_on":
+        action = self.window_action_for(room, window, mode) if window else None
+        if action == "light_on":
             await self._door_pulse(room, window, opened=False)
-        if not self.blocking_windows_open(room, mode):
+        # A contact that did not touch light or motion must not switch the light on again.
+        if action not in ("normal", "light_on") and not self.blocking_windows_open(room, mode):
             sensors = dict.fromkeys(
                 self._active_motion_sensor(group, mode) for group in room.control_groups()
             )
@@ -1766,17 +1885,12 @@ class RoomEngine:
             settings = mode.room_settings(room.id)
             sensor = self._active_motion_sensor(room, mode)
             override = settings.sensor_overrides.get(sensor) if sensor else None
-            off_minutes = (
-                override.off_minutes
-                if (override is not None and override.off_minutes is not None)
-                else behavior.motion_off_minutes
-            )
-            off_action, off_scene = self._effective_motion_off(room, mode, override)
+            off_minutes, off_action, off_scene = self._motion_off_rule(room, mode, override)
             rs.active_off_minutes = off_minutes
             rs.active_off_action = off_action
             rs.active_off_scene = off_scene
-            if rs.off_cancel is None:
-                continue
+            if rs.off_cancel is None or rs.dim_restore:
+                continue  # no timer, or already dimmed and about to go off
             if not behavior.motion_enabled or off_minutes <= 0 or off_action == "keep":
                 self._cancel_off(rs)
             else:
@@ -1800,6 +1914,19 @@ class RoomEngine:
             if rs is not None:
                 self._cancel_off(rs)
                 self._cancel_pause(rs)
+
+    def forget_room(self, room_id: str) -> None:
+        """The room was deleted: also drop contacts still waiting for their delay."""
+        self.reset_room(room_id)
+        for key in [k for k in self._window_pending if k[0] == room_id]:
+            self._window_pending.pop(key)()
+
+    def motion_owned(self, room_id: str) -> bool:
+        """True if motion switched on a light of this room that still has to go off."""
+        return any(
+            (rs := self.states.get(scope)) is not None and rs.auto_on
+            for scope in self._room_scopes(room_id)
+        )
 
     def reset_disabled(self) -> None:
         """Reset every room IQLight no longer controls (master off and room switch off)."""
@@ -1854,6 +1981,17 @@ class RoomEngine:
     def _group_status(self, room: Room, group: Room, mode: LightProfile) -> dict[str, Any]:
         """Live view of one light group: who switched it on and which timer runs."""
         rs = self.states.get(self._scope(group)) or RoomRuntimeState()
+        paused_until = rs.paused_until
+        if not (rs.auto_on or rs.switch_on or rs.mode_on):
+            # Still timed by the group motion switched on before the room was split.
+            rs = next(
+                (
+                    self._control(former)
+                    for former in self._orphan_groups(room)
+                    if set(group.lights) <= set(former.lights)
+                ),
+                rs,
+            )
         now = self._now()
         if rs.auto_on:
             source = "motion"
@@ -1880,8 +2018,6 @@ class RoomEngine:
             "off_at": rs.off_at if rs.off_at and rs.off_at > now else None,
             "off_minutes": off_minutes if rs.auto_on else None,
             "off_action": rs.active_off_action if rs.auto_on else None,
-            "paused_until": (
-                rs.paused_until if rs.paused_until and rs.paused_until > now else None
-            ),
+            "paused_until": paused_until if paused_until and paused_until > now else None,
             "daylight": daylight,
         }

@@ -23,6 +23,8 @@ async def async_setup_entry(
     known: set[str] = set()
 
     def _new_rooms() -> list[IQLightRoomSwitch]:
+        # A deleted room may come back under the same name (and so the same id).
+        known.intersection_update(runtime.config.rooms)
         new = []
         for room in runtime.config.ordered_rooms():
             if room.id not in known:

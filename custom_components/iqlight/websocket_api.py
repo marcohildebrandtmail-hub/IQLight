@@ -167,9 +167,11 @@ def ws_preview_capture(
     msg: dict,
 ) -> None:
     instance = hass.data.get(DOMAIN, {}).get("runtime")
+    if instance is not None and instance.stopped:
+        instance = None
     exclude = (
         instance.backing_channel_entities()
-        if not msg.get("entities") and instance is not None and not instance.stopped
+        if not msg.get("entities") and instance is not None
         else None
     )
     items = capture_live_items(
@@ -180,6 +182,7 @@ def ws_preview_capture(
         include_presets=bool(msg.get("include_presets", True)),
         skip_light_groups=bool(msg.get("skip_light_groups", True)),
         exclude_entities=exclude,
+        calibrations=instance.config.light_calibrations if instance is not None else None,
     )
     connection.send_result(msg["id"], {"items": [item.to_dict() for item in items]})
 
@@ -213,15 +216,15 @@ async def ws_activate(
         "type": "iqlight/profile/capture",
         vol.Required("name"): str,
         vol.Optional("profile_id"): str,
-        vol.Optional("icon", default="mdi:lightbulb-group"): str,
-        vol.Optional("color", default="#3b82f6"): str,
+        vol.Optional("icon"): str,
+        vol.Optional("color"): str,
         vol.Optional("description", default=""): str,
         vol.Optional("areas", default=[]): [str],
         vol.Optional("entities", default=[]): [str],
         vol.Optional("include_off", default=False): bool,
         vol.Optional("include_presets", default=True): bool,
         vol.Optional("skip_light_groups", default=True): bool,
-        vol.Optional("lock_automations", default=True): bool,
+        vol.Optional("lock_automations"): bool,
         vol.Optional("locked_areas", default=[]): [str],
     }
 )
@@ -237,15 +240,15 @@ async def ws_capture(
         prof = await rt.capture_profile(
             name=msg["name"],
             profile_id=msg.get("profile_id"),
-            icon=msg.get("icon", "mdi:lightbulb-group"),
-            color=msg.get("color", "#3b82f6"),
+            icon=msg.get("icon"),
+            color=msg.get("color"),
             description=msg.get("description", ""),
             areas=msg.get("areas") or None,
             entities=msg.get("entities") or None,
             include_off=bool(msg.get("include_off", False)),
             include_presets=bool(msg.get("include_presets", True)),
             skip_light_groups=bool(msg.get("skip_light_groups", True)),
-            lock_automations=bool(msg.get("lock_automations", True)),
+            lock_automations=msg.get("lock_automations"),
             locked_areas=msg.get("locked_areas") or [],
         )
         connection.send_result(msg["id"], {"profile": prof.to_dict(), "state": rt.snapshot()})

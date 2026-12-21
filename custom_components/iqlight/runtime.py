@@ -35,9 +35,9 @@ from .daylight import (
     solar_elevation,
     sun_factor,
 )
-from .delivery import AsyncStateCallback, SmartDelivery
+from .delivery import PROFILE_SCOPE, AsyncStateCallback, SmartDelivery
 from .device_triggers import parse_device_trigger
-from .engine import apply_items, sync_external_blockers
+from .engine import sync_external_blockers
 from .models import (
     Configuration,
     ExecutionResult,
@@ -53,8 +53,12 @@ from .room_engine import RoomEngine
 from .room_models import ModeRoomSettings, Room, new_room_id
 from .snapshot import _resolve_area_id, affected_entities, capture_live_items
 from .store import IQLightStore, make_log_store
+from .wled_devices import expand_targets
 
 _LOGGER = logging.getLogger(__name__)
+
+# Several lights usually change at once: send the new picture only once.
+LIGHT_PUBLISH_DELAY = 0.3
 
 
 class IQLightRuntime:
@@ -94,6 +98,8 @@ class IQLightRuntime:
             log=self.log,
         )
         self._room_unsub: CALLBACK_TYPE | None = None
+        self._light_unsub: CALLBACK_TYPE | None = None
+        self._light_publish: asyncio.TimerHandle | None = None
         self._device_trigger_unsub: CALLBACK_TYPE | None = None
         self._device_trigger_task: asyncio.Task[None] | None = None
         self._device_trigger_gen = 0
@@ -171,7 +177,7 @@ class IQLightRuntime:
         entities: set[str] = set()
         areas: set[str] = set()
         for room in rooms:
-            entities.update(room.lights)
+            entities.update(expand_targets(self.hass, room.lights))
             entities.update(room.power_switches)
             if room.area_id:
                 areas.add(room.area_id)
@@ -378,6 +384,7 @@ class IQLightRuntime:
         self._cancel_repeat()
         self._clear_auto_reset_listener()
         self._clear_device_triggers()
+        self._clear_light_listener()
         if self._room_unsub is not None:
             self._room_unsub()
             self._room_unsub = None
@@ -450,6 +457,7 @@ class IQLightRuntime:
             self._room_unsub()
             self._room_unsub = None
         self._clear_device_triggers()
+        self._refresh_light_listener()
         if not self.rooms.any_enabled():
             return
         tracked = self.rooms.tracked_entities()
@@ -473,6 +481,36 @@ class IQLightRuntime:
             self._device_trigger_task = self.hass.async_create_task(
                 self._async_bind_device_triggers(self._device_trigger_gen, device_triggers)
             )
+
+    def _clear_light_listener(self) -> None:
+        if self._light_unsub is not None:
+            self._light_unsub()
+            self._light_unsub = None
+        if self._light_publish is not None:
+            self._light_publish.cancel()
+            self._light_publish = None
+
+    def _refresh_light_listener(self) -> None:
+        """Keep the live view current for lights switched without IQLight (app, voice)."""
+        self._clear_light_listener()
+        tracked = self.rooms.tracked_lights()
+        if not tracked:
+            return
+
+        @callback
+        def _publish() -> None:
+            self._light_publish = None
+            self.publish()
+
+        @callback
+        def _on_light_change(event: Event) -> None:
+            old, new = event.data.get("old_state"), event.data.get("new_state")
+            if getattr(old, "state", None) == getattr(new, "state", None):
+                return  # only brightness or colour changed
+            if not self.stopped and self._light_publish is None:
+                self._light_publish = self.hass.loop.call_later(LIGHT_PUBLISH_DELAY, _publish)
+
+        self._light_unsub = async_track_state_change_event(self.hass, tracked, _on_light_change)
 
     def subscribe(self, listener: Callable[[], None]) -> Callable[[], None]:
         self._listeners.append(listener)
@@ -518,8 +556,16 @@ class IQLightRuntime:
 
         @callback
         def _on_state_change(event: Event) -> None:
-            new_state = event.data.get("new_state")
-            if new_state is not None and str(new_state.state) == target_state:
+            old_state, new_state = event.data.get("old_state"), event.data.get("new_state")
+            # Only a real change counts: not a mere attribute update, and not an entity
+            # that comes back with its old value after a restart.
+            if (
+                old_state is None
+                or new_state is None
+                or str(old_state.state) in ("unavailable", "unknown", target_state)
+            ):
+                return
+            if str(new_state.state) == target_state:
                 self.hass.async_create_task(_reset())
 
         self._auto_reset_unsub = async_track_state_change_event(
@@ -621,12 +667,18 @@ class IQLightRuntime:
                 _add_many(
                     [
                         e
-                        for e in room.lights
+                        for e in expand_targets(self.hass, room.lights)
                         if entity_domain(e) in ("light", "switch", "select", "input_select")
                     ]
                 )
             elif rs.on_activate == "off":
-                _add_many([e for e in room.lights if entity_domain(e) in ("light", "switch")])
+                _add_many(
+                    [
+                        e
+                        for e in expand_targets(self.hass, room.lights)
+                        if entity_domain(e) in ("light", "switch")
+                    ]
+                )
         return out
 
     async def _activate_locked(
@@ -670,6 +722,7 @@ class IQLightRuntime:
                 include_off=True,
                 include_presets=True,
                 skip_light_groups=False,
+                calibrations=self.config.light_calibrations,
             )
             undo_snapshot = UndoSnapshot(
                 captured_at=time.time(),
@@ -692,7 +745,7 @@ class IQLightRuntime:
         )
         self.delivery.cancel_all()
         result = await self.delivery.deliver_items(
-            "profile",
+            PROFILE_SCOPE,
             profile_items,
             transition=use_transition,
         )
@@ -732,12 +785,8 @@ class IQLightRuntime:
                     "mode", mode=profile.name, text=f"Modus „{profile.name}“ → Wiederholung"
                 ):
                     if items:
-                        await apply_items(
-                            self.hass,
-                            profile.id,
-                            items,
-                            transition=transition,
-                            switch_settle_seconds=0.0,
+                        await self.delivery.deliver_items(
+                            PROFILE_SCOPE, items, transition=transition
                         )
                     await self.rooms.async_apply_mode_lights(profile, transition)
         except asyncio.CancelledError:
@@ -745,7 +794,8 @@ class IQLightRuntime:
 
     async def reset_normal(self, *, restore_previous: bool = False) -> ExecutionResult:
         """Switch back to Normal / Automatik profile."""
-        if restore_previous and self.store.last_undo is not None:
+        undo = self.store.last_undo
+        if restore_previous and undo is not None and undo.items:
             await self.restore_previous(switch_to_normal=True)
             return self.last_result or ExecutionResult(profile_id=NORMAL_PROFILE_ID)
         return await self.activate_profile(NORMAL_PROFILE_ID)
@@ -786,7 +836,7 @@ class IQLightRuntime:
         )
         self.delivery.cancel_all()
         result = await self.delivery.deliver_items(
-            "profile",
+            PROFILE_SCOPE,
             undo.items,
             transition=self.config.settings.default_transition,
         )
@@ -807,18 +857,21 @@ class IQLightRuntime:
         *,
         name: str,
         profile_id: str | None = None,
-        icon: str = "mdi:lightbulb-group",
-        color: str = "#3b82f6",
+        icon: str | None = None,
+        color: str | None = None,
         description: str = "",
         areas: list[str] | None = None,
         entities: list[str] | None = None,
         include_off: bool = False,
         include_presets: bool = True,
         skip_light_groups: bool = True,
-        lock_automations: bool = True,
+        lock_automations: bool | None = None,
         locked_areas: list[str] | None = None,
     ) -> LightProfile:
-        """Capture live HA lighting state and save as a new or updated profile."""
+        """Capture live HA lighting state and save as a new or updated profile.
+
+        Fields left out keep their value when an existing profile is updated.
+        """
         clean_name = name.strip()
         if not clean_name:
             raise ValueError("Profilname darf nicht leer sein")
@@ -831,6 +884,7 @@ class IQLightRuntime:
             include_presets=include_presets,
             skip_light_groups=skip_light_groups,
             exclude_entities=self.backing_channel_entities() if not entities else None,
+            calibrations=self.config.light_calibrations,
         )
 
         pid = (profile_id or "").strip()
@@ -848,7 +902,9 @@ class IQLightRuntime:
                     "icon": icon or existing.icon,
                     "color": color or existing.color,
                     "description": description if description != "" else existing.description,
-                    "lock_automations": lock_automations,
+                    "lock_automations": (
+                        existing.lock_automations if lock_automations is None else lock_automations
+                    ),
                     "locked_areas": (
                         list(locked_areas) if locked_areas is not None else existing.locked_areas
                     ),
@@ -869,11 +925,11 @@ class IQLightRuntime:
                 {
                     "id": unique_id,
                     "name": clean_name,
-                    "icon": icon,
-                    "color": color,
+                    "icon": icon or "mdi:lightbulb-group",
+                    "color": color or "#3b82f6",
                     "description": description,
                     "builtin": False,
-                    "lock_automations": lock_automations,
+                    "lock_automations": lock_automations is not False,
                     "locked_areas": list(locked_areas or []),
                     "items": [i.to_dict() for i in items],
                     "transition": self.config.settings.default_transition,
@@ -983,6 +1039,10 @@ class IQLightRuntime:
         if profile_id not in self.config.profiles:
             raise ValueError(f"Profil nicht gefunden: {profile_id}")
 
+        if self.active_profile_id == profile_id and self.can_activate:
+            # Leave the mode properly: hand its lights back to motion control and switch
+            # blockers and linked automations over, before it disappears.
+            await self.activate_profile(NORMAL_PROFILE_ID)
         del self.config.profiles[profile_id]
         new_active = (
             NORMAL_PROFILE_ID
@@ -1035,6 +1095,7 @@ class IQLightRuntime:
                 **raw_room,
             }
         room = Room.from_dict({**raw_room, "id": rid})
+        motion_owned = self.rooms.motion_owned(rid)
         if previous and any(
             getattr(previous, key) != getattr(room, key)
             for key in ("lights", "switches", "motion_sensors", "motion_targets", "switch_targets")
@@ -1042,6 +1103,9 @@ class IQLightRuntime:
             self.rooms.reset_room(rid)
         self.config.rooms[room.id] = room
         if self.rooms.is_enabled(room.id):
+            if motion_owned and not self.rooms.motion_owned(room.id):
+                # The running off timer was reset with the old light list: start it anew.
+                self.rooms.adopt_leftover_light(room, self.active_profile)
             await self.rooms.async_sync_automations(self.active_profile, [room])
         await self.store.async_save(config=self.config)
         self._refresh_room_listener()
@@ -1069,7 +1133,7 @@ class IQLightRuntime:
     async def delete_room(self, room_id: str) -> None:
         self.get_room(room_id)
         del self.config.rooms[room_id]
-        self.rooms.reset_room(room_id)
+        self.rooms.forget_room(room_id)
         self.config.settings.enabled_rooms = [
             r for r in self.config.settings.enabled_rooms if r != room_id
         ]
@@ -1078,6 +1142,11 @@ class IQLightRuntime:
         await self.store.async_save(config=self.config)
         self._refresh_room_listener()
         self.publish()
+        ent_reg = er.async_get(self.hass)
+        for domain, key in (("sensor", "room"), ("switch", "room_enabled")):
+            eid = ent_reg.async_get_entity_id(domain, DOMAIN, f"{DOMAIN}_{key}_{room_id}")
+            if eid:
+                ent_reg.async_remove(eid)
 
     async def pause_room(self, room_id: str, minutes: float) -> None:
         room = self.get_room(room_id)

@@ -6,10 +6,30 @@ import importlib.util
 import sys
 import types
 from dataclasses import dataclass, field
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
 PKG_ROOT = Path(__file__).resolve().parent.parent / "custom_components" / "iqlight"
+
+
+class _MemoryStore:
+    """Home Assistant's Store without files."""
+
+    def __init__(self, *_args: Any, **_kwargs: Any) -> None:
+        self.data: Any = None
+
+    async def async_load(self) -> Any:
+        return self.data
+
+    async def async_save(self, data: Any) -> None:
+        self.data = data
+
+    def async_delay_save(self, data_func: Any, _delay: float = 0) -> None:
+        self.data = data_func()
+
+    async def async_remove(self) -> None:
+        self.data = None
 
 
 def install_ha_stubs() -> None:
@@ -31,6 +51,20 @@ def install_ha_stubs() -> None:
 
     core.HomeAssistant = object
     core.State = FakeState
+    core.CALLBACK_TYPE = Any
+    core.Event = Any
+    core.callback = lambda func: func
+
+    config_entries = types.ModuleType("homeassistant.config_entries")
+    config_entries.ConfigEntry = object
+    event = types.ModuleType("homeassistant.helpers.event")
+    event.async_track_state_change_event = lambda hass, entity_ids, cb: hass.track(entity_ids, cb)
+    event.async_track_time_change = lambda hass, cb, **kwargs: lambda: None
+    storage = types.ModuleType("homeassistant.helpers.storage")
+    storage.Store = _MemoryStore
+    util = types.ModuleType("homeassistant.util")
+    util.dt = types.ModuleType("homeassistant.util.dt")
+    util.dt.now = datetime.now
 
     class _FakeRegistry:
         def __init__(self, items: dict[str, Any] | None = None) -> None:
@@ -62,6 +96,11 @@ def install_ha_stubs() -> None:
     sys.modules["homeassistant.helpers.area_registry"] = ar
     sys.modules["homeassistant.helpers.device_registry"] = dr
     sys.modules["homeassistant.helpers.entity_registry"] = er
+    sys.modules["homeassistant.config_entries"] = config_entries
+    sys.modules["homeassistant.helpers.event"] = event
+    sys.modules["homeassistant.helpers.storage"] = storage
+    sys.modules["homeassistant.util"] = util
+    sys.modules["homeassistant.util.dt"] = util.dt
 
 
 def load_submodule(name: str) -> types.ModuleType:

@@ -41,6 +41,8 @@ async def async_setup_entry(
     known: set[str] = set()
 
     def _new_lights() -> list[IQLightCombinedLight]:
+        # A deleted light may come back under the same name (and so the same id).
+        known.intersection_update(runtime.config.combined_lights)
         new: list[IQLightCombinedLight] = []
         for cl in runtime.config.ordered_combined_lights():
             if cl.id not in known:

@@ -19,12 +19,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "24"
-      - run: node --check custom_components/iqlight/frontend/iqlight-panel.js
-      - run: node --check custom_components/iqlight/frontend/iqlight-rooms.js
-      - run: node --check custom_components/iqlight/frontend/iqlight-card.js
-      - run: node --check custom_components/iqlight/frontend/iqlight-utils.js
-      - run: node --check custom_components/iqlight/frontend/iqlight-log.js
-      - run: node --check custom_components/iqlight/frontend/iqlight-rooms.js
+      - run: for f in custom_components/iqlight/frontend/*.js; do node --check "$f" || exit 1; done
       - run: node --test tests/frontend/*.test.mjs
   hassfest:
     runs-on: ubuntu-latest

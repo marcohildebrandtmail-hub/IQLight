@@ -3,8 +3,10 @@ import test from "node:test";
 import {
   brightnessToPercent,
   escapeHtml,
+  formatOffDelay,
   groupItemsByArea,
   itemSummary,
+  liveSubscription,
   percentToBrightness,
   profileStatsText,
 } from "../../custom_components/iqlight/frontend/iqlight-utils.js";
@@ -80,4 +82,71 @@ test("profileStatsText handles builtins and custom profiles", () => {
     }),
     "1 Raum · 1 Element"
   );
+});
+
+test("formatOffDelay shows short delays readable", () => {
+  assert.equal(formatOffDelay(1 / 60), "sofort");
+  assert.equal(formatOffDelay(0.5), "30 s");
+  assert.equal(formatOffDelay(5), "5 min");
+  assert.equal(formatOffDelay(2.5), "2,5 min");
+  assert.equal(formatOffDelay(null), "?");
+});
+
+/** Connection whose `iqlight/subscribe` fails while `loaded` is false (HA still starting). */
+function fakeConnection() {
+  const conn = { loaded: true, ready: [], subs: [], unsubscribed: 0, options: null };
+  conn.addEventListener = (_type, cb) => conn.ready.push(cb);
+  conn.removeEventListener = (_type, cb) => (conn.ready = conn.ready.filter((x) => x !== cb));
+  conn.subscribeMessage = async (cb, _msg, options) => {
+    conn.options = options;
+    if (!conn.loaded) throw new Error("Unknown command.");
+    conn.subs.push(cb);
+    return async () => (conn.unsubscribed += 1);
+  };
+  return conn;
+}
+const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+test("liveSubscription comes back after a Home Assistant restart", async () => {
+  const conn = fakeConnection();
+  const seen = [];
+  let opened = 0;
+  const errors = [];
+  const stop = liveSubscription(conn, {
+    onState: (s) => seen.push(s),
+    onOpen: async () => (opened += 1),
+    onError: (err) => errors.push(err.message),
+    retryMs: 5,
+  });
+  await wait(1);
+  conn.subs[0]("a");
+  assert.equal(conn.options.resubscribe, false);
+
+  // Reconnected, but IQLight is not loaded yet: keep trying, complain only once.
+  conn.loaded = false;
+  conn.ready.forEach((cb) => cb());
+  await wait(30);
+  assert.deepEqual(errors, ["Unknown command."]);
+  conn.loaded = true;
+  await wait(20);
+  assert.equal(conn.subs.length, 2);
+  assert.equal(opened, 2);
+  conn.subs[0]("stale");
+  conn.subs[1]("b");
+  assert.deepEqual(seen, ["a", "b"]);
+
+  stop();
+  await wait(1);
+  assert.equal(conn.unsubscribed, 1);
+  assert.equal(conn.ready.length, 0);
+  conn.subs[1]("late");
+  assert.deepEqual(seen, ["a", "b"]);
+});
+
+test("liveSubscription stopped while connecting leaves nothing behind", async () => {
+  const conn = fakeConnection();
+  const stop = liveSubscription(conn, { onState: () => assert.fail("no state expected") });
+  stop();
+  await wait(1);
+  assert.equal(conn.unsubscribed, 1);
 });
