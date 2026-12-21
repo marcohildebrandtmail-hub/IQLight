@@ -985,6 +985,38 @@ class EngineTests(unittest.TestCase):
         run(h.change("binary_sensor.kueche_bewegung", "on"))
         self.assertEqual(h.hass.states.get("light.kueche").state, "off")  # outside 22–06
 
+    def test_variant_disables_motion(self) -> None:
+        """Zustandsvariante „Bewegungsmelder deaktiviert“: a helper switches motion off."""
+        cfg, room = _config_with_room()
+        prof = cfg.profiles["normal"]
+        prof.rooms[room.id] = room_models.ModeRoomSettings.from_dict(
+            {
+                "variants": [
+                    {
+                        "name": "Film",
+                        "conditions": [{"entity_id": "input_boolean.film", "state": "on"}],
+                        "light_mode": "disabled",
+                    }
+                ]
+            },
+            prof.room_defaults,
+        )
+        v = prof.rooms[room.id].variants[0]
+        self.assertEqual(room_models.RoomVariant.from_dict(v.to_dict()).light_mode, "disabled")
+        h = Harness(cfg)
+        h.hass.states.set("input_boolean.film", "on")
+
+        async def go():
+            await h.change("binary_sensor.kueche_bewegung", "on")
+            self.assertEqual(h.hass.services.calls, [])
+            self.assertIn("Zustandsvariante", h.engine.room_status(room)["last_event"])
+            await h.change("binary_sensor.kueche_bewegung", "off")
+            h.hass.states.set("input_boolean.film", "off")
+            await h.change("binary_sensor.kueche_bewegung", "on")
+            self.assertEqual(h.hass.states.get("light.kueche").state, "on")
+
+        run(go())
+
     def test_window_blocks_motion_or_turns_off(self) -> None:
         cfg, room = _config_with_room()
         cfg.profiles["normal"].room_defaults.window_action = "block_motion"

@@ -904,6 +904,10 @@ class RoomEngine:
         if override is not None and not override.enabled:
             self._note(room, f"Bewegung ignoriert ({sensor} in {mode.name} deaktiviert)")
             return False
+        variant = self.active_variant(room, mode)
+        if variant is not None and variant.light_mode == "disabled":
+            self._note(room, f"Bewegung ignoriert (Zustandsvariante „{variant.name}“)")
+            return False
         if self.is_paused(self._scope(room)):
             self._note(room, "Bewegung ignoriert (nach Lichtschalter pausiert)")
             return False

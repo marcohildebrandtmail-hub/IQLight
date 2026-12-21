@@ -1,4 +1,4 @@
-/* IQLight 0.26.1 · rooms tab and per-mode room rules · zero dependencies */
+/* IQLight 0.26.2 · rooms tab and per-mode room rules · zero dependencies */
 import {
   LIGHT_KIND_META,
   brightnessToPercent,
@@ -8,8 +8,8 @@ import {
   itemSwatchColor,
   percentToBrightness,
   roomKindMeta,
-} from "./iqlight-utils.js?v=0.26.1";
-import { formatCalibrationBadge } from "./iqlight-combined.js?v=0.26.1";
+} from "./iqlight-utils.js?v=0.26.2";
+import { formatCalibrationBadge } from "./iqlight-combined.js?v=0.26.2";
 
 const ROOM_CAL_KELVINS = [2700, 3500, 4000, 5000, 6500];
 
@@ -2520,6 +2520,7 @@ export const VARIANT_LIGHT_MODES = [
   ["normal", "Wie normal (Tagesverlauf / Licht an)"],
   ["scene", "Szene"],
   ["color", "Farbe & Helligkeit"],
+  ["disabled", "Bewegungsmelder deaktiviert"],
 ];
 
 function rgbToHex(rgb) {
@@ -2566,7 +2567,7 @@ export function renderVariants(room, rs, cat, openSubPanels = null) {
           </select> zutrifft:</div>
         ${conds || `<div class="item-meta">Noch keine Bedingung – die Variante ist inaktiv.</div>`}
         <button type="button" class="btn btn-sm" data-mrv-cadd="${ref}" style="margin-top:4px;"><ha-icon icon="mdi:plus"></ha-icon> Bedingung</button>
-        <div class="item-meta" style="margin-top:8px;">Bewegung schaltet dann:</div>
+        ${mode === "disabled" ? "" : `<div class="item-meta" style="margin-top:8px;">Bewegung schaltet dann:</div>
         <div class="chips">
           <button type="button" class="target-choice" data-mrv-light="${ref}|" aria-pressed="${!(v.lights || []).length}">
             <ha-icon icon="mdi:lightbulb-group-outline"></ha-icon> Wie normal
@@ -2575,17 +2576,17 @@ export function renderVariants(room, rs, cat, openSubPanels = null) {
               aria-pressed="${(v.lights || []).includes(eid)}" title="${escapeHtml(eid)}">
               <ha-icon icon="mdi:check"></ha-icon><ha-icon icon="mdi:plus"></ha-icon> ${escapeHtml(nameOf(cat, eid))}
             </button>`).join("")}
-        </div>
+        </div>`}
         <div class="form-grid compact" style="margin-top:8px;">
-          <label class="field">Licht
+          <label class="field">Bei Bewegung
             <select data-mrv="${ref}|light_mode">${options(VARIANT_LIGHT_MODES, mode)}</select>
           </label>
           ${mode === "scene" ? `<label class="field">Szene ${sceneSelect(`data-mrv="${ref}|scene"`, cat, room, v.scene, "Szene wählen…")}</label>` : ""}
           ${mode === "color" ? `<label class="field">Farbe <input type="color" value="${rgbToHex(v.rgb_color)}" data-mrv="${ref}|rgb_color" /></label>
             <label class="field">Helligkeit (%) <input type="number" min="1" max="100" value="${v.brightness_pct ?? 10}" data-mrv="${ref}|brightness_pct" /></label>` : ""}
-          <label class="field">Aus nach … Sekunden ohne Bewegung (leer = normal, 0 = sofort)
+          ${mode === "disabled" ? "" : `<label class="field">Aus nach … Sekunden ohne Bewegung (leer = normal, 0 = sofort)
             <input type="number" min="0" max="43200" step="1" value="${v.off_seconds ?? ""}" data-mrv="${ref}|off_seconds" />
-          </label>
+          </label>`}
           <label class="field">Nur von (optional) <input type="time" value="${escapeHtml(v.motion_time_from || "")}" data-mrv="${ref}|motion_time_from" /></label>
           <label class="field">bis <input type="time" value="${escapeHtml(v.motion_time_to || "")}" data-mrv="${ref}|motion_time_to" /></label>
         </div>

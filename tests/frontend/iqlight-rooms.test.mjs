@@ -743,3 +743,11 @@ test("Zustandsvarianten im Modus-Raum", () => {
   const body = renderSingleRoomModeBody({ id: "normal", room_defaults: {}, rooms: { schlafen: rs } }, room, {}, null);
   assert.match(body, /Zustandsvarianten/);
 });
+
+test("Zustandsvariante: Bewegungsmelder deaktiviert", () => {
+  const room = { id: "wohnen", name: "Wohnen", lights: ["light.a"], motion_sensors: ["binary_sensor.m"], switches: [] };
+  const html = renderVariants(room, { variants: [{ name: "Film", conditions: [{ entity_id: "input_boolean.film", state: "on" }], light_mode: "disabled" }] }, {});
+  assert.match(html, /Bewegungsmelder deaktiviert/);
+  assert.doesNotMatch(html, /data-mrv-light=/);
+  assert.doesNotMatch(html, /data-mrv="wohnen\|0\|off_seconds"/);
+});
