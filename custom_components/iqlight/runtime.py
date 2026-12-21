@@ -999,6 +999,7 @@ class IQLightRuntime:
                 "motion_targets": previous.motion_targets,
                 "switch_targets": previous.switch_targets,
                 "automations": previous.automations,
+                "automation_room": previous.automation_room,
                 **raw_room,
             }
         room = Room.from_dict({**raw_room, "id": rid})
