@@ -258,6 +258,24 @@ class RoomEngine:
             return device_light(self.hass, target)
         return target
 
+    def relay_only(self, room: Room) -> bool:
+        """True when every light of the room only switches on/off (relay, onoff light)."""
+        targets = [t for t in room.lights if t not in room.power_switches]
+        if not targets:
+            return False
+        for target in targets:
+            if target.startswith("switch."):
+                continue
+            eid = self._light_entity(target)
+            st = self.hass.states.get(eid) if eid else None
+            modes = (getattr(st, "attributes", None) or {}).get("supported_color_modes")
+            if not modes or list(modes) != ["onoff"]:
+                return False
+        return True
+
+    def _behavior(self, mode: LightProfile, room: Room):
+        return mode.room_behavior(room.id, relay=self.relay_only(room))
+
     def _is_on(self, entity_id: str) -> bool:
         entity_id = self._light_entity(entity_id)
         return bool(entity_id and _state(self.hass.states.get(entity_id)) == "on")
@@ -286,7 +304,7 @@ class RoomEngine:
         override = settings.window_overrides.get(window_eid)
         if override is not None and override.action:
             return override.action
-        return active_mode.room_behavior(room.id).window_action
+        return self._behavior(active_mode, room).window_action
 
     def window_delay_for(
         self, room: Room, window_eid: str, mode: LightProfile | None = None
@@ -295,7 +313,7 @@ class RoomEngine:
         override = active_mode.room_settings(room.id).window_overrides.get(window_eid)
         if override is not None and override.delay_seconds is not None:
             return override.delay_seconds
-        return active_mode.room_behavior(room.id).window_delay_seconds
+        return self._behavior(active_mode, room).window_delay_seconds
 
     def blocking_windows_open(self, room: Room, mode: LightProfile | None = None) -> list[str]:
         active_mode = mode or self._get_mode()
@@ -524,7 +542,7 @@ class RoomEngine:
         override: SensorOverride | None = None,
     ) -> tuple[str, str | None]:
         """Resolve (action, off_scene) for when motion ends in this room/mode."""
-        behavior = mode.room_behavior(room.id)
+        behavior = self._behavior(mode, room)
         settings = mode.room_settings(room.id)
         action = (
             (override.off_action if override and override.off_action else None)
@@ -773,7 +791,7 @@ class RoomEngine:
             self._adopt_group(group, mode)
 
     def _adopt_group(self, room: Room, mode: LightProfile) -> None:
-        behavior = mode.room_behavior(room.id)
+        behavior = self._behavior(mode, room)
         settings = mode.room_settings(room.id)
         if (
             not any(
@@ -893,7 +911,7 @@ class RoomEngine:
         if not self.is_enabled(room.id):
             return False
         mode = self._get_mode()
-        behavior = mode.room_behavior(room.id)
+        behavior = self._behavior(mode, room)
         settings = mode.room_settings(room.id)
         rs = self._control(room)
 
@@ -1019,7 +1037,7 @@ class RoomEngine:
         if not self.is_enabled(room.id):
             return
         mode = self._get_mode()
-        behavior = mode.room_behavior(room.id)
+        behavior = self._behavior(mode, room)
         rs = self._control(room)
         off_min = (
             rs.active_off_minutes
@@ -1056,7 +1074,7 @@ class RoomEngine:
             default_action, default_scene = self._effective_motion_off(room, mode)
             off_action = rs.active_off_action or default_action
             off_scene = rs.active_off_scene if rs.active_off_action == "scene" else default_scene
-            behavior = mode.room_behavior(room.id)
+            behavior = self._behavior(mode, room)
             if (
                 off_action == "off"
                 and behavior.motion_dim_before_off
@@ -1151,7 +1169,7 @@ class RoomEngine:
         if not self.is_enabled(room.id):
             return
         mode = self._get_mode()
-        behavior = mode.room_behavior(room.id)
+        behavior = self._behavior(mode, room)
         settings = mode.room_settings(room.id)
         rs = self._rs(room.id)
         now = self._now()
@@ -1418,7 +1436,7 @@ class RoomEngine:
     ) -> DayMoment | None:
         """The active phase if this room follows the Tagesverlauf in `mode`, else None."""
         active_mode = mode or self._get_mode()
-        if not active_mode.room_behavior(room.id).motion_daylight:
+        if not self._behavior(active_mode, room).motion_daylight:
             return None
         return self.current_phase()
 
@@ -1606,7 +1624,7 @@ class RoomEngine:
             variant = self.active_variant(room, mode)
             if (
                 not self.is_enabled(room.id)
-                or not mode.room_behavior(room.id).motion_daylight
+                or not self._behavior(mode, room).motion_daylight
                 or (variant is not None and variant.light_mode != "normal")
             ):
                 continue
@@ -1708,7 +1726,7 @@ class RoomEngine:
             rs = self.states.get(self._scope(room))
             if rs is None or not rs.auto_on or not self.is_enabled(room.id):
                 continue
-            behavior = mode.room_behavior(room.id)
+            behavior = self._behavior(mode, room)
             settings = mode.room_settings(room.id)
             sensor = self._active_motion_sensor(room, mode)
             override = settings.sensor_overrides.get(sensor) if sensor else None
@@ -1762,7 +1780,7 @@ class RoomEngine:
     def room_status(self, room: Room) -> dict[str, Any]:
         room = self._eff(room)
         mode = self._get_mode()
-        behavior = mode.room_behavior(room.id)
+        behavior = self._behavior(mode, room)
         rs = self._rs(room.id)
         enabled = self.is_enabled(room.id)
         scopes = self._room_scopes(room.id)
@@ -1812,7 +1830,7 @@ class RoomEngine:
         off_minutes = (
             rs.active_off_minutes
             if rs.active_off_minutes is not None
-            else mode.room_behavior(room.id).motion_off_minutes
+            else self._behavior(mode, room).motion_off_minutes
         )
         daylight = None
         if rs.daylight_sent is not None:
