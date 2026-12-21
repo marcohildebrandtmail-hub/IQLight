@@ -1053,6 +1053,24 @@ class EngineTests(unittest.TestCase):
         bad = room_models.RoomBehavior.from_dict({"relay_switch_action": "max_on"})
         self.assertEqual(bad.relay_switch_action, "toggle")
 
+    def test_automation_room_has_no_devices(self) -> None:
+        room = room_models.Room.from_dict(
+            {
+                "name": "Automatisierungen",
+                "automation_room": True,
+                "lights": ["light.a"],
+                "motion_sensors": ["binary_sensor.m"],
+                "lux_sensor": "sensor.lux",
+                "automations": {"automation.wandregal": ["normal"]},
+            }
+        )
+        self.assertTrue(room.automation_room)
+        self.assertEqual((room.lights, room.motion_sensors, room.lux_sensor), ([], [], None))
+        self.assertEqual(room.automation_states("normal"), {"automation.wandregal": True})
+        again = room_models.Room.from_dict(room.to_dict())
+        self.assertEqual(again, room)
+        self.assertFalse(room_models.Room.from_dict({"name": "X"}).automation_room)
+
     def test_window_blocks_motion_or_turns_off(self) -> None:
         cfg, room = _config_with_room()
         cfg.profiles["normal"].room_defaults.window_action = "block_motion"

@@ -1,4 +1,4 @@
-/* IQLight 0.26.6 · rooms tab and per-mode room rules · zero dependencies */
+/* IQLight 0.27.0 · rooms tab and per-mode room rules · zero dependencies */
 import {
   LIGHT_KIND_META,
   brightnessToPercent,
@@ -8,8 +8,8 @@ import {
   itemSwatchColor,
   percentToBrightness,
   roomKindMeta,
-} from "./iqlight-utils.js?v=0.26.6";
-import { formatCalibrationBadge } from "./iqlight-combined.js?v=0.26.6";
+} from "./iqlight-utils.js?v=0.27.0";
+import { formatCalibrationBadge } from "./iqlight-combined.js?v=0.27.0";
 
 const ROOM_CAL_KELVINS = [2700, 3500, 4000, 5000, 6500];
 
@@ -148,6 +148,8 @@ export const MOTION_OFF_ACTIONS = [
 
 export const ROOM_ICONS = [
   "mdi:sofa-outline",
+  "mdi:robot",
+  "mdi:home-assistant",
   "mdi:silverware-fork-knife",
   "mdi:bed-outline",
   "mdi:shower",
@@ -833,6 +835,22 @@ function buildSlotSelectOptionsHtml(cat, slotKey, areaId, selected, filter) {
 
 // After the editor or rules drawer closes, jump back to the room's card (or
 // the top of the list for a room that has no card yet).
+/** Room card body of an Automatisierungsraum: each automation with its modes. */
+export function automationRoomSummary(room, cat, profiles = []) {
+  const entries = Object.entries(room.automations || {});
+  if (!entries.length) return `<div class="item-meta" style="margin-top:8px;">Noch keine Automatisierung verknüpft.</div>`;
+  return `<div class="room-automation-list" style="display:flex;flex-direction:column;gap:4px;margin-top:8px;">
+    ${entries
+      .map(([eid, modes]) => {
+        const st = (cat.automations || []).find((a) => a.entity_id === eid);
+        const names = profiles.filter((p) => modes.includes(p.id)).map((p) => p.name);
+        return `<div class="item-meta" title="${escapeHtml(eid)}"><ha-icon icon="mdi:robot-outline" style="--mdc-icon-size:14px;"></ha-icon>
+          <b>${escapeHtml(st?.name || eid)}</b> · ${names.length ? escapeHtml(names.join(", ")) : "in keinem Modus"}</div>`;
+      })
+      .join("")}
+  </div>`;
+}
+
 function roomCardSelector(roomId) {
   return roomId && /^[\w-]+$/.test(roomId) ? `[data-room-card="${roomId}"]` : "#rooms-list";
 }
@@ -1065,7 +1083,7 @@ export function renderRoomsTab(panel) {
                 </div>
                 <div>
                   <div class="card-name">${escapeHtml(room.name)}</div>
-                  <div class="item-meta">${escapeHtml(areaName(room.area_id) || "kein HA-Bereich")} · Licht ${s.lights_on ? "an" : "aus"}${s.motion ? " · Bewegung" : ""}</div>
+                  <div class="item-meta">${room.automation_room ? `Automatisierungsraum · ${Object.keys(room.automations || {}).length} Automatisierungen` : `${escapeHtml(areaName(room.area_id) || "kein HA-Bereich")} · Licht ${s.lights_on ? "an" : "aus"}${s.motion ? " · Bewegung" : ""}`}</div>
                 </div>
               </div>
               <details class="more" data-menu-id="${escapeHtml(room.id)}">
@@ -1098,7 +1116,7 @@ export function renderRoomsTab(panel) {
               ${s.partially_paused ? '<span class="badge badge-lock">Teilweise pausiert</span>' : ""}
               ${roomKindSummaryBadges(room, cat)}
             </div>
-            <div class="room-slots">
+            ${room.automation_room ? automationRoomSummary(room, cat, st.profiles || []) : `<div class="room-slots">
               ${ROOM_SLOTS.map(
                 (slot) => `
                 <div class="room-slot">
@@ -1112,14 +1130,16 @@ export function renderRoomsTab(panel) {
                 <span>Helligkeit</span>
                 <b>${room.lux_sensor ? 1 : 0}</b>
               </div>
-            </div>
+            </div>`}
             ${
               s.last_event
                 ? `<div class="item-meta" style="margin-top:8px;">${escapeHtml(s.last_event)} · ${formatTimestamp(s.last_event_at)}</div>`
                 : ""
             }
             <div class="card-actions">
-              <button class="btn btn-sm btn-primary" data-room-rules="${escapeHtml(room.id)}"><ha-icon icon="mdi:tune"></ha-icon> Modus-Regeln</button>
+              ${room.automation_room
+                ? `<button class="btn btn-sm btn-primary" data-room-edit="${escapeHtml(room.id)}"><ha-icon icon="mdi:robot"></ha-icon> Automatisierungen</button>`
+                : `<button class="btn btn-sm btn-primary" data-room-rules="${escapeHtml(room.id)}"><ha-icon icon="mdi:tune"></ha-icon> Modus-Regeln</button>`}
               ${
                 s.status === "paused" || s.partially_paused
                   ? `<button class="btn btn-sm" data-room-resume="${escapeHtml(room.id)}"><ha-icon icon="mdi:play"></ha-icon> Fortsetzen</button>`
@@ -1351,7 +1371,14 @@ export function renderRoomAutomations(room, cat, panel = null) {
   });
   return `
     <section class="targets room-automations">
-      <h3>Sonder-Automatisierungen</h3>
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;">
+        <h3 style="margin:0;">Sonder-Automatisierungen</h3>
+        <label class="check-row" style="margin:0;" title="Raum ohne Geräte, sammelt nur Automatisierungen je Modus">
+          <input type="checkbox" id="room-automation-room" ${room.automation_room ? "checked" : ""} />
+          <span><ha-icon icon="mdi:robot" style="--mdc-icon-size:16px;"></ha-icon> Automatisierungsraum</span>
+        </label>
+      </div>
+      ${room.automation_room ? `<p class="item-meta">Dieser Raum hat keine Lichter, Melder oder Schalter. Er sammelt nur Automatisierungen, die je nach Modus laufen sollen.</p>` : ""}
       <p>Für Sonderfälle, die besser eine eigene Home-Assistant-Automatisierung bleiben. Wähle die Modi, in denen sie laufen soll:
         IQLight schaltet sie beim Moduswechsel dort ein und in allen anderen Modi aus. Das passiert nur, solange IQLight diesen Raum steuert.</p>
       ${rows.join("") || `<p class="item-meta">Noch keine Automatisierung verknüpft.</p>`}
@@ -1509,7 +1536,7 @@ function renderRoomEditor(panel) {
             ).join("")}
           </div>
         </label>
-        <label class="field">Home-Assistant-Bereich
+        ${room.automation_room ? "" : `<label class="field">Home-Assistant-Bereich
           <div class="room-area-field">
             <select id="room-area">
               <option value="">Kein Bereich</option>
@@ -1527,11 +1554,11 @@ function renderRoomEditor(panel) {
               .map((e) => `<option value="${escapeHtml(e.entity_id)}" ${room.lux_sensor === e.entity_id ? "selected" : ""}>${escapeHtml(e.name)}</option>`)
               .join("")}
           </select>
-        </label>
+        </label>`}
       </div>
-      ${renderTargets(room, cat, panel)}
+      ${room.automation_room ? "" : renderTargets(room, cat, panel)}
       ${renderRoomAutomations(room, cat, panel)}
-      <div class="room-editor-slots">
+      ${room.automation_room ? "" : `<div class="room-editor-slots">
         ${ROOM_SLOTS.map((slot) => {
           const selected = room[slot.key] || [];
           const filter = getSlotFilter(panel, slot.key);
@@ -1621,8 +1648,8 @@ function renderRoomEditor(panel) {
             }
           </div>`;
         }).join("")}
-      </div>
-      ${isNew ? "" : renderRoomCalibrationSection(panel, room, cat)}
+      </div>`}
+      ${isNew || room.automation_room ? "" : renderRoomCalibrationSection(panel, room, cat)}
     </div>`;
 }
 
@@ -2279,6 +2306,11 @@ export function bindRoomsTab(panel) {
   const room = panel._editRoom;
   if (!room) return;
   bindTargets(r, room, panel);
+  r.getElementById("room-automation-room")?.addEventListener("change", (e) => {
+    room.automation_room = e.target.checked;
+    if (room.automation_room && (!room.icon || room.icon === "mdi:sofa-outline")) room.icon = "mdi:robot";
+    panel._render();
+  });
   r.getElementById("room-name")?.addEventListener("input", (e) => {
     room.name = e.target.value;
   });

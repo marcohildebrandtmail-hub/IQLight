@@ -20,6 +20,8 @@ import {
   renderModeTargets,
   renderTargets,
   renderRoomAutomations,
+  ROOM_ICONS,
+  automationRoomSummary,
   roomOnlyRelays,
   automationOptionsHtml,
   renderVariants,
@@ -805,4 +807,16 @@ test("Globale Vorgaben: Kategorien Lichter und Relais", () => {
   assert.match(body, /Global · Relais/);
   assert.match(body, /3 min/);
   assert.doesNotMatch(body, /Tagesverlauf: Licht folgt|Bewegung: <b>Tagesverlauf/);
+});
+
+test("Automatisierungsraum: Schalter und Kartenübersicht", () => {
+  const room = { id: "auto", name: "Automatisierungen", automation_room: true, automations: { "automation.treppe": ["normal"] } };
+  const cat = { automations: [{ entity_id: "automation.treppe", name: "Treppen-Lauflicht", state: "on" }] };
+  const html = renderRoomAutomations(room, cat, { _state: { profiles: [{ id: "normal", name: "Natürliches Licht" }] } });
+  assert.match(html, /id="room-automation-room" checked/);
+  assert.match(html, /Automatisierungsraum/);
+  const summary = automationRoomSummary(room, cat, [{ id: "normal", name: "Natürliches Licht" }]);
+  assert.match(summary, /Treppen-Lauflicht/);
+  assert.match(summary, /Natürliches Licht/);
+  assert.ok(ROOM_ICONS.includes("mdi:robot"));
 });

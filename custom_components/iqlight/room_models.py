@@ -185,6 +185,8 @@ class Room:
     # Special-case HA automations of this room: automation entity -> mode ids in
     # which it is switched on (off in every other mode).
     automations: dict[str, list[str]] = field(default_factory=dict)
+    # Pure "Automatisierungsraum": only collects automations per mode, no devices.
+    automation_room: bool = False
 
     def automation_states(self, mode_id: str) -> dict[str, bool]:
         """Wanted on/off state of every linked automation while `mode_id` is active."""
@@ -274,6 +276,7 @@ class Room:
             "windows": list(self.windows),
             "lux_sensor": self.lux_sensor,
             "automations": {eid: list(modes) for eid, modes in self.automations.items()},
+            "automation_room": self.automation_room,
             "sort_order": self.sort_order,
         }
 
@@ -302,6 +305,11 @@ class Room:
         ]
         switches = _entity_list(raw.get("switches"), SWITCH_DOMAINS)
         sensors = _entity_list(raw.get("motion_sensors"), MOTION_DOMAINS)
+        windows = _entity_list(raw.get("windows"), WINDOW_DOMAINS)
+        automation_room = bool(raw.get("automation_room", False))
+        if automation_room:  # no devices at all, only the linked automations
+            power_switches, lights, switches, sensors, windows = [], [], [], [], []
+            area_id = None
 
         def targets(key: str, inputs: list[str]) -> dict[str, list[str]]:
             mapping = raw.get(key)
@@ -327,9 +335,14 @@ class Room:
             motion_sensors=sensors,
             motion_targets=targets("motion_targets", sensors),
             switch_targets=targets("switch_targets", switches),
-            windows=_entity_list(raw.get("windows"), WINDOW_DOMAINS),
-            lux_sensor=_optional_entity(raw.get("lux_sensor"), LUX_DOMAINS),
+            windows=windows,
+            lux_sensor=(
+                None
+                if automation_room
+                else _optional_entity(raw.get("lux_sensor"), LUX_DOMAINS)
+            ),
             automations=_room_automations(raw.get("automations")),
+            automation_room=automation_room,
             sort_order=sort_order,
         )
 
