@@ -1,12 +1,46 @@
-/* IQLight 0.27.0 · live overview tab (rooms with lights on, running timers) */
-import { brightnessToPercent, escapeHtml, formatTimestamp } from "./iqlight-utils.js?v=0.27.0";
+/* IQLight 0.27.1 · live overview tab (rooms with lights on, running timers) */
+import { brightnessToPercent, escapeHtml, formatTimestamp } from "./iqlight-utils.js?v=0.27.1";
 
 const SOURCE = {
   motion: { label: "Per Bewegungsmelder an", icon: "mdi:motion-sensor" },
   switch: { label: "Per Lichtschalter an", icon: "mdi:light-switch" },
   mode: { label: "Licht vom Modus", icon: "mdi:palette-outline" },
   other: { label: "Von außen eingeschaltet", icon: "mdi:lightbulb-outline" },
+  automation: { label: "Automatisierung aktiv", icon: "mdi:robot" },
 };
+
+/**
+ * Known automations (linked in any IQLight room) behind lights switched on "from
+ * outside": first those whose run context switched one of the lights, else the
+ * room's own linked automations that are enabled. Returns their entity ids.
+ */
+export function automationsBehind(group, room, state, hass) {
+  const known = new Set((state?.rooms || []).flatMap((r) => Object.keys(r.automations || {})));
+  if (!known.size) return [];
+  const ctxIds = new Set();
+  for (const id of group.lights_on || []) {
+    const ctx = hass?.states?.[id]?.context;
+    if (ctx?.id) ctxIds.add(ctx.id);
+    if (ctx?.parent_id) ctxIds.add(ctx.parent_id);
+  }
+  const byContext = [...known].filter((eid) => {
+    const ctx = hass?.states?.[eid]?.context;
+    return ctx?.id && ctxIds.has(ctx.id);
+  });
+  if (byContext.length) return byContext;
+  return Object.keys(room?.automations || {}).filter((eid) => hass?.states?.[eid]?.state === "on");
+}
+
+function entityName(id, hass, catalog) {
+  const fn = hass?.states?.[id]?.attributes?.friendly_name;
+  if (fn) return fn;
+  for (const list of Object.values(catalog || {})) {
+    if (!Array.isArray(list)) continue;
+    const hit = list.find((e) => e && e.entity_id === id);
+    if (hit?.name) return hit.name;
+  }
+  return id;
+}
 
 const OFF_ACTION = {
   scene: "dann Szene",
@@ -68,9 +102,13 @@ export function lightSignature(state, hass) {
 }
 
 function groupHtml(group, ctx) {
-  const { hass, nowSec, phases, multi } = ctx;
-  const src = SOURCE[group.source] || SOURCE.other;
+  const { hass, nowSec, phases, multi, room, state, catalog } = ctx;
+  const autos = group.source === "other" ? automationsBehind(group, room, state, hass) : [];
+  const src = autos.length ? SOURCE.automation : SOURCE[group.source] || SOURCE.other;
   const lines = [];
+  if (autos.length) {
+    lines.push(`<ha-icon icon="mdi:robot-outline"></ha-icon> ${autos.map((eid) => escapeHtml(entityName(eid, hass, catalog))).join(", ")}`);
+  }
   if (group.source === "motion") {
     if (group.motion) {
       lines.push(`<ha-icon icon="mdi:run"></ha-icon> Bewegung erkannt · Timer startet, sobald keine Bewegung mehr (${group.off_minutes ?? "?"} min)`);
@@ -92,7 +130,7 @@ function groupHtml(group, ctx) {
   }
   const lights = (group.lights_on || []).map((id) => {
     const st = hass?.states?.[id];
-    const name = st?.attributes?.friendly_name || id;
+    const name = entityName(id, hass, catalog);
     const d = lightDetail(st);
     return `<div class="ov-light">${d.swatch || '<ha-icon icon="mdi:lightbulb-on" style="--mdc-icon-size:16px;color:#f59e0b;"></ha-icon>'}
       <span>${escapeHtml(name)}</span>${d.text ? `<span class="item-meta">${escapeHtml(d.text)}</span>` : ""}</div>`;
@@ -134,7 +172,7 @@ export function renderOverviewTab(panel) {
             <div class="item-meta">${controlled ? `Modus ${escapeHtml(st.active_profile_name || "")}` : "IQLight steuert diesen Raum gerade nicht"}${(s.windows_open || []).length ? " · Fenster offen" : ""}</div>
           </div>
         </div>
-        ${groups.map((g) => groupHtml(g, { hass, nowSec, phases, multi })).join("")}
+        ${groups.map((g) => groupHtml(g, { hass, nowSec, phases, multi, room, state: st, catalog: panel._catalog })).join("")}
         ${s.last_event ? `<div class="item-meta ov-last">${escapeHtml(s.last_event)} · ${formatTimestamp(s.last_event_at)}</div>` : ""}
         ${s.status === "paused" || s.partially_paused
           ? `<div class="card-actions"><button class="btn btn-sm" data-ov-resume="${escapeHtml(room.id)}"><ha-icon icon="mdi:play"></ha-icon> Bewegungsmelder wieder freigeben</button></div>`

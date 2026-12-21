@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  automationsBehind,
   formatCountdown,
   lightSignature,
   litRooms,
@@ -70,4 +71,22 @@ test("lightSignature changes with light values", () => {
   const a = lightSignature(STATE, HASS);
   const b = lightSignature(STATE, { states: { ...HASS.states, "light.bad": { state: "on", attributes: {} } } });
   assert.notEqual(a, b);
+});
+
+test("Licht von bekannter Automatisierung: Automatisierung aktiv statt von außen", () => {
+  const room = { id: "treppe", automations: { "automation.treppe": ["normal"] } };
+  const other = { id: "auto", automation_room: true, automations: { "automation.wandregal": ["normal"] } };
+  const state = { rooms: [room, other] };
+  const group = { lights_on: ["light.stufe"], source: "other" };
+  const hass = { states: {
+    "light.stufe": { state: "on", context: { id: "c1" } },
+    "automation.wandregal": { state: "on", context: { id: "c1" } },
+    "automation.treppe": { state: "on", context: { id: "c0" } },
+  } };
+  assert.deepEqual(automationsBehind(group, room, state, hass), ["automation.wandregal"]);
+  hass.states["light.stufe"].context = { id: "zz" };
+  assert.deepEqual(automationsBehind(group, room, state, hass), ["automation.treppe"]);
+  hass.states["automation.treppe"].state = "off";
+  assert.deepEqual(automationsBehind(group, room, state, hass), []);
+  assert.deepEqual(automationsBehind(group, room, { rooms: [] }, hass), []);
 });
