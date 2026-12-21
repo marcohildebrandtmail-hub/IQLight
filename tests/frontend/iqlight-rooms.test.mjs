@@ -20,6 +20,7 @@ import {
   renderModeTargets,
   renderTargets,
   renderRoomAutomations,
+  roomOnlyRelays,
   automationOptionsHtml,
   renderVariants,
   renderSingleRoomModeBody,
@@ -767,4 +768,23 @@ test("Sonder-Automatisierungen: Suchfeld + Auswahl + Plus", () => {
   assert.match(f, /automation.treppe/);
   assert.doesNotMatch(f, /automation.wandregal/);
   assert.match(automationOptionsHtml(cat.automations, "xyz"), /Keine Treffer/);
+});
+
+test("Raum nur mit Relais: keine Dimm-, Farb- und Tagesverlauf-Optionen", () => {
+  const room = { id: "lager", name: "Lagerplatz", lights: ["switch.lager_relais"], motion_sensors: ["binary_sensor.lager"], switches: [] };
+  const cat = { lights: [], switches: [{ entity_id: "switch.lager_relais", name: "Relais" }] };
+  assert.equal(roomOnlyRelays(room, cat), true);
+  const profile = { id: "normal", name: "Natürliches Licht", room_defaults: { motion_daylight: true }, rooms: { lager: { use_global_motion: false, use_global_switch: false, variants: [{ name: "X", conditions: [], light_mode: "normal" }] } } };
+  const body = renderSingleRoomModeBody(profile, room, cat, null);
+  assert.match(body, /Nur Relais \(an\/aus\)/);
+  assert.doesNotMatch(body, /Tagesverlauf: Licht folgt/);
+  assert.doesNotMatch(body, /Wie Hue: vor dem Ausschalten/);
+  assert.doesNotMatch(body, /Erweitert: Szene statt Licht an/);
+  assert.doesNotMatch(body, /Helligkeit beim Einschalten/);
+  assert.doesNotMatch(body, /value="color"/);
+  assert.doesNotMatch(body, /value="max_on"/);
+  const dimmable = { ...room, lights: ["light.lager"] };
+  const cat2 = { lights: [{ entity_id: "light.lager", name: "L", supported_color_modes: ["brightness"] }] };
+  assert.equal(roomOnlyRelays(dimmable, cat2), false);
+  assert.match(renderSingleRoomModeBody(profile, dimmable, cat2, null), /Wie Hue: vor dem Ausschalten/);
 });

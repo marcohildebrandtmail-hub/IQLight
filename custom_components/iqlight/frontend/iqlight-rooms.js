@@ -1,4 +1,4 @@
-/* IQLight 0.26.4 · rooms tab and per-mode room rules · zero dependencies */
+/* IQLight 0.26.5 · rooms tab and per-mode room rules · zero dependencies */
 import {
   LIGHT_KIND_META,
   brightnessToPercent,
@@ -8,8 +8,8 @@ import {
   itemSwatchColor,
   percentToBrightness,
   roomKindMeta,
-} from "./iqlight-utils.js?v=0.26.4";
-import { formatCalibrationBadge } from "./iqlight-combined.js?v=0.26.4";
+} from "./iqlight-utils.js?v=0.26.5";
+import { formatCalibrationBadge } from "./iqlight-combined.js?v=0.26.5";
 
 const ROOM_CAL_KELVINS = [2700, 3500, 4000, 5000, 6500];
 
@@ -1126,6 +1126,14 @@ function isRelayTarget(cat, id) {
 }
 
 const isWledDevice = (id) => id.startsWith("wled_device.");
+
+/** True when every light of the room only switches on/off (relays, onoff lights). */
+export function roomOnlyRelays(room, cat) {
+  const ids = targetLights(room);
+  return ids.length > 0 && ids.every((id) => isRelayTarget(cat || {}, id));
+}
+
+const RELAY_HINT = `<div class="item-meta" style="margin:4px 0 8px;"><ha-icon icon="mdi:electric-switch" style="--mdc-icon-size:15px;"></ha-icon> Nur Relais (an/aus) im Raum: Helligkeit, Farbe, Tagesverlauf und Abdunkeln entfallen.</div>`;
 
 function targetLabel(cat, id) {
   const type = isWledDevice(id) ? "WLED-Gerät" : isRelayTarget(cat, id) ? "Relais" : "Leuchte";
@@ -2558,6 +2566,7 @@ function rgbToHex(rgb) {
 
 /** Zustandsvarianten: special motion behaviour while conditions hold (e.g. "Im Bett"). */
 export function renderVariants(room, rs, cat, openSubPanels = null) {
+  const relay = roomOnlyRelays(room, cat);
   const variants = Array.isArray(rs.variants) ? rs.variants : [];
   const key = `variants:${room.id}`;
   const isOpen = isSubPanelOpen(openSubPanels, key, variants.length > 0);
@@ -2607,7 +2616,7 @@ export function renderVariants(room, rs, cat, openSubPanels = null) {
         </div>`}
         <div class="form-grid compact" style="margin-top:8px;">
           <label class="field">Bei Bewegung
-            <select data-mrv="${ref}|light_mode">${options(VARIANT_LIGHT_MODES, mode)}</select>
+            <select data-mrv="${ref}|light_mode">${options(relay ? VARIANT_LIGHT_MODES.filter(([k]) => ["normal", "disabled"].includes(k) || k === mode) : VARIANT_LIGHT_MODES, mode)}</select>
           </label>
           ${mode === "scene" ? `<label class="field">Szene ${sceneSelect(`data-mrv="${ref}|scene"`, cat, room, v.scene, "Szene wählen…")}</label>` : ""}
           ${mode === "color" ? `<label class="field">Farbe <input type="color" value="${rgbToHex(v.rgb_color)}" data-mrv="${ref}|rgb_color" /></label>
@@ -2842,9 +2851,10 @@ export function renderSingleRoomModeBody(profile, room, cat, openSubPanels = nul
   const gBright = categoryFlag(rs, "use_global_brightness");
   const gSwitch = categoryFlag(rs, "use_global_switch");
   const gWindow = categoryFlag(rs, "use_global_window");
+  const relay = roomOnlyRelays(room, cat);
   const b = effectiveRoomBehavior(defaults, rs);
   const effOffAction = b.motion_off_action || "off";
-  const flowOn = b.motion_daylight
+  const flowOn = b.motion_daylight && !relay
     ? `Tagesverlauf${DAYLIGHT.status?.phase_name ? ` (${DAYLIGHT.status.phase_name})` : ""}`
     : rs.motion_scene
       ? nameOf(cat, rs.motion_scene)
@@ -2877,7 +2887,7 @@ export function renderSingleRoomModeBody(profile, room, cat, openSubPanels = nul
     if (defaults.motion_time_from && defaults.motion_time_to) {
       globalMotionParts.push(`${defaults.motion_time_from}–${defaults.motion_time_to}`);
     }
-    if (defaults.motion_daylight) globalMotionParts.push("Tagesverlauf");
+    if (defaults.motion_daylight && !relay) globalMotionParts.push("Tagesverlauf");
   }
   const globalLuxSensor = defaults.motion_lux_sensor || room.lux_sensor;
   // Say plainly where the lux sensor comes from: the global defaults may leave
@@ -3261,15 +3271,16 @@ export function renderSingleRoomModeBody(profile, room, cat, openSubPanels = nul
                 ? `<div class="motion-flow" data-motion-flow-for="${escapeHtml(room.id)}" data-flow-on="${escapeHtml(flowOn)}" data-flow-off="${escapeHtml(flowOff)}" data-flow-off-action="${escapeHtml(effOffAction)}">
                     ${buildMotionFlowHtml(flowOn, effOffAction, b.motion_off_minutes, flowOff)}
                   </div>
+                  ${relay ? RELAY_HINT : ""}
                   ${
-                    !gMotion
+                    !gMotion && !relay
                       ? `<label class="check-row" style="margin:6px 0;"><input type="checkbox" data-rb="${escapeHtml(room.id)}|motion_daylight" ${b.motion_daylight ? "checked" : ""} /> Tagesverlauf: Licht folgt den Tagesphasen (Natürliches Licht)</label>`
                       : ""
                   }
                   <div class="form-grid compact">
                     ${
-                      !b.motion_daylight &&
-                      (rs.motion_scene || isSubPanelOpen(openSubPanels, `mscene:${room.id}`, false))
+                      (!b.motion_daylight || relay) &&
+                      (rs.motion_scene || (!relay && isSubPanelOpen(openSubPanels, `mscene:${room.id}`, false)))
                         ? `<label class="field">Szene bei Bewegung (statt Licht an)
                             ${sceneSelect(`data-mr="${escapeHtml(room.id)}|motion_scene"`, cat, room, rs.motion_scene, "Keine – einfach Licht an")}
                           </label>`
@@ -3298,13 +3309,14 @@ export function renderSingleRoomModeBody(profile, room, cat, openSubPanels = nul
                                 </label>`
                               : ""
                           }
-                          ${renderDimBeforeOff(room.id, { ...b, motion_off_action: effOffAction })}
+                          ${relay ? "" : renderDimBeforeOff(room.id, { ...b, motion_off_action: effOffAction })}
 `
                         : ""
                     }
                   </div>
-                  ${b.motion_daylight && !gMotion ? renderRoomDaylight(room, rs, cat, openSubPanels) : ""}
+                  ${b.motion_daylight && !gMotion && !relay ? renderRoomDaylight(room, rs, cat, openSubPanels) : ""}
                   ${
+                    !relay &&
                     !b.motion_daylight &&
                     !rs.motion_scene &&
                     !isSubPanelOpen(openSubPanels, `mscene:${room.id}`, false)
@@ -3393,10 +3405,10 @@ export function renderSingleRoomModeBody(profile, room, cat, openSubPanels = nul
                 ? `<div class="global-hint"><span><b>Global</b>: ${escapeHtml(globalSwitchParts.join(" · "))}</span></div>`
                 : `<div class="form-grid compact" style="margin-bottom:8px;">
                     <label class="field">Lichtschalter gedrückt
-                      <select data-rb="${escapeHtml(room.id)}|switch_action">${options(SWITCH_ACTIONS, b.switch_action)}</select>
+                      <select data-rb="${escapeHtml(room.id)}|switch_action">${options(relay ? SWITCH_ACTIONS.filter(([k]) => ["ignore", "toggle", "on", "off"].includes(k) || k === b.switch_action) : SWITCH_ACTIONS, b.switch_action)}</select>
                     </label>
                     ${
-                      ["bright", "toggle", "instant"].includes(b.switch_action)
+                      !relay && ["bright", "toggle", "instant"].includes(b.switch_action)
                         ? `<label class="field">Helligkeit beim Einschalten (%)
                             <input type="number" min="1" max="100" step="1" value="${b.switch_brightness_pct}" data-rb="${escapeHtml(room.id)}|switch_brightness_pct" />
                           </label>
