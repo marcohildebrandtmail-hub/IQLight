@@ -8,6 +8,10 @@ Lokale Home-Assistant-Integration für **Lichtprofile, Live-Snapshots und Automa
 
 Unter **Modi** lassen sich die Karten jetzt wie bei den Räumen sortieren: das **Symbol** eines Modus anfassen, an die neue Stelle ziehen und loslassen. Die Reihenfolge wird sofort gespeichert und gilt überall, wo IQLight Modi auflistet, auch auf der Dashboard-Karte und in der Auswahl-Entität. Neue und duplizierte Modi stehen am Ende.
 
+## Modus-Karten zeigen, was der Start bewirkt (v0.34.0)
+
+Unter dem Namen eines Modus steht jetzt, was er beim Aktivieren global mit dem Licht macht, zum Beispiel **„Alle Lichter aus“**. Folgen nicht alle Räume, weil sie eine eigene Einstellung haben oder bei ausgeschaltetem Hauptschalter ihr Raumschalter aus ist, steht dort zum Beispiel **„Licht aus in 2 von 4 Räumen“**. Modi ohne Vorgabe zeigen **„Ändert beim Aktivieren kein Licht“** statt „Keine Lichter hinterlegt“.
+
 ## Beim Modus-Start global schalten (v0.33.0)
 
 In den **Globalen Vorgaben** eines Modus steht jetzt ganz oben **„Beim Aktivieren des Modus“**: *Nichts ändern*, *Licht ausschalten* oder *Licht einschalten* (Helligkeit, dazu auf Wunsch ein Weißton oder eine Farbe). Die Vorgabe gilt für alle Räume, die dort auf **„Global“** stehen. Unter **„Eigene“** legst du für einzelne Räume etwas anderes fest, wie bisher auch eine Szene oder eine feste Lichtstimmung.
