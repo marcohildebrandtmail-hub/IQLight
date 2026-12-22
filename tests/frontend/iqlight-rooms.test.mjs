@@ -20,6 +20,7 @@ import {
   renderPowerStatus,
   activateSummary,
   effectiveActivate,
+  globalStartText,
   renderGlobalDefaultsForm,
   roomsWithOwnActivate,
   setBehaviorField,
@@ -1121,4 +1122,28 @@ test("Modus-Start: Weißton und Farbe schließen sich aus", () => {
   assert.deepEqual(b, { activate_kelvin: null, activate_rgb: [0, 255, 16] });
   setBehaviorField(b, "activate_color", { value: "" });
   assert.deepEqual(b, { activate_kelvin: null, activate_rgb: null });
+});
+
+test("Modus-Karte: sagt, was die globale Vorgabe beim Start wirklich erreicht", () => {
+  const rooms = [
+    { id: "bad", lights: ["light.bad"] },
+    { id: "flur", lights: ["light.flur"] },
+    { id: "auto", automation_room: true, lights: [] },
+  ];
+  const mode = { id: "alarm", room_defaults: { activate_action: "off" }, rooms: {} };
+  const master = { enabled: true, settings: { enabled_rooms: [] }, rooms };
+  assert.equal(globalStartText(mode, master), "Alle Lichter aus");
+  // Teilbetrieb: only rooms with their room switch on.
+  assert.equal(globalStartText(mode, { ...master, enabled: false, settings: { enabled_rooms: ["bad"] } }), "Licht aus in 1 von 2 Räumen");
+  // Nothing can be activated: describe the mode itself.
+  assert.equal(globalStartText(mode, { ...master, enabled: false }), "Alle Lichter aus");
+  mode.rooms.flur = { use_global_activate: false, on_activate: "off" };
+  assert.equal(globalStartText(mode, master), "Alle Lichter aus");
+  mode.rooms.flur.on_activate = "keep";
+  assert.equal(globalStartText(mode, master), "Licht aus in 1 von 2 Räumen");
+  mode.rooms = {};
+  mode.room_defaults = { activate_action: "light", activate_brightness_pct: 40 };
+  assert.equal(globalStartText(mode, master), "Alle Lichter an (40 %)");
+  assert.equal(globalStartText({ id: "x", room_defaults: { activate_action: "keep" } }, master), "");
+  assert.equal(globalStartText({ id: "x" }, master), "");
 });

@@ -193,13 +193,15 @@ export function countConfiguredRooms(profile) {
   return count;
 }
 
-export function profileStatsText(profile) {
+/** Line under the mode name. `start`: what the mode's global default does (globalStartText). */
+export function profileStatsText(profile, start = "") {
   const count = Array.isArray(profile?.items) ? profile.items.length : 0;
   const roomsCount = countConfiguredRooms(profile);
-  if (profile?.id === "normal") {
-    return roomsCount > 0
-      ? `Standardmodus · ${roomsCount} ${roomsCount === 1 ? "Raum" : "Räume"}`
-      : "Standardmodus";
+  const lead = profile?.id === "normal" ? ["Standardmodus", start] : [start];
+  if (lead.some(Boolean)) {
+    if (roomsCount > 0) lead.push(`${roomsCount} ${roomsCount === 1 ? "Raum" : "Räume"}${start ? " mit eigenen Regeln" : ""}`);
+    if (count > 0) lead.push(count === 1 ? "1 Element" : `${count} Elemente`);
+    return lead.filter(Boolean).join(" · ");
   }
   if (profile?.id === "free_design" && count === 0 && roomsCount === 0) {
     return "Sperrt Automatik ohne Lichtwechsel";
@@ -210,7 +212,7 @@ export function profileStatsText(profile) {
   if (roomsCount > 0) {
     return roomsCount === 1 ? "1 Raum konfiguriert" : `${roomsCount} Räume konfiguriert`;
   }
-  if (count === 0) return "Keine Lichter hinterlegt";
+  if (count === 0) return "Ändert beim Aktivieren kein Licht";
   return count === 1 ? "1 Element" : `${count} Elemente`;
 }
 

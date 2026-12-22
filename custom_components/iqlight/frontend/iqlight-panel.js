@@ -16,6 +16,7 @@ import { bindCombinedTab, renderCombinedTab } from "./iqlight-combined.js?v=0.33
 import {
   bindModeRooms,
   bindRoomsTab,
+  globalStartText,
   renderModeRooms,
   renderRoomsTab,
   setDaylightContext,
@@ -1535,7 +1536,7 @@ class IQLightPanel extends HTMLElement {
                   <div>
                     <div class="card-name">${name}</div>
                     <div class="item-meta">
-                      ${selected ? `<span class="mode-selected">${canActivate ? "Aktiv" : "Gewählt"}</span> · ` : ""}${escapeHtml(profileStatsText(p))}
+                      ${selected ? `<span class="mode-selected">${canActivate ? "Aktiv" : "Gewählt"}</span> · ` : ""}${escapeHtml(profileStatsText(p, globalStartText(p, this._state)))}
                     </div>
                   </div>
                 </div>
