@@ -1,4 +1,4 @@
-/* IQLight 0.30.0 · rooms tab and per-mode room rules · zero dependencies */
+/* IQLight 0.30.1 · rooms tab and per-mode room rules · zero dependencies */
 import {
   LIGHT_KIND_META,
   brightnessToPercent,
@@ -8,8 +8,8 @@ import {
   itemSwatchColor,
   percentToBrightness,
   roomKindMeta,
-} from "./iqlight-utils.js?v=0.30.0";
-import { formatCalibrationBadge } from "./iqlight-combined.js?v=0.30.0";
+} from "./iqlight-utils.js?v=0.30.1";
+import { formatCalibrationBadge } from "./iqlight-combined.js?v=0.30.1";
 
 const ROOM_CAL_KELVINS = [2700, 3500, 4000, 5000, 6500];
 
@@ -297,6 +297,33 @@ const CATEGORY_FIELDS = {
 
 function categoryFlag(rs, flag) {
   return typeof rs?.[flag] === "boolean" ? rs[flag] : rs?.use_defaults !== false;
+}
+
+/** Per rule category: does the room follow the mode's defaults or its own rules?
+ *  `source` is null where the room has no such rule (same conditions as the rules drawer). */
+export function roomRuleSources(profile, room, cat) {
+  const rs = (profile?.rooms || {})[room.id];
+  const defaults = roomOnlyRelays(room, cat) ? relayDefaults(profile?.room_defaults) : profile?.room_defaults;
+  const motion = (room.motion_sensors || []).length > 0;
+  return [
+    ["Bewegungsmelder", "use_global_motion", motion],
+    ["Helligkeit", "use_global_brightness", motion && effectiveRoomBehavior(defaults, rs).motion_enabled],
+    ["Lichtschalter", "use_global_switch", (room.switches || []).length > 0],
+    ["Fenster", "use_global_window", (room.windows || []).length > 0],
+  ].map(([label, flag, used]) => ({
+    label,
+    source: used ? (categoryFlag(rs, flag) ? "Global" : "Eigene") : null,
+  }));
+}
+
+/** One line for the room card, e.g. "Global / Eigene / Global / –". */
+export function renderRoomRuleSources(profile, room, cat) {
+  const sources = profile ? roomRuleSources(profile, room, cat) : [];
+  if (!sources.some((r) => r.source)) return "";
+  const title = `Modus „${profile.name}“ · ${sources.map((r) => `${r.label}: ${r.source || "nicht vorhanden"}`).join(" · ")}`;
+  return `<div class="item-meta room-rule-sources" title="${escapeHtml(title)}">${sources
+    .map((r) => (r.source === "Eigene" ? "<b>Eigene</b>" : r.source || "–"))
+    .join(" / ")}</div>`;
 }
 
 /** Merge mode defaults and per-room behavior independently per category. */
@@ -1006,6 +1033,7 @@ export function renderRoomsTab(panel) {
   const status = st.room_status || {};
   const cat = panel._catalog || {};
   const areaName = (id) => (cat.areas || []).find((a) => a.area_id === id)?.name;
+  const activeProfile = (st.profiles || []).find((p) => p.id === st.active_profile_id);
 
   const editor = panel._editRoom ? renderRoomEditor(panel) : "";
   const rulesDrawer = panel._roomRulesId ? renderRoomRulesDrawer(panel) : "";
@@ -1140,6 +1168,7 @@ export function renderRoomsTab(panel) {
                 ? `<div class="item-meta" style="margin-top:8px;">${escapeHtml(s.last_event)} · ${formatTimestamp(s.last_event_at)}</div>`
                 : ""
             }
+            ${room.automation_room ? "" : renderRoomRuleSources(activeProfile, room, cat)}
             <div class="card-actions">
               ${room.automation_room
                 ? `<button class="btn btn-sm btn-primary" data-room-edit="${escapeHtml(room.id)}"><ha-icon icon="mdi:robot"></ha-icon> Automatisierungen</button>`
