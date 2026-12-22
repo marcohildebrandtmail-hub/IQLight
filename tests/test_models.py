@@ -84,6 +84,20 @@ class TestModels(unittest.TestCase):
         self.assertEqual(cfg.profiles[const.FREE_DESIGN_PROFILE_ID].items, [])
         self.assertEqual(cfg.profiles[const.NORMAL_PROFILE_ID].items, [])
 
+    def test_deleted_free_design_stays_deleted(self) -> None:
+        # Stored by v0.32.2: seeded long ago, still marked as protected.
+        cfg = models.Configuration.from_dict(
+            {
+                "profiles": {"free_design": {"name": "Freies Design", "builtin": True}},
+                "seed_version": const.SEED_VERSION,
+            }
+        )
+        self.assertFalse(cfg.profiles[const.FREE_DESIGN_PROFILE_ID].builtin)
+        self.assertTrue(cfg.profiles[const.NORMAL_PROFILE_ID].builtin)
+        del cfg.profiles[const.FREE_DESIGN_PROFILE_ID]
+        restored = models.Configuration.from_dict(cfg.to_dict())
+        self.assertEqual(list(restored.profiles), [const.NORMAL_PROFILE_ID])
+
     def test_custom_profile_roundtrip(self) -> None:
         prof = models.LightProfile.from_dict(
             {

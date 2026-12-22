@@ -707,7 +707,7 @@ class IQLightRuntime:
                         if entity_domain(e) in ("light", "switch", "select", "input_select")
                     ]
                 )
-            elif rs.on_activate == "off":
+            elif rs.on_activate in ("off", "light"):
                 _add_many(
                     [
                         e
@@ -895,6 +895,20 @@ class IQLightRuntime:
         self.publish()
         return result
 
+    def _new_profile_id(self, base_id: str) -> str:
+        """Unused ID for a new profile.
+
+        The ID of "Freies Design" stays reserved after its deletion: a profile with
+        this ID never keeps lights.
+        """
+        taken = {*self.config.profiles, FREE_DESIGN_PROFILE_ID}
+        pid = base_id
+        suffix = 2
+        while pid in taken:
+            pid = f"{base_id}_{suffix}"
+            suffix += 1
+        return pid
+
     async def capture_profile(
         self,
         *,
@@ -958,12 +972,7 @@ class IQLightRuntime:
             self.config.profiles[pid] = updated
             saved = updated
         else:
-            base_id = pid or slugify_id(clean_name)
-            unique_id = base_id
-            suffix = 2
-            while unique_id in self.config.profiles:
-                unique_id = f"{base_id}_{suffix}"
-                suffix += 1
+            unique_id = self._new_profile_id(pid or slugify_id(clean_name))
             created = LightProfile.from_dict(
                 {
                     "id": unique_id,
@@ -991,20 +1000,13 @@ class IQLightRuntime:
         """Create or update a profile directly from structured data."""
         pid = str(raw_profile.get("id", "")).strip()
         if not pid:
-            base_id = slugify_id(str(raw_profile.get("name", "profil")))
-            pid = base_id
-            suffix = 2
-            while pid in self.config.profiles:
-                pid = f"{base_id}_{suffix}"
-                suffix += 1
+            pid = self._new_profile_id(slugify_id(str(raw_profile.get("name", "profil"))))
             raw_profile = {**raw_profile, "id": pid}
 
-        if pid in (NORMAL_PROFILE_ID, FREE_DESIGN_PROFILE_ID):
-            raw_profile = {**raw_profile, "builtin": True}
         if pid == NORMAL_PROFILE_ID:
-            raw_profile = {**raw_profile, "lock_automations": False}
+            raw_profile = {**raw_profile, "builtin": True, "lock_automations": False}
         if pid in (NORMAL_PROFILE_ID, FREE_DESIGN_PROFILE_ID):
-            # Built-ins never switch lights: Normal hands over to automations,
+            # These two never switch lights: Normal hands over to automations,
             # Freies Design only freezes the current state.
             raw_profile = {**raw_profile, "items": []}
 
@@ -1027,12 +1029,7 @@ class IQLightRuntime:
         if source is None:
             raise ValueError(f"Profil nicht gefunden: {source_id}")
         clean_name = (new_name or "").strip() or f"{source.name} (Kopie)"
-        base_id = slugify_id(clean_name)
-        pid = base_id
-        suffix = 2
-        while pid in self.config.profiles:
-            pid = f"{base_id}_{suffix}"
-            suffix += 1
+        pid = self._new_profile_id(slugify_id(clean_name))
         data = {
             **source.to_dict(),
             "id": pid,
@@ -1078,9 +1075,9 @@ class IQLightRuntime:
         return updated
 
     async def delete_profile(self, profile_id: str) -> None:
-        """Delete a custom profile (built-in profiles are protected)."""
-        if profile_id in (NORMAL_PROFILE_ID, FREE_DESIGN_PROFILE_ID):
-            raise ValueError("Standard-Profile können nicht gelöscht werden")
+        """Delete a profile. Only the default mode, the fallback for all others, stays."""
+        if profile_id == NORMAL_PROFILE_ID:
+            raise ValueError("Der Standardmodus kann nicht gelöscht werden")
         if profile_id not in self.config.profiles:
             raise ValueError(f"Profil nicht gefunden: {profile_id}")
 

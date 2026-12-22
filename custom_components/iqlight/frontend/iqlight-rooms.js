@@ -1,4 +1,4 @@
-/* IQLight 0.32.2 · rooms tab and per-mode room rules · zero dependencies */
+/* IQLight 0.33.0 · rooms tab and per-mode room rules · zero dependencies */
 import {
   LIGHT_KIND_META,
   brightnessToPercent,
@@ -8,8 +8,8 @@ import {
   itemSwatchColor,
   percentToBrightness,
   roomKindMeta,
-} from "./iqlight-utils.js?v=0.32.2";
-import { formatCalibrationBadge } from "./iqlight-combined.js?v=0.32.2";
+} from "./iqlight-utils.js?v=0.33.0";
+import { formatCalibrationBadge } from "./iqlight-combined.js?v=0.33.0";
 
 const ROOM_CAL_KELVINS = [2700, 3500, 4000, 5000, 6500];
 
@@ -139,8 +139,18 @@ export const WINDOW_ACTIONS = [
 export const ACTIVATE_ACTIONS = [
   ["keep", "Nichts ändern"],
   ["off", "Licht ausschalten"],
+  ["light", "Licht einschalten"],
   ["scene", "Szene aktivieren"],
   ["items", "Feste Lichtstimmung"],
+];
+
+// Mode-wide: only what makes sense for every room (scenes and fixed lights belong to one room).
+export const GLOBAL_ACTIVATE_ACTIONS = ACTIVATE_ACTIONS.filter(([k]) => ["keep", "off", "light"].includes(k));
+
+const ACTIVATE_COLORS = [
+  ["", "Nicht ändern (letzte Farbe der Lampen)"],
+  ["kelvin", "Weißton"],
+  ["rgb", "Farbe"],
 ];
 
 export const MOTION_OFF_ACTIONS = [
@@ -258,6 +268,10 @@ export const DEFAULT_BEHAVIOR = {
   relay_motion_enabled: true,
   relay_motion_off_minutes: 5,
   relay_switch_action: "toggle",
+  activate_action: "keep",
+  activate_brightness_pct: 100,
+  activate_kelvin: null,
+  activate_rgb: null,
 };
 
 export const RELAY_SWITCH_ACTIONS = [
@@ -300,9 +314,14 @@ const CATEGORY_FIELDS = {
   ],
   use_global_switch: ["switch_action", "switch_brightness_pct", "switch_pause_minutes", "switch_kelvin"],
   use_global_window: ["window_action", "window_delay_seconds"],
+  // Plus the room's own `on_activate`, see effectiveActivate().
+  use_global_activate: ["activate_brightness_pct", "activate_kelvin", "activate_rgb"],
 };
 
 function categoryFlag(rs, flag) {
+  if (flag === "use_global_activate" && typeof rs?.[flag] !== "boolean") {
+    return !rs?.on_activate || rs.on_activate === "keep";
+  }
   return typeof rs?.[flag] === "boolean" ? rs[flag] : rs?.use_defaults !== false;
 }
 
@@ -331,6 +350,38 @@ export function renderRoomRuleSources(profile, room, cat) {
   return `<div class="item-meta room-rule-sources" title="${escapeHtml(title)}">${sources
     .map((r) => (r.source === "Eigene" ? "<b>Eigene</b>" : r.source || "–"))
     .join(" | ")}</div>`;
+}
+
+/** What a room does when the mode starts: the mode's global default or its own choice. */
+export function effectiveActivate(defaults, rs) {
+  const d = { ...DEFAULT_BEHAVIOR, ...(defaults || {}) };
+  const global = categoryFlag(rs, "use_global_activate");
+  const b = global ? d : { ...d, ...(rs?.behavior || {}) };
+  return {
+    global,
+    action: (global ? d.activate_action : rs?.on_activate) || "keep",
+    activate_brightness_pct: b.activate_brightness_pct,
+    activate_kelvin: b.activate_kelvin,
+    activate_rgb: b.activate_rgb,
+  };
+}
+
+/** Short text, e.g. "Licht einschalten (40 %, Warmweiß 2700 K)"; no `values` for relays. */
+export function activateSummary(action, values = {}) {
+  const label = ACTIVATE_ACTIONS.find(([k]) => k === action)?.[1] || ACTIVATE_ACTIONS[0][1];
+  if (action !== "light" || !values) return label;
+  const parts = [`${values.activate_brightness_pct ?? 100} %`];
+  if (values.activate_rgb) parts.push("Farbe");
+  else if (values.activate_kelvin != null) parts.push(kelvinLabel(values.activate_kelvin));
+  return `${label} (${parts.join(", ")})`;
+}
+
+/** Rooms whose own start light keeps them out of the mode's global default. */
+export function roomsWithOwnActivate(profile, rooms) {
+  return (rooms || []).filter((room) => {
+    const rs = (profile?.rooms || {})[room.id];
+    return rs && !room.automation_room && !categoryFlag(rs, "use_global_activate");
+  });
 }
 
 /** Merge mode defaults and per-room behavior independently per category. */
@@ -596,6 +647,7 @@ export function emptyRoomSettings(defaults) {
     use_global_brightness: true,
     use_global_switch: true,
     use_global_window: true,
+    use_global_activate: true,
     behavior: { ...DEFAULT_BEHAVIOR, ...(defaults || {}) },
     on_activate: "keep",
     activate_scene: null,
@@ -975,7 +1027,7 @@ function renderBrightOffField(rid, b) {
 
 function globalDefaultsSummary(defaults, cat) {
   const d = { ...DEFAULT_BEHAVIOR, ...(defaults || {}) };
-  const parts = [behaviorSummary(d)];
+  const parts = [`Start: ${activateSummary(d.activate_action, d)}`, behaviorSummary(d)];
   if (d.motion_enabled) {
     if (d.motion_lux_sensor) {
       parts.push(`Sensor: ${nameOf(cat, d.motion_lux_sensor)}`);
@@ -1036,7 +1088,7 @@ function renderRoomsGlobalCard(panel) {
               <button type="button" class="btn" id="btn-rg-close">Schließen</button>
             </div>
             <div id="rg-form" style="margin-top:8px;">
-              ${renderGlobalDefaultsForm(defaults, cat, st.rooms || [])}
+              ${renderGlobalDefaultsForm(defaults, cat, st.rooms || [], GLOBAL_TAB, roomsWithOwnActivate(prof, st.rooms))}
             </div>
             <div class="drawer-footer">
               <button type="button" class="btn btn-primary" data-rg-save="1"><ha-icon icon="mdi:content-save"></ha-icon> Globale Vorgaben speichern</button>
@@ -2462,6 +2514,7 @@ export function bindRoomsTab(panel) {
       "motion_lux_sensor",
       "motion_max_lux",
       "switch_kelvin",
+      "activate_kelvin",
     ]);
     rgForm.querySelectorAll("[data-rb]").forEach((el) => {
       const applyGlobalField = (shouldRerender) => {
@@ -2470,7 +2523,7 @@ export function bindRoomsTab(panel) {
           ...DEFAULT_BEHAVIOR,
           ...(panel._roomsGlobalDraft.room_defaults || {}),
         };
-        panel._roomsGlobalDraft.room_defaults[field] = parseBehaviorValue(field, el);
+        setBehaviorField(panel._roomsGlobalDraft.room_defaults, field, el);
         panel._roomsGlobalDirty = true;
         if (shouldRerender) panel._render();
         else showDirtyBadges(r, "rg");
@@ -3104,12 +3157,58 @@ export function roomLuxSensors(rooms) {
   return [...counts.entries()].sort((a, b) => b[1] - a[1]);
 }
 
-export function renderGlobalDefaultsForm(d, cat, rooms = [], tab = GLOBAL_TAB) {
-  const tabs = `<div class="seg-toggle" role="tablist" style="margin:4px 0 10px;display:inline-flex;">
+const ACTIVATE_KEEP_HINT = `<div class="item-meta" style="margin-top:6px;">Beim Umschalten in diesen Modus bleiben die Lichter zunächst unverändert.</div>`;
+
+/** Brightness and colour of "Licht einschalten" (mode default or one room). */
+function renderActivateLightFields(scope, v) {
+  const s = escapeHtml(scope);
+  const color = v.activate_rgb ? "rgb" : v.activate_kelvin != null ? "kelvin" : "";
+  return `<label class="field">Helligkeit (%)
+      <input type="number" min="1" max="100" step="1" value="${v.activate_brightness_pct ?? 100}" data-rb="${s}|activate_brightness_pct" />
+    </label>
+    <label class="field">Lichtfarbe
+      <select data-rb="${s}|activate_color">${options(ACTIVATE_COLORS, color)}</select>
+    </label>
+    ${
+      color === "rgb"
+        ? `<label class="field">Farbe wählen
+            <input type="color" value="${rgbToHex(v.activate_rgb)}" data-rb="${s}|activate_rgb" />
+            <span class="item-meta">Lampen ohne Farbe leuchten im nächstliegenden Weißton.</span>
+          </label>`
+        : ""
+    }
+    ${color === "kelvin" ? `<div class="field kelvin-field" style="grid-column:1 / -1;">${renderKelvinSlider(scope, "activate_kelvin", v.activate_kelvin)}</div>` : ""}`;
+}
+
+/** Mode-wide start light; above the tabs because it applies to lamps and relays alike. */
+function renderGlobalActivateCard(defaults, ownRooms) {
+  const d = { ...DEFAULT_BEHAVIOR, ...(defaults || {}) };
+  return `<div class="sub-card" id="gd-activate">
+      <div class="sub-card-title">
+        <ha-icon icon="mdi:lightbulb-on-outline" style="--mdc-icon-size:17px;"></ha-icon>
+        Lichtstimmung beim Modus-Start (Global)
+      </div>
+      <div class="form-grid compact">
+        <label class="field">Beim Aktivieren des Modus
+          <select data-rb="default|activate_action">${options(GLOBAL_ACTIVATE_ACTIONS, d.activate_action)}</select>
+        </label>
+        ${d.activate_action === "light" ? renderActivateLightFields("default", d) : ""}
+      </div>
+      ${d.activate_action === "keep" ? ACTIVATE_KEEP_HINT : ""}
+      ${
+        ownRooms.length
+          ? `<div class="item-meta" style="margin-top:6px;">Eigene Einstellung, folgt dieser Vorgabe nicht: ${ownRooms.map((r) => escapeHtml(r.name)).join(", ")}</div>`
+          : ""
+      }
+    </div>`;
+}
+
+export function renderGlobalDefaultsForm(d, cat, rooms = [], tab = GLOBAL_TAB, ownActivateRooms = []) {
+  const tabs = `<div class="seg-toggle" role="tablist" style="margin:14px 0 10px;display:inline-flex;">
       <button type="button" class="seg-btn ${tab === "relays" ? "" : "active"}" role="tab" aria-selected="${tab !== "relays"}" data-gd-tab="lights"><ha-icon icon="mdi:lightbulb-outline" style="--mdc-icon-size:16px;"></ha-icon> Lichter</button>
       <button type="button" class="seg-btn ${tab === "relays" ? "active" : ""}" role="tab" aria-selected="${tab === "relays"}" data-gd-tab="relays"><ha-icon icon="mdi:electric-switch" style="--mdc-icon-size:16px;"></ha-icon> Relais / Schalter</button>
     </div>`;
-  return tabs + (tab === "relays" ? renderRelayDefaultsForm(d) : renderLightDefaultsForm(d, cat, rooms));
+  return renderGlobalActivateCard(d, ownActivateRooms) + tabs + (tab === "relays" ? renderRelayDefaultsForm(d) : renderLightDefaultsForm(d, cat, rooms));
 }
 
 function renderRelayDefaultsForm(d) {
@@ -3300,6 +3399,7 @@ export function renderSingleRoomModeBody(profile, room, cat, openSubPanels = nul
   const gWindow = categoryFlag(rs, "use_global_window");
   const relay = relayRoom;
   const b = effectiveRoomBehavior(defaults, rs);
+  const start = effectiveActivate(defaults, rs);
   const effOffAction = b.motion_off_action || "off";
   const flowOn = b.motion_daylight && !relay
     ? `Tagesverlauf${DAYLIGHT.status?.phase_name ? ` (${DAYLIGHT.status.phase_name})` : ""}`
@@ -3689,16 +3789,16 @@ export function renderSingleRoomModeBody(profile, room, cat, openSubPanels = nul
       <div class="sub-card-title">
         <ha-icon icon="mdi:lightbulb-on-outline" style="--mdc-icon-size:17px;"></ha-icon>
         Lichtstimmung beim Modus-Start
-        ${
-          rs.on_activate !== "keep"
-            ? `<button type="button" class="btn btn-sm" style="margin-left:auto;" data-mr-preview="${escapeHtml(room.id)}"><ha-icon icon="mdi:play"></ha-icon> Live testen</button>`
-            : ""
-        }
+        <span style="margin-left:auto;">${renderSegToggle(room.id, "use_global_activate", start.global)}</span>
       </div>
-      <div class="form-grid compact">
+      ${
+        start.global
+          ? `<div class="global-hint"><span><b>Global</b> („${escapeHtml(profile.name)}“): ${escapeHtml(activateSummary(start.action, relay ? null : start))}</span></div>`
+          : `<div class="form-grid compact">
         <label class="field">Beim Aktivieren des Modus
           <select data-mr="${escapeHtml(room.id)}|on_activate">${options(ACTIVATE_ACTIONS, rs.on_activate)}</select>
         </label>
+        ${rs.on_activate === "light" && !relay ? renderActivateLightFields(room.id, start) : ""}
         ${
           rs.on_activate === "scene"
             ? `<label class="field">Szene
@@ -3707,12 +3807,14 @@ export function renderSingleRoomModeBody(profile, room, cat, openSubPanels = nul
             : ""
         }
       </div>
+      ${rs.on_activate === "keep" ? ACTIVATE_KEEP_HINT : ""}
+      ${rs.on_activate === "items" ? renderRoomItems(room, rs, cat) : ""}`
+      }
       ${
-        rs.on_activate === "keep"
-          ? `<div class="item-meta" style="margin-top:6px;">Beim Umschalten in diesen Modus bleiben die Lichter zunächst unverändert.</div>`
+        start.action !== "keep"
+          ? `<div style="margin-top:8px;"><button type="button" class="btn btn-sm" data-mr-preview="${escapeHtml(room.id)}"><ha-icon icon="mdi:play"></ha-icon> Live testen</button></div>`
           : ""
       }
-      ${rs.on_activate === "items" ? renderRoomItems(room, rs, cat) : ""}
     </div>
 
     ${
@@ -4026,7 +4128,7 @@ export function renderModeRooms(panel) {
     <div class="section" id="global-defaults">
       <h2>Globale Vorgaben für „${escapeHtml(p.name)}“</h2>
       <div class="item-meta" style="margin-bottom:10px;">Gelten für alle Räume, bei denen die jeweilige Kategorie auf „Global“ steht.</div>
-      ${renderGlobalDefaultsForm(defaults, cat, rooms)}
+      ${renderGlobalDefaultsForm(defaults, cat, rooms, GLOBAL_TAB, roomsWithOwnActivate(p, rooms))}
     </div>
     <div class="section">
       <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-bottom:12px;">
@@ -4044,10 +4146,12 @@ export function renderModeRooms(panel) {
             !categoryFlag(rs, "use_global_motion") ||
             !categoryFlag(rs, "use_global_brightness") ||
             !categoryFlag(rs, "use_global_switch") ||
-            !categoryFlag(rs, "use_global_window");
+            !categoryFlag(rs, "use_global_window") ||
+            !categoryFlag(rs, "use_global_activate");
           const open = panel._openModeRooms.has(room.id);
           const color = room.color || "#3b82f6";
-          const activate = ACTIVATE_ACTIONS.find(([k]) => k === rs.on_activate)?.[1] || "";
+          const start = effectiveActivate(defaults, rs);
+          const startScene = start.action === "scene" && rs.activate_scene ? ` (${nameOf(cat, rs.activate_scene)})` : "";
           return `
           <details class="room-box room-mode-box" style="border-left:4px solid ${escapeHtml(color)};" data-mr-details="${escapeHtml(room.id)}" ${open ? "open" : ""}>
             <summary>
@@ -4059,7 +4163,7 @@ export function renderModeRooms(panel) {
                 ${b.window_action !== "normal" ? `<span class="badge badge-lock">${escapeHtml(windowActionLabel(b.window_action))}</span>` : ""}
                 ${hasOwn ? `<span class="badge badge-info">eigene Regeln</span>` : ""}
               </span>
-              <span class="item-meta" style="width:100%;">Start: ${escapeHtml(activate)}${rs.on_activate === "scene" && rs.activate_scene ? ` (${escapeHtml(nameOf(cat, rs.activate_scene))})` : ""} · ${escapeHtml(behaviorSummary(b))}</span>
+              <span class="item-meta" style="width:100%;">Start: ${escapeHtml(activateSummary(start.action, roomOnlyRelays(room, cat) ? null : start) + startScene)} · ${escapeHtml(behaviorSummary(b))}</span>
             </summary>
             <div class="room-box-body">
               ${renderSingleRoomModeBody(p, room, cat, panel._openSubPanels)}
@@ -4213,9 +4317,9 @@ function bindKelvinPresets(root) {
   if (!root) return;
   root.querySelectorAll("[data-kelvin-set]").forEach((btn) =>
     btn.addEventListener("click", () => {
-      const [scope, k] = btn.dataset.kelvinSet.split("|");
+      const [scope, field, k] = btn.dataset.kelvinSet.split("|");
       const range = [...root.querySelectorAll('input[type="range"][data-rb]')].find(
-        (el) => el.dataset.rb === `${scope}|switch_kelvin`
+        (el) => el.dataset.rb === `${scope}|${field}`
       );
       if (!range) return;
       range.value = k;
@@ -4250,18 +4354,12 @@ export function kelvinLabel(k) {
   return `${name} ${k} K`;
 }
 
-/** Colour temperature on switch-on: warm ↔ cold slider with a Normalweiß mark. */
-export function renderKelvinField(scope, kelvin) {
-  const s = escapeHtml(scope);
-  const on = kelvin != null;
-  const val = on ? kelvin : KELVIN_NORMAL;
+/** Warm ↔ cold slider with a Normalweiß mark for one behaviour field. */
+function renderKelvinSlider(scope, field, kelvin) {
+  const key = `${escapeHtml(scope)}|${field}`;
   const pos = ((KELVIN_NORMAL - KELVIN_MIN) / (KELVIN_MAX - KELVIN_MIN)) * 100;
-  return `<div class="field kelvin-field" style="grid-column:1 / -1;">
-      <label class="check-row" style="margin:0;"><input type="checkbox" data-rb="${s}|switch_kelvin" ${on ? "checked" : ""} /> Farbtemperatur beim Einschalten festlegen</label>
-      ${
-        on
-          ? `<div style="font-size:12px;font-weight:700;margin-top:4px;">${escapeHtml(kelvinLabel(val))}</div>
-             <input type="range" class="kelvin-range" min="${KELVIN_MIN}" max="${KELVIN_MAX}" step="100" value="${val}" list="kelvin-marks" data-rb="${s}|switch_kelvin"
+  return `<div style="font-size:12px;font-weight:700;margin-top:4px;">${escapeHtml(kelvinLabel(kelvin))}</div>
+             <input type="range" class="kelvin-range" min="${KELVIN_MIN}" max="${KELVIN_MAX}" step="100" value="${kelvin}" list="kelvin-marks" data-rb="${key}"
                style="width:100%;margin:6px 0 0;-webkit-appearance:none;appearance:none;height:14px;border-radius:999px;border:1px solid rgba(128,128,128,0.35);background:linear-gradient(90deg,#ffa94d 0%,#ffe9c7 ${pos.toFixed(1)}%,#f8fbff ${pos.toFixed(1)}%,#bcd7ff 100%);" />
              <datalist id="kelvin-marks"><option value="${KELVIN_NORMAL}"></option></datalist>
              <div style="position:relative;height:30px;font-size:11px;color:var(--secondary-text-color,#9ca3af);">
@@ -4270,10 +4368,20 @@ export function renderKelvinField(scope, kelvin) {
                <span style="position:absolute;right:0;">Kaltweiß</span>
              </div>
              <div style="display:flex;gap:6px;flex-wrap:wrap;">
-               <button type="button" class="btn btn-sm" data-kelvin-set="${s}|2700">Warm 2700 K</button>
-               <button type="button" class="btn btn-sm" data-kelvin-set="${s}|${KELVIN_NORMAL}">Normal ${KELVIN_NORMAL} K</button>
-               <button type="button" class="btn btn-sm" data-kelvin-set="${s}|6000">Kalt 6000 K</button>
-             </div>`
+               <button type="button" class="btn btn-sm" data-kelvin-set="${key}|2700">Warm 2700 K</button>
+               <button type="button" class="btn btn-sm" data-kelvin-set="${key}|${KELVIN_NORMAL}">Normal ${KELVIN_NORMAL} K</button>
+               <button type="button" class="btn btn-sm" data-kelvin-set="${key}|6000">Kalt 6000 K</button>
+             </div>`;
+}
+
+/** Colour temperature on switch-on: unchanged, or a value on the slider. */
+export function renderKelvinField(scope, kelvin) {
+  const on = kelvin != null;
+  return `<div class="field kelvin-field" style="grid-column:1 / -1;">
+      <label class="check-row" style="margin:0;"><input type="checkbox" data-rb="${escapeHtml(scope)}|switch_kelvin" ${on ? "checked" : ""} /> Farbtemperatur beim Einschalten festlegen</label>
+      ${
+        on
+          ? renderKelvinSlider(scope, "switch_kelvin", kelvin)
           : `<div class="item-meta">Aus: die Lampen behalten ihre letzte Farbe.</div>`
       }
     </div>`;
@@ -4347,10 +4455,12 @@ function parseBehaviorValue(field, el) {
     field === "switch_action" ||
     field === "window_action" ||
     field === "motion_off_action" ||
-    field === "relay_switch_action"
+    field === "relay_switch_action" ||
+    field === "activate_action"
   ) {
     return el.value;
   }
+  if (field === "activate_rgb") return hexToRgb(el.value);
   if (field === "motion_time_from" || field === "motion_time_to" || field === "motion_lux_sensor") {
     return el.value || null;
   }
@@ -4358,6 +4468,17 @@ function parseBehaviorValue(field, el) {
     return el.value === "" ? null : Number(el.value);
   }
   return Number(el.value || 0);
+}
+
+/** Write one form field into a behaviour object (mode defaults or a room's rules). */
+export function setBehaviorField(target, field, el) {
+  if (field === "activate_color") {
+    // Weißton and Farbe exclude each other.
+    target.activate_kelvin = el.value === "kelvin" ? (target.activate_kelvin ?? 2700) : null;
+    target.activate_rgb = el.value === "rgb" ? (target.activate_rgb ?? [255, 0, 0]) : null;
+    return;
+  }
+  target[field] = parseBehaviorValue(field, el);
 }
 
 function hexToRgb(hex) {
@@ -4406,6 +4527,7 @@ function bindSingleRoomModeEvents(panel, p, { onDirty = null, root = null } = {}
     "motion_only_when_dark",
     "motion_lux_sensor",
     "switch_kelvin",
+    "activate_kelvin",
   ]);
 
   const syncUseDefaults = (rs) => {
@@ -4442,7 +4564,7 @@ function bindSingleRoomModeEvents(panel, p, { onDirty = null, root = null } = {}
     const apply = (shouldRerender) => {
       const [scope, field] = el.dataset.rb.split("|");
       const target = scope === "default" ? p.room_defaults : settingsFor(scope).behavior;
-      target[field] = parseBehaviorValue(field, el);
+      setBehaviorField(target, field, el);
       if (scope !== "default" && field === "motion_off_action") {
         settingsFor(scope).motion_off_action = null;
       }
@@ -4502,6 +4624,10 @@ function bindSingleRoomModeEvents(panel, p, { onDirty = null, root = null } = {}
           parked[key] = rs[key] || {};
           rs[key] = {};
         }
+        if (field === "use_global_activate") {
+          parked.on_activate = rs.on_activate;
+          rs.on_activate = "keep";
+        }
         rs.parked[field] = parked;
       } else if (!useGlobal && rs[field] !== false) {
         const parked = rs.parked[field];
@@ -4510,6 +4636,9 @@ function bindSingleRoomModeEvents(panel, p, { onDirty = null, root = null } = {}
             parked?.behavior && k in parked.behavior ? parked.behavior[k] : p.room_defaults[k];
         }
         if (key && parked?.[key]) rs[key] = { ...parked[key], ...(rs[key] || {}) };
+        if (field === "use_global_activate") {
+          rs.on_activate = parked?.on_activate || p.room_defaults.activate_action;
+        }
         delete rs.parked[field];
         if (field === "use_global_motion" && rs.motion_off_action) {
           rs.behavior.motion_off_action = rs.motion_off_action;
@@ -4951,11 +5080,15 @@ function bindSingleRoomModeEvents(panel, p, { onDirty = null, root = null } = {}
     el.addEventListener("click", async () => {
       const rid = el.dataset.mrPreview;
       const rs = settingsFor(rid);
+      const { global, action, ...light } = effectiveActivate(p.room_defaults, rs);
+      const settings = global
+        ? { ...rs, use_global_activate: false, on_activate: action, behavior: { ...rs.behavior, ...light } }
+        : rs;
       try {
         const res = await panel._hass.callWS({
           type: "iqlight/room/preview",
           room_id: rid,
-          settings: rs,
+          settings,
           transition: p.transition ?? 1,
         });
         if (res.state) panel._state = res.state;

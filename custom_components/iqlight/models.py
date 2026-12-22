@@ -16,7 +16,7 @@ from .const import (
     SUPPORTED_ITEM_DOMAINS,
 )
 from .daylight import DaylightPlan
-from .room_models import ModeRoomSettings, Room, RoomBehavior
+from .room_models import ACTIVATE_LIGHT_FIELDS, ModeRoomSettings, Room, RoomBehavior
 
 _ID_RE = re.compile(r"[^a-z0-9_]+")
 _COLOR_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
@@ -218,12 +218,21 @@ class LightProfile:
         """Per-room settings of this mode (fresh defaults if the room is not configured)."""
         settings = self.rooms.get(room_id)
         if settings is None:
-            return ModeRoomSettings(behavior=RoomBehavior.from_dict(None, self.room_defaults))
+            settings = ModeRoomSettings(behavior=RoomBehavior.from_dict(None, self.room_defaults))
         tweaked = settings.daylight_phases or settings.daylight_scale != 100
         if settings.use_global_motion and tweaked:
             # "Global": the room follows the global Tagesverlauf; room tweaks stay
             # stored (back on "Eigene") but do not apply.
-            return replace(settings, daylight_phases={}, daylight_scale=100)
+            settings = replace(settings, daylight_phases={}, daylight_scale=100)
+        if settings.use_global_activate:
+            d = self.room_defaults
+            settings = replace(
+                settings,
+                on_activate=d.activate_action,
+                behavior=replace(
+                    settings.behavior, **{key: getattr(d, key) for key in ACTIVATE_LIGHT_FIELDS}
+                ),
+            )
         return settings
 
     def room_behavior(self, room_id: str, relay: bool = False) -> RoomBehavior:
@@ -370,7 +379,7 @@ class LightProfile:
             icon=icon,
             color=normalize_hex_color(raw.get("color")),
             description=str(raw.get("description", "")).strip(),
-            builtin=bool(raw.get("builtin", pid in (NORMAL_PROFILE_ID, FREE_DESIGN_PROFILE_ID))),
+            builtin=bool(raw.get("builtin", pid == NORMAL_PROFILE_ID)),
             lock_automations=bool(raw.get("lock_automations", pid != NORMAL_PROFILE_ID)),
             locked_areas=locked_areas,
             sync_blockers=sync_blockers,
@@ -515,7 +524,7 @@ def starter_modes() -> dict[str, LightProfile]:
 
 
 def default_profiles() -> dict[str, LightProfile]:
-    """Return the built-in starter profiles."""
+    """Return the profiles of a new installation; only "Natürliches Licht" is protected."""
     return {
         NORMAL_PROFILE_ID: LightProfile(
             id=NORMAL_PROFILE_ID,
@@ -540,7 +549,6 @@ def default_profiles() -> dict[str, LightProfile]:
                 "Sperrt die Automatik, ohne ein Licht zu verändern – "
                 "ideal zum freien Gestalten."
             ),
-            builtin=True,
             lock_automations=True,
             items=[],
             sort_order=10,
@@ -654,7 +662,7 @@ class Configuration:
         if self.seed_version >= SEED_VERSION:
             return
         if self.seed_version < 2:
-            for pid, profile in starter_modes().items():
+            for pid, profile in {**default_profiles(), **starter_modes()}.items():
                 self.profiles.setdefault(pid, profile)
             normal = self.profiles.get(NORMAL_PROFILE_ID)
             if normal is not None and normal.name == OLD_NORMAL_NAME:
@@ -690,16 +698,18 @@ class Configuration:
         return sorted(self.combined_lights.values(), key=lambda cl: (cl.name.lower(), cl.id))
 
     def ensure_builtins(self) -> None:
-        defaults = default_profiles()
-        for pid, profile in defaults.items():
-            if pid not in self.profiles:
-                self.profiles[pid] = profile
-            else:
-                self.profiles[pid].builtin = True
-        self.profiles[NORMAL_PROFILE_ID].lock_automations = False
-        # Built-in profiles never switch lights themselves.
-        self.profiles[NORMAL_PROFILE_ID].items = []
-        self.profiles[FREE_DESIGN_PROFILE_ID].items = []
+        if NORMAL_PROFILE_ID not in self.profiles:
+            self.profiles[NORMAL_PROFILE_ID] = default_profiles()[NORMAL_PROFILE_ID]
+        normal = self.profiles[NORMAL_PROFILE_ID]
+        normal.builtin = True
+        normal.lock_automations = False
+        # These two never switch lights themselves.
+        normal.items = []
+        free_design = self.profiles.get(FREE_DESIGN_PROFILE_ID)
+        if free_design is not None:
+            free_design.items = []
+            # Protected up to v0.32.2, deletable since then.
+            free_design.builtin = False
 
     def ordered_profiles(self) -> list[LightProfile]:
         return sorted(
