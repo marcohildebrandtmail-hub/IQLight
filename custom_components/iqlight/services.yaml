@@ -1,10 +1,11 @@
 activate_profile:
-  name: Profil aktivieren
-  description: Aktiviert ein gespeichertes IQLight-Lichtprofil inklusive Sperr-Status.
+  name: Modus aktivieren
+  description: Aktiviert einen IQLight-Modus inklusive Sperr-Status.
   fields:
+    # Text only until IQLight has started, then a dropdown (service_fields.py).
     profile_id:
-      name: Profil-ID
-      description: Die ID des Profils (z. B. normal, halloween oder ein eigenes Profil).
+      name: Modus
+      description: Der Modus, den IQLight aktivieren soll.
       required: true
       selector:
         text:
@@ -81,8 +82,8 @@ pause_room:
   description: Pausiert die Bewegungsmelder eines IQLight-Raums für eine bestimmte Zeit.
   fields:
     room_id:
-      name: Raum-ID
-      description: Die ID des Raums (siehe IQLight → Räume).
+      name: Raum
+      description: Der IQLight-Raum, dessen Bewegungsmelder pausieren sollen.
       required: true
       selector:
         text:
@@ -103,8 +104,8 @@ resume_room:
   description: Beendet eine Pause sofort, der Raum folgt wieder dem aktiven Modus.
   fields:
     room_id:
-      name: Raum-ID
-      description: Die ID des Raums.
+      name: Raum
+      description: Der IQLight-Raum, dessen Pause enden soll.
       required: true
       selector:
         text:
