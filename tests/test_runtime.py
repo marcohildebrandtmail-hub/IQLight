@@ -116,6 +116,24 @@ class RuntimeTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(rs.auto_on)
         self.assertIsNotNone(rs.off_at)
 
+    async def test_free_design_can_be_deleted_but_the_default_mode_cannot(self) -> None:
+        self.assertIn("free_design", self.cfg.profiles)
+        await self.rt.activate_profile("free_design")
+        await self.rt.delete_profile("free_design")
+        self.assertEqual(self.rt.active_profile_id, "normal")
+        await self.rt.store.async_load()
+        self.assertNotIn("free_design", self.rt.config.profiles)
+        with self.assertRaises(ValueError):
+            await self.rt.activate_profile("free_design")
+        with self.assertRaises(ValueError):
+            await self.rt.delete_profile("normal")
+
+    async def test_a_new_mode_never_gets_the_id_of_the_deleted_free_design(self) -> None:
+        await self.rt.delete_profile("free_design")
+        item = {"entity_id": LIGHT, "state": "on"}
+        saved = await self.rt.save_profile({"name": "Free Design", "items": [item]})
+        self.assertEqual((saved.id, len(saved.items)), ("free_design_2", 1))
+
     async def test_auto_reset_needs_a_real_change(self) -> None:
         self._add_mode("besuch", auto_reset_entity="sun.sun", auto_reset_state="above_horizon")
         self.hass.states.set("sun.sun", "above_horizon")
