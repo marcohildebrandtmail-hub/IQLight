@@ -4,6 +4,24 @@ Lokale Home-Assistant-Integration für **Lichtprofile, Live-Snapshots und Automa
 
 > **Wichtig:** IQLight greift nach der Installation **nicht** in bestehende Home-Assistant-Automatisierungen ein. Alles läuft vollständig lokal und opt-in.
 
+## Szene „Natürliches Licht“ für Automatisierungen (v0.30.0)
+
+Jeder IQLight-Raum mit Leuchten hat eine eigene Szene `scene.iqlight_naturliches_licht_<raum>`. Damit lässt sich der Tagesverlauf überall aufrufen: in Automatisierungen, Skripten, auf dem Dashboard oder per Sprache.
+
+```yaml
+action: scene.turn_on
+target:
+  entity_id: scene.iqlight_naturliches_licht_kuche
+data:
+  transition: 2 # optional, Überblendzeit in Sekunden
+```
+
+- Alle Leuchten des Raums gehen auf Helligkeit und Farbtemperatur von jetzt, mit den Anpassungen des Raums (eigene Werte, eigene Szene je Phase, feste Werte je Lampe). Nutzt der aktive Modus dort keinen Tagesverlauf, gelten die Anpassungen aus dem Modus „Natürliches Licht“.
+- Danach folgt das Licht dem Tagesverlauf, bis es jemand ausschaltet. Wird eine einzelne Leuchte von Hand, per App oder Automatisierung anders eingestellt, bleibt sie so, die anderen folgen weiter. Ein erneuter Aufruf holt alle zurück. Abschaltbar im Reiter „Tagesverlauf“ (Nachführen).
+- Die Szene funktioniert in jedem Modus und auch bei Hauptschalter oder Raumschalter AUS. Das Nachführen endet, wenn du IQLight für den Raum ausschaltest, in gesteuerten Räumen auch beim Moduswechsel, und bei einem Neustart von Home Assistant. Dann die Szene einfach neu aufrufen.
+- Bewegungsmelder bleiben zuständig: Bei der nächsten Bewegung übernehmen sie das Licht wie jedes andere, das schon an war, und schalten es nach der eingestellten Zeit aus. Soll es anbleiben, die Melder vorher mit `iqlight.pause_room` pausieren.
+- Das Protokoll nennt die Automatisierung, die die Szene aufgerufen hat.
+
 ## Licht-Hauptschalter im Banner (v0.29.0)
 
 Oben im Banner schaltet **Alle Leuchten** auf jedem Reiter das Licht im ganzen Haus. Darunter steht, wie viele Leuchten gerade an sind.
@@ -171,6 +189,7 @@ Im Tab **Räume** bekommt jeder Raum einen eigenen farbig markierten Kasten mit:
 | `binary_sensor.iqlight_automatik_gesperrt_<raum>` | Ein Sensor pro Home-Assistant-Bereich: `on`, wenn das aktive Profil diesen Raum sperrt (keine gesperrten Bereiche gewählt = ganzes Haus). Neue Bereiche bekommen automatisch einen Sensor |
 | `sensor.iqlight_aktives_profil` | Zeigt das aktive Profil mit Attributen (`profile_id`, `locked_areas`, `item_count`, `undo_available`) |
 | `sensor.iqlight_raum_<raum>` | Pro Raum: *Bewegungsmelder aktiv*, *Pausiert*, *Fenster offen* oder *Modus-Licht*, mit letztem Ereignis als Attribut |
+| `scene.iqlight_naturliches_licht_<raum>` | Schaltet den Raum auf den Tagesverlauf „Natürliches Licht“, z. B. aus einer Automatisierung |
 | `switch.iqlight_hauptschalter` | Hauptschalter (AN/AUS): pausiert alle Reaktionen & Sperren, während du konfigurierst oder pausierst |
 | `switch.iqlight_raumschalter_<raum>` | Raumschalter pro Raum: nur bei Hauptschalter AUS verfügbar, schaltet IQLight für diesen einen Raum an |
 | `switch.iqlight_freies_design` | 1-Klick-Schalter für *Freies Design* (Automatik sperren ohne Lichtwechsel) |

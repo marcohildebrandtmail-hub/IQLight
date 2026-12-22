@@ -193,11 +193,35 @@ class RuntimeTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_deleting_a_room_removes_its_entities(self) -> None:
         registry = self.hass._ent_reg
-        for eid, key in (("sensor.r", "room"), ("switch.r", "room_enabled")):
+        for eid, key in (
+            ("sensor.r", "room"),
+            ("switch.r", "room_enabled"),
+            ("scene.r", "natural_light"),
+        ):
             registry.entities[eid] = SimpleNamespace(unique_id=f"iqlight_{key}_{self.room.id}")
         registry.entities["sensor.other"] = SimpleNamespace(unique_id="iqlight_room_flur")
         await self.rt.delete_room(self.room.id)
         self.assertEqual(list(registry.entities), ["sensor.other"])
+
+    async def test_natural_light_scene_follows_with_every_switch_off(self) -> None:
+        self.cfg.settings.enabled = False
+        self.cfg.daylight = runtime_mod.DaylightPlan.from_dict(
+            {"phases": [{"name": "Immer", "brightness_pct": 40, "kelvin": 3000}]}
+        )
+        await self.rt.natural_light(self.room.id)
+        sent = [d for dom, _s, d in self.hass.services.calls if dom == "light"]
+        self.assertEqual((sent[0]["brightness"], sent[0]["transition"]), (102, 1.0))
+        self.rt.rooms.states[self.room.id].scene_settled_at = 0
+        self.hass.services.calls.clear()
+        await self.rt.save_daylight(
+            {"phases": [{"name": "Immer", "brightness_pct": 60, "kelvin": 3000}]}
+        )
+        for _ in range(20):
+            await asyncio.sleep(0)
+        sent = [d["brightness"] for dom, _s, d in self.hass.services.calls if dom == "light"]
+        self.assertEqual(sent, [153])
+        with self.assertRaises(ValueError):
+            await self.rt.natural_light("gibt_es_nicht")
 
 
 if __name__ == "__main__":

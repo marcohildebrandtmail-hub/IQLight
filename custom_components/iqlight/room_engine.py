@@ -14,9 +14,11 @@ from dataclasses import dataclass, field, replace
 from typing import Any
 
 from homeassistant.core import HomeAssistant
+from homeassistant.util.color import color_temperature_to_rgb
 
 from .activity_log import ActivityLog, async_switch, current_action
 from .combined_lights import calibrate_profile_item
+from .const import NORMAL_PROFILE_ID
 from .daylight import DayMoment, moment_light_values
 from .delivery import PROFILE_SCOPE, SmartDelivery, is_available, needs_verify
 from .device_triggers import DEVICE_TRIGGER_DOMAIN
@@ -35,6 +37,12 @@ _LOGGER = logging.getLogger(__name__)
 
 _INVALID = ("unavailable", "unknown", None)
 SWITCH_DEBOUNCE_SECONDS = 1.5
+# A light called by the scene „Natürliches Licht“ counts as set differently by someone
+# else beyond these limits (0..255). Wide enough for rounding in lamps and bridges.
+SCENE_BRIGHTNESS_LIMIT = 26
+SCENE_COLOR_LIMIT = 40
+# Lamps report their new values (or finish booting) this long after a fade at the latest.
+SCENE_SETTLE_SECONDS = 10.0
 _IGNORED_EVENT_TYPES = frozenset(
     {
         "short_release",
@@ -106,6 +114,11 @@ class RoomRuntimeState:
     last_switch_press: dict[str, float] = field(default_factory=dict)
     # Tagesverlauf values last sent to this group (brightness %, kelvin, phase id).
     daylight_sent: tuple[int, int, str] | None = None
+    # Scene „Natürliches Licht“: the last command per light while the group follows the
+    # day curve because of it (None = not switched by the scene).
+    scene_items: dict[str, ProfileItem] | None = None
+    scene_left: set[str] = field(default_factory=set)  # set differently since → left alone
+    scene_settled_at: float = 0.0
     # Hue-like warning before "no motion → off": brightness of each light before dimming.
     dim_restore: dict[str, int] | None = None
     # The light group motion switched on. A Zustandsvariante can split the room
@@ -1090,6 +1103,7 @@ class RoomEngine:
 
         rs.auto_on = True
         rs.motion_group = room
+        rs.scene_items = None
         rs.dim_restore = None
         rs.switch_on = False
         rs.mode_on = False
@@ -1227,6 +1241,7 @@ class RoomEngine:
                 return
             self._supersede_mode_items(own)
             rs.dim_restore = None
+            rs.scene_items = None
             rs.auto_on = False
             rs.active_off_minutes = None
             rs.active_off_action = None
@@ -1305,6 +1320,7 @@ class RoomEngine:
         """A switch decides about these lights now: motion's timer and rules end."""
         rs = self._control(group)
         self._cancel_off(rs)
+        rs.scene_items = None
         rs.dim_restore = None
         rs.auto_on = False
         rs.switch_on = switch_on
@@ -1747,11 +1763,13 @@ class RoomEngine:
         source: str,
         transition: float = 1.0,
         values_only: bool = False,
+        exclude: set[str] | None = None,
     ) -> ExecutionResult:
         """Switch `groups` to the moment: optional phase scene, then every other light.
 
         `values_only` only nudges brightness/kelvin along the curve (no scene, no
-        fixed per-light values): used between two phases.
+        fixed per-light values): used between two phases. Lights in `exclude` stay
+        as they are.
         """
         phase = moment.phase
         room_phase = settings.daylight_phases.get(phase.id)
@@ -1759,6 +1777,8 @@ class RoomEngine:
         lights = (
             list(room.lights) if unrestricted else [e for g in groups for e in g.lights]
         )
+        whole_room = unrestricted and not exclude
+        lights = [e for e in lights if self._light_entity(e) not in (exclude or ())]
         if unrestricted:
             self._cancel_room_delivery(room.id)
             scope = room.id
@@ -1768,7 +1788,7 @@ class RoomEngine:
             scope = self._scope(groups[0]) if len(groups) == 1 else room.id
         total = ExecutionResult(profile_id=f"room:{room.id}")
         covered: set[str] = set()
-        if scene and (unrestricted or self._scene_fits(lights, scene)):
+        if scene and (whole_room or self._scene_fits(lights, scene)):
             covered = self._scene_members(scene)
         if covered and not values_only:
             res = await self.delivery.deliver_scene(
@@ -1785,7 +1805,7 @@ class RoomEngine:
             moment,
             settings,
             exclude=covered,
-            allow_selects=unrestricted and not values_only,
+            allow_selects=whole_room and not values_only,
             values_only=values_only,
         )
         if items:
@@ -1803,17 +1823,120 @@ class RoomEngine:
             moment, settings.daylight_phases, settings.daylight_scale
         )
         for group in groups:
-            self._control(group).daylight_sent = (bri, kelvin, phase.id)
+            rs = self._control(group)
+            rs.daylight_sent = (bri, kelvin, phase.id)
+            if rs.scene_items is not None:
+                own = {self._light_entity(target) for target in group.lights}
+                sent = {i.entity_id: i for i in items if i.entity_id in own}
+                rs.scene_items = {**rs.scene_items, **sent} if values_only else sent
+                rs.scene_settled_at = self._now() + transition + SCENE_SETTLE_SECONDS
         if not values_only:
             extra = f" + Szene {scene}" if covered else ""
             self._note(room, f"{source} → {phase.name} ({bri} %, {kelvin} K){extra}")
         return total
 
+    def _daylight_settings(self, room: Room, mode: LightProfile) -> ModeRoomSettings:
+        """Room tweaks of the Tagesverlauf: from `mode`, or from „Natürliches Licht“ if
+        the room does not use the Tagesverlauf in `mode` (the scene works in every mode)."""
+        if not self._behavior(mode, room).motion_daylight:
+            mode = self._get_config().profiles.get(NORMAL_PROFILE_ID, mode)
+        return mode.room_settings(room.id)
+
+    async def async_natural_light(
+        self, room: Room, *, transition: float = 1.0, trigger: str | None = None
+    ) -> ExecutionResult:
+        """Scene „Natürliches Licht“ of a room: all lights to the day values of right now.
+
+        A direct command (automation, dashboard, voice), so it works in every mode and
+        also in rooms IQLight does not control. Afterwards the lights follow the day
+        curve until someone switches them off or sets them differently.
+        """
+        moment = self.current_phase()
+        if moment is None:
+            raise ValueError("Der Tagesverlauf hat gerade keine Phase")
+        room = self._eff(room)
+        groups = room.control_groups()
+        for group in groups:
+            rs = self._control(group)
+            if not self.lights_on(group):
+                # Whoever switched this light on last has no say any more.
+                self._take_over(group, switch_on=False)
+            elif rs.dim_restore:
+                # About to go off: bright again, and the off timer starts anew.
+                rs.dim_restore = None
+                self._motion_cleared(group)
+            rs.scene_items = {}
+            rs.scene_left = set()
+            rs.scene_settled_at = self._now() + transition + SCENE_SETTLE_SECONDS
+        self._supersede_mode_items(room.lights)
+        with self._action("daylight", room, trigger=trigger):
+            return await self._apply_daylight(
+                room,
+                groups,
+                moment,
+                self._daylight_settings(room, self._get_mode()),
+                unrestricted=True,
+                source="Szene „Natürliches Licht“",
+                transition=transition,
+            )
+
+    def _set_elsewhere(self, item: ProfileItem) -> bool:
+        """True if the light no longer shows `item`: someone else has set it since."""
+        st = self.hass.states.get(item.entity_id)
+        state = _state(st)
+        if state in _INVALID:
+            return False
+        if state != item.state:
+            return True
+        if item.domain != "light" or state != "on":
+            return False
+        attrs = getattr(st, "attributes", None) or {}
+        want = self.delivery.calibrated(item)
+        bri = attrs.get("brightness")
+        if (
+            bri is not None
+            and want.brightness is not None
+            and abs(bri - want.brightness) > SCENE_BRIGHTNESS_LIMIT
+        ):
+            return True
+        rgb = attrs.get("rgb_color")
+        kelvin = want.color_temp_kelvin
+        if not rgb or not kelvin:
+            return False
+        # HA reports `rgb_color` for white light too, so this also notices a colour.
+        kelvin = max(kelvin, attrs.get("min_color_temp_kelvin") or kelvin)
+        kelvin = min(kelvin, attrs.get("max_color_temp_kelvin") or kelvin)
+        # Lamps with two white channels report it darker, so compare the colour alone.
+        scale = 255 / (max(rgb) or 255)
+        return any(
+            abs(is_ * scale - want_) > SCENE_COLOR_LIMIT
+            for is_, want_ in zip(rgb, color_temperature_to_rgb(kelvin), strict=False)
+        )
+
+    def _follows_scene(self, group: Room, rs: RoomRuntimeState) -> bool:
+        """Does this group still show the scene „Natürliches Licht“ and may be nudged now?"""
+        if self._now() < rs.scene_settled_at:
+            return False
+        if not self.lights_on(group):
+            lights = (self._light_entity(target) for target in group.lights)
+            if all(_state(self.hass.states.get(e or "")) not in _INVALID for e in lights):
+                rs.scene_items = None  # switched off: the scene is over
+            return False
+        for eid, item in list((rs.scene_items or {}).items()):
+            if self._set_elsewhere(item):
+                rs.scene_left.add(eid)
+                del rs.scene_items[eid]
+        if rs.scene_left and not rs.scene_items:
+            rs.scene_items = None
+            return False
+        return True
+
     async def async_phase_changed(self, transition: float | None = None) -> None:
         """Follow the day curve: lights switched on by motion glide along (like Hue).
 
-        A new phase applies everything (scene, fixed values); between two phases
-        only brightness/kelvin are nudged, and only when the change is noticeable.
+        So do lights called by the scene „Natürliches Licht“, in any mode. A new phase
+        applies everything (scene, fixed values); between two phases only
+        brightness/kelvin are nudged, and only when the change is noticeable.
         """
         moment = self.current_phase()
         plan = self._get_config().daylight
@@ -1824,13 +1947,12 @@ class RoomEngine:
         for raw_room in self._get_config().ordered_rooms():
             room = self._eff(raw_room, mode)
             variant = self.active_variant(room, mode)
-            if (
-                not self.is_enabled(room.id)
-                or not self._behavior(mode, room).motion_daylight
-                or (variant is not None and variant.light_mode != "normal")
-            ):
-                continue
-            settings = mode.room_settings(room.id)
+            by_motion = (
+                self.is_enabled(room.id)
+                and self._behavior(mode, room).motion_daylight
+                and (variant is None or variant.light_mode == "normal")
+            )
+            settings = self._daylight_settings(room, mode)
             bri, kelvin = moment_light_values(
                 moment, settings.daylight_phases, settings.daylight_scale
             )
@@ -1838,11 +1960,15 @@ class RoomEngine:
             nudge: list[Room] = []
             for g in room.control_groups():
                 rs = self.states.get(self._scope(g))
-                if (
-                    rs is None
+                if rs is None or rs.dim_restore:
+                    continue
+                if rs.scene_items is not None:
+                    if not self._follows_scene(g, rs):
+                        continue
+                elif (
+                    not by_motion
                     or not rs.auto_on
                     or rs.switch_on
-                    or rs.dim_restore
                     or not self.lights_on(g)
                     or self.is_paused(self._scope(g))
                 ):
@@ -1855,6 +1981,12 @@ class RoomEngine:
             for groups, values_only in ((new_phase, False), (nudge, True)):
                 if not groups:
                     continue
+                left_alone = {
+                    eid
+                    for g in groups
+                    if (rs := self._control(g)).scene_items is not None
+                    for eid in rs.scene_left
+                }
                 with self._action("daylight", room) as action:
                     if values_only:
                         action.note(
@@ -1870,6 +2002,7 @@ class RoomEngine:
                         source="Neue Tagesphase",
                         transition=fade,
                         values_only=values_only,
+                        exclude=left_alone,
                     )
 
     async def async_preview_daylight(
@@ -1982,11 +2115,14 @@ class RoomEngine:
             for scope in self._room_scopes(room_id)
         )
 
-    def reset_disabled(self) -> None:
-        """Reset every room IQLight no longer controls (master off and room switch off)."""
-        for room_id in self._get_config().rooms:
-            if not self.is_enabled(room_id):
-                self.reset_room(room_id)
+    def reset_disabled(self, room_id: str | None = None) -> None:
+        """Reset the rooms IQLight no longer controls (master off and room switch off).
+
+        `room_id`: only this room's switch changed, the others keep what they do.
+        """
+        for rid in [room_id] if room_id else self._get_config().rooms:
+            if not self.is_enabled(rid):
+                self.reset_room(rid)
 
     def reset_all(self) -> None:
         """Cancel all timers and forget runtime light ownership flags."""
@@ -2053,6 +2189,8 @@ class RoomEngine:
             source = "switch"
         elif rs.mode_on:
             source = "mode"
+        elif rs.scene_items is not None:
+            source = "scene"
         else:
             source = "other"
         off_minutes = (

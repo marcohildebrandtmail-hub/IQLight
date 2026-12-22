@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib.util
+import math
 import sys
 import types
 from dataclasses import dataclass, field
@@ -30,6 +31,14 @@ class _MemoryStore:
 
     async def async_remove(self) -> None:
         self.data = None
+
+
+def _color_temperature_to_rgb(kelvin: float) -> tuple[float, float, float]:
+    """Home Assistant's formula for the warm range (up to 6600 K)."""
+    t = min(kelvin, 6600) / 100
+    green = 99.4708025861 * math.log(t) - 161.1195681661
+    blue = 138.5177312231 * math.log(t - 10) - 305.0447927307 if t > 19 else 0.0
+    return 255.0, max(0.0, min(255.0, green)), max(0.0, min(255.0, blue))
 
 
 def install_ha_stubs() -> None:
@@ -65,6 +74,8 @@ def install_ha_stubs() -> None:
     util = types.ModuleType("homeassistant.util")
     util.dt = types.ModuleType("homeassistant.util.dt")
     util.dt.now = datetime.now
+    util.color = types.ModuleType("homeassistant.util.color")
+    util.color.color_temperature_to_rgb = _color_temperature_to_rgb
 
     class _FakeRegistry:
         def __init__(self, items: dict[str, Any] | None = None) -> None:
@@ -101,6 +112,7 @@ def install_ha_stubs() -> None:
     sys.modules["homeassistant.helpers.storage"] = storage
     sys.modules["homeassistant.util"] = util
     sys.modules["homeassistant.util.dt"] = util.dt
+    sys.modules["homeassistant.util.color"] = util.color
 
 
 def load_submodule(name: str) -> types.ModuleType:

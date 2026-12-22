@@ -25,7 +25,13 @@ from .combined_lights import (
     cct_to_channels,
     new_combined_light_id,
 )
-from .const import DOMAIN, FREE_DESIGN_PROFILE_ID, NORMAL_PROFILE_ID, VERSION
+from .const import (
+    DEFAULT_TRANSITION,
+    DOMAIN,
+    FREE_DESIGN_PROFILE_ID,
+    NORMAL_PROFILE_ID,
+    VERSION,
+)
 from .daylight import (
     DaylightPlan,
     DayMoment,
@@ -191,11 +197,11 @@ class IQLightRuntime:
                 out.append(item)
         return out
 
-    def _apply_enabled_state(self) -> None:
+    def _apply_enabled_state(self, room_id: str | None = None) -> None:
         if not self.enabled:
             if not self.partial_mode:
                 self._cancel_repeat()
-            self.rooms.reset_disabled()
+            self.rooms.reset_disabled(room_id)
             self._refresh_auto_reset_listener()
         else:
             self._refresh_auto_reset_listener()
@@ -225,7 +231,7 @@ class IQLightRuntime:
             rooms.append(room_id)
         self.config.settings.enabled_rooms = rooms
         self._log_room(room, "system", f"Raumschalter {'an' if enabled else 'aus'}")
-        self._apply_enabled_state()
+        self._apply_enabled_state(room_id)
         if not was_enabled and self.rooms.is_enabled(room_id):
             # Lights already on are handed to motion control so they time out normally.
             self.rooms.adopt_leftover_light(room, self.active_profile)
@@ -357,8 +363,8 @@ class IQLightRuntime:
             return
         self._last_phase_id = phase_id
         self.publish()
-        if self.rooms.any_enabled():
-            self.hass.async_create_task(self.rooms.async_phase_changed())
+        # Also with every switch off: a room may follow its scene „Natürliches Licht“.
+        self.hass.async_create_task(self.rooms.async_phase_changed())
 
     async def save_daylight(self, raw_plan: dict[str, Any]) -> DaylightPlan:
         """Store the global day plan; running lights follow a changed active phase."""
@@ -387,6 +393,19 @@ class IQLightRuntime:
             else self.active_profile.room_settings(room_id)
         )
         return await self.rooms.async_preview_daylight(room, settings, moment)
+
+    async def natural_light(
+        self, room_id: str, *, transition: float | None = None, trigger: str | None = None
+    ) -> ExecutionResult:
+        """Scene „Natürliches Licht“: put one room on the Tagesverlauf (e.g. from an
+        automation). No `_apply_lock`: a mode may call the scene while it is activated."""
+        result = await self.rooms.async_natural_light(
+            self.get_room(room_id),
+            transition=DEFAULT_TRANSITION if transition is None else transition,
+            trigger=trigger,
+        )
+        self.publish()
+        return result
 
     async def stop(self) -> None:
         self.stopped = True
@@ -1152,7 +1171,11 @@ class IQLightRuntime:
         self._refresh_room_listener()
         self.publish()
         ent_reg = er.async_get(self.hass)
-        for domain, key in (("sensor", "room"), ("switch", "room_enabled")):
+        for domain, key in (
+            ("sensor", "room"),
+            ("switch", "room_enabled"),
+            ("scene", "natural_light"),
+        ):
             eid = ent_reg.async_get_entity_id(domain, DOMAIN, f"{DOMAIN}_{key}_{room_id}")
             if eid:
                 ent_reg.async_remove(eid)
