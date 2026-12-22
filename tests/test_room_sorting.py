@@ -1,8 +1,10 @@
 """Exercise the runtime's atomic room-order update without a running HA instance."""
 
 import ast
+from functools import partial
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 from unittest import IsolatedAsyncioTestCase
 from unittest.mock import AsyncMock
 
@@ -28,18 +30,9 @@ def runtime_method(name, extra_globals=None):
     return namespace[name]
 
 
-def reorder_method():
-    path = Path(__file__).resolve().parent.parent / "custom_components/iqlight/runtime.py"
-    module = ast.parse(path.read_text(encoding="utf-8"))
-    runtime = next(
-        n for n in module.body if isinstance(n, ast.ClassDef) and n.name == "IQLightRuntime"
-    )
-    method = next(
-        n for n in runtime.body if isinstance(n, ast.AsyncFunctionDef) and n.name == "reorder_rooms"
-    )
-    namespace = {}
-    exec(compile(ast.Module(body=[method], type_ignores=[]), str(path), "exec"), namespace)
-    return namespace["reorder_rooms"]
+async def reorder_rooms(state, room_ids, expected):
+    state._save_order = partial(runtime_method("_save_order", {"Any": Any}), state)
+    await runtime_method("reorder_rooms")(state, room_ids, expected)
 
 
 class TestRoomSorting(IsolatedAsyncioTestCase):
@@ -52,15 +45,14 @@ class TestRoomSorting(IsolatedAsyncioTestCase):
         state = SimpleNamespace(
             config=config, store=SimpleNamespace(async_save=AsyncMock()), publish=lambda: None
         )
-        reorder = reorder_method()
-        await reorder(state, initial[::-1], initial)
+        await reorder_rooms(state, initial[::-1], initial)
         self.assertEqual([r.id for r in config.ordered_rooms()], initial[::-1])
         reloaded = models.Configuration.from_dict(config.to_dict())
         self.assertEqual([r.id for r in reloaded.ordered_rooms()], initial[::-1])
         with self.assertRaises(ValueError):
-            await reorder(state, initial, initial)
+            await reorder_rooms(state, initial, initial)
         with self.assertRaises(ValueError):
-            await reorder(state, initial[:1] * 3, initial[::-1])
+            await reorder_rooms(state, initial[:1] * 3, initial[::-1])
         state.store.async_save.assert_awaited_once()
 
     async def test_failed_save_restores_order(self):
@@ -75,7 +67,7 @@ class TestRoomSorting(IsolatedAsyncioTestCase):
             publish=lambda: None,
         )
         with self.assertRaises(OSError):
-            await reorder_method()(state, initial[::-1], initial)
+            await reorder_rooms(state, initial[::-1], initial)
         self.assertEqual([r.id for r in config.ordered_rooms()], initial)
 
 

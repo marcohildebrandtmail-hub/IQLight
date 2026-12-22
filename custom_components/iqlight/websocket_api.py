@@ -34,6 +34,7 @@ def register(hass: HomeAssistant) -> None:
         ws_save_profile,
         ws_duplicate_profile,
         ws_copy_mode_rules,
+        ws_reorder_profiles,
         ws_delete_profile,
         ws_save_settings,
         ws_undo,
@@ -350,6 +351,28 @@ async def ws_copy_mode_rules(
         )
     except (ValueError, TypeError, HomeAssistantError) as err:
         connection.send_error(msg["id"], "copy_failed", str(err))
+
+
+@websocket_api.websocket_command(
+    {
+        "type": "iqlight/profile/reorder",
+        vol.Required("profile_ids"): [str],
+        vol.Required("expected"): [str],
+    }
+)
+@websocket_api.require_admin
+@websocket_api.async_response
+async def ws_reorder_profiles(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict,
+) -> None:
+    try:
+        rt = get_runtime(hass)
+        await rt.reorder_profiles(msg["profile_ids"], msg["expected"])
+        connection.send_result(msg["id"], {"state": rt.snapshot()})
+    except (ValueError, TypeError, OSError, HomeAssistantError) as err:
+        connection.send_error(msg["id"], "profile_reorder_failed", str(err))
 
 
 @websocket_api.websocket_command(

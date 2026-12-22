@@ -1,4 +1,4 @@
-/* IQLight 0.33.0 · rooms tab and per-mode room rules · zero dependencies */
+/* IQLight 0.34.0 · rooms tab and per-mode room rules · zero dependencies */
 import {
   LIGHT_KIND_META,
   brightnessToPercent,
@@ -8,8 +8,9 @@ import {
   itemSwatchColor,
   percentToBrightness,
   roomKindMeta,
-} from "./iqlight-utils.js?v=0.33.0";
-import { formatCalibrationBadge } from "./iqlight-combined.js?v=0.33.0";
+} from "./iqlight-utils.js?v=0.34.0";
+import { formatCalibrationBadge } from "./iqlight-combined.js?v=0.34.0";
+import { bindCardDrag } from "./iqlight-sort.js?v=0.34.0";
 
 const ROOM_CAL_KELVINS = [2700, 3500, 4000, 5000, 6500];
 
@@ -382,6 +383,27 @@ export function roomsWithOwnActivate(profile, rooms) {
     const rs = (profile?.rooms || {})[room.id];
     return rs && !room.automation_room && !categoryFlag(rs, "use_global_activate");
   });
+}
+
+/** What the mode's global default does to the lights, for the mode card; "" = nothing.
+ *  Counts the rooms it really reaches: rooms with their own start light may differ, and with
+ *  the master switch off only rooms with their room switch on take part. */
+export function globalStartText(profile, state) {
+  const action = profile?.room_defaults?.activate_action;
+  if (action !== "off" && action !== "light") return "";
+  const lit = (state?.rooms || []).filter((room) => (room.lights || []).length);
+  const on = new Set(state?.settings?.enabled_rooms || []);
+  const partial = state?.enabled === false && lit.some((room) => on.has(room.id));
+  const reached = lit.filter(
+    (room) =>
+      (!partial || on.has(room.id)) &&
+      effectiveActivate(profile.room_defaults, (profile.rooms || {})[room.id]).action === action
+  );
+  const verb = action === "off" ? "aus" : "an";
+  const values = action === "light" ? ` (${profile.room_defaults.activate_brightness_pct ?? 100} %)` : "";
+  return reached.length === lit.length
+    ? `Alle Lichter ${verb}${values}`
+    : `Licht ${verb} in ${reached.length} von ${lit.length} Räumen${values}`;
 }
 
 /** Merge mode defaults and per-room behavior independently per category. */
@@ -1181,7 +1203,7 @@ export function renderRoomsTab(panel) {
           <div class="card room-card" data-room-card="${escapeHtml(room.id)}" style="--accent:${escapeHtml(color)};">
             <div class="card-head">
               <div class="card-title-row">
-                <div class="iq-icon room-drag ${s.lights_on ? "lit" : ""}" data-room-drag="${escapeHtml(room.id)}" title="Zum Verschieben ziehen" aria-label="${escapeHtml(room.name)} verschieben">
+                <div class="iq-icon card-drag ${s.lights_on ? "lit" : ""}" title="Zum Verschieben ziehen" aria-label="${escapeHtml(room.name)} verschieben">
                   <ha-icon icon="${escapeHtml(room.icon)}"></ha-icon>
                 </div>
                 <div>
@@ -2102,124 +2124,13 @@ function renderRoomRulesDrawer(panel) {
     </div>`;
 }
 
-/** Drag a room card by its icon (mouse and touch) and save the new order. */
-function bindRoomDrag(panel) {
-  const r = panel.shadowRoot;
-  const grid = r.querySelector("[data-room-card]")?.parentElement;
-  if (!grid) return;
-  const cardIds = () => [...grid.querySelectorAll(":scope > [data-room-card]")].map((el) => el.dataset.roomCard);
-
-  r.querySelectorAll("[data-room-drag]").forEach((handle) => {
-    handle.addEventListener("pointerdown", (ev) => {
-      if (ev.button !== 0 || panel._roomDrag) return;
-      const card = handle.closest("[data-room-card]");
-      if (!card) return;
-      ev.preventDefault();
-      const drag = {
-        id: handle.dataset.roomDrag,
-        card,
-        startX: ev.clientX,
-        startY: ev.clientY,
-        x: ev.clientX,
-        y: ev.clientY,
-        offX: 0,
-        offY: 0,
-        expected: cardIds(),
-        active: false,
-        ghost: null,
-        raf: 0,
-        scroller: panel._scrollParent(card),
-      };
-      panel._roomDrag = drag;
-      // Listen on window: moving the card in the DOM drops pointer capture.
-      const pid = ev.pointerId;
-
-      const start = () => {
-        drag.active = true;
-        const rect = card.getBoundingClientRect();
-        drag.offX = drag.startX - rect.left;
-        drag.offY = drag.startY - rect.top;
-        const ghost = card.cloneNode(true);
-        ghost.classList.add("room-ghost");
-        ghost.removeAttribute("data-room-card");
-        ghost.style.width = `${rect.width}px`;
-        ghost.style.height = `${rect.height}px`;
-        r.getElementById("iq-content").appendChild(ghost);
-        drag.ghost = ghost;
-        card.classList.add("room-dragging");
-        navigator.vibrate?.(15);
-        const tick = () => {
-          const edge = 90;
-          const h = window.innerHeight;
-          const dy = drag.y < edge ? -(edge - drag.y) / 4 : drag.y > h - edge ? (drag.y - (h - edge)) / 4 : 0;
-          if (dy) {
-            drag.scroller.scrollBy(0, dy);
-            place();
-          }
-          drag.raf = requestAnimationFrame(tick);
-        };
-        drag.raf = requestAnimationFrame(tick);
-      };
-
-      const place = () => {
-        drag.ghost.style.transform = `translate(${drag.x - drag.offX}px, ${drag.y - drag.offY}px)`;
-        const hit = r.elementFromPoint(drag.x, drag.y)?.closest?.("[data-room-card]");
-        if (!hit || hit === card || hit.parentElement !== grid) return;
-        const rect = hit.getBoundingClientRect();
-        const sameRow = Math.abs(rect.top - card.getBoundingClientRect().top) < rect.height / 2;
-        const after = sameRow ? drag.x > rect.left + rect.width / 2 : drag.y > rect.top + rect.height / 2;
-        const ref = after ? hit.nextElementSibling : hit;
-        if (ref !== card && card.nextElementSibling !== ref) grid.insertBefore(card, ref);
-      };
-
-      const onMove = (e) => {
-        if (e.pointerId !== pid) return;
-        drag.x = e.clientX;
-        drag.y = e.clientY;
-        if (!drag.active) {
-          if (Math.hypot(drag.x - drag.startX, drag.y - drag.startY) < 6) return;
-          start();
-        }
-        e.preventDefault();
-        place();
-      };
-
-      const finish = async (e) => {
-        if (e.pointerId !== pid) return;
-        window.removeEventListener("pointermove", onMove, { passive: false });
-        window.removeEventListener("pointerup", finish);
-        window.removeEventListener("pointercancel", finish);
-        cancelAnimationFrame(drag.raf);
-        drag.ghost?.remove();
-        card.classList.remove("room-dragging");
-        const ids = cardIds();
-        const changed = drag.active && e.type === "pointerup" && ids.join("|") !== drag.expected.join("|");
-        panel._roomDrag = null;
-        if (!changed) {
-          panel._render(); // also shows live pushes skipped while held
-          return;
-        }
-        try {
-          const res = await panel._hass.callWS({ type: "iqlight/room/reorder", room_ids: ids, expected: drag.expected });
-          panel._state = res.state;
-          panel._showToast("Raumreihenfolge gespeichert");
-        } catch (err) {
-          panel._showToast(`Sortieren fehlgeschlagen: ${err?.message || err}`, true);
-        }
-      };
-
-      window.addEventListener("pointermove", onMove, { passive: false });
-      window.addEventListener("pointerup", finish);
-      window.addEventListener("pointercancel", finish);
-    });
-    // Suppress the long-press context menu / text selection on touch devices.
-    handle.addEventListener("contextmenu", (e) => e.preventDefault());
-  });
-}
-
 export function bindRoomsTab(panel) {
   const r = panel.shadowRoot;
-  bindRoomDrag(panel);
+  bindCardDrag(panel, {
+    attr: "data-room-card",
+    message: (ids, expected) => ({ type: "iqlight/room/reorder", room_ids: ids, expected }),
+    okText: "Raumreihenfolge gespeichert",
+  });
   const call = async (msg, okText) => {
     try {
       const res = await panel._hass.callWS(msg);

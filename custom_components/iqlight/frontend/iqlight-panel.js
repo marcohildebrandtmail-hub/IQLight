@@ -1,5 +1,5 @@
-/* IQLight 0.33.0 · native ES module sidebar panel · zero build step */
-import { DESIGN_CSS, LOGO, masterSwitch } from "./iqlight-design.js?v=0.33.0";
+/* IQLight 0.34.0 · native ES module sidebar panel · zero build step */
+import { DESIGN_CSS, LOGO, masterSwitch } from "./iqlight-design.js?v=0.34.0";
 import {
   PRESET_COLORS,
   PRESET_ICONS,
@@ -11,16 +11,18 @@ import {
   liveSubscription,
   percentToBrightness,
   profileStatsText,
-} from "./iqlight-utils.js?v=0.33.0";
-import { bindCombinedTab, renderCombinedTab } from "./iqlight-combined.js?v=0.33.0";
+} from "./iqlight-utils.js?v=0.34.0";
+import { bindCombinedTab, renderCombinedTab } from "./iqlight-combined.js?v=0.34.0";
 import {
   bindModeRooms,
   bindRoomsTab,
+  globalStartText,
   renderModeRooms,
   renderRoomsTab,
   setDaylightContext,
-} from "./iqlight-rooms.js?v=0.33.0";
-import { bindDaylightTab, renderDaylightTab } from "./iqlight-daylight.js?v=0.33.0";
+} from "./iqlight-rooms.js?v=0.34.0";
+import { bindCardDrag } from "./iqlight-sort.js?v=0.34.0";
+import { bindDaylightTab, renderDaylightTab } from "./iqlight-daylight.js?v=0.34.0";
 import {
   OVERVIEW_CSS,
   bindOverviewTab,
@@ -29,11 +31,11 @@ import {
   litRooms,
   renderOverviewTab,
   tickOverview,
-} from "./iqlight-overview.js?v=0.33.0";
-import { LOG_CSS, bindLogTab, renderLogTab, tickLog } from "./iqlight-log.js?v=0.33.0";
+} from "./iqlight-overview.js?v=0.34.0";
+import { LOG_CSS, bindLogTab, renderLogTab, tickLog } from "./iqlight-log.js?v=0.34.0";
 
-const FRONTEND_VERSION = "0.33.0";
-const PANEL_TAG = "iqlight-panel-0-33-0";
+const FRONTEND_VERSION = "0.34.0";
+const PANEL_TAG = "iqlight-panel-0-34-0";
 
 // Lamps report their new state a moment after the command (Hue up to a few seconds).
 const LIGHTS_SETTLE_MS = 5000;
@@ -966,10 +968,10 @@ details.room-box[open] > summary { margin-bottom: 10px; }
 .cl-rename-btn:hover { color: var(--iq-link); background: var(--iq-tint); }
 .cl-rename { display: flex; gap: 6px; align-items: center; }
 .cl-rename input { min-width: 0; flex: 1; font-size: 16px; font-weight: 600; padding: 6px 8px; }
-.room-drag { cursor: grab; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
-.room-drag:active { cursor: grabbing; }
-.room-card.room-dragging { opacity: .35; outline: 2px dashed var(--iq-link); outline-offset: -2px; }
-.room-ghost { position: fixed; left: 0; top: 0; margin: 0; z-index: 50; pointer-events: none; opacity: .92; box-shadow: 0 18px 40px rgba(0,0,0,.28); transform-origin: 0 0; }
+.card-drag { cursor: grab; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+.card-drag:active { cursor: grabbing; }
+.card.dragging { opacity: .35; outline: 2px dashed var(--iq-link); outline-offset: -2px; }
+.card-ghost { position: fixed; left: 0; top: 0; margin: 0; z-index: 50; pointer-events: none; opacity: .92; box-shadow: 0 18px 40px rgba(0,0,0,.28); transform-origin: 0 0; }
 .room-card .card-actions { justify-content: space-between; }
 .room-rule-sources b { color: var(--iq-link); }
 .empty-state {
@@ -1207,7 +1209,7 @@ class IQLightPanel extends HTMLElement {
 
   // Live pushes (e.g. motion in a room) must not steal focus while typing.
   _renderUnlessTyping() {
-    if (this._roomDrag) return; // a drop renders with the new state anyway
+    if (this._cardDrag) return; // a drop renders with the new state anyway
     const active = this.shadowRoot.activeElement;
     if (active && active.id !== "mode-search" && ["INPUT", "SELECT", "TEXTAREA"].includes(active.tagName)) {
       this._renderNav();
@@ -1528,14 +1530,14 @@ class IQLightPanel extends HTMLElement {
           const name = escapeHtml(p.name);
           const action = selected && canActivate ? "Erneut anwenden" : "Aktivieren";
           return `
-            <article class="card mode-card ${selected ? "active-card" : ""}" style="--accent:${escapeHtml(p.color)}">
+            <article class="card mode-card ${selected ? "active-card" : ""}" data-mode-card="${id}" style="--accent:${escapeHtml(p.color)}">
               <div class="card-head">
                 <div class="card-title-row">
-                  <div class="iq-icon"><ha-icon icon="${escapeHtml(p.icon)}"></ha-icon></div>
+                  <div class="iq-icon card-drag" title="Zum Verschieben ziehen" aria-label="${name} verschieben"><ha-icon icon="${escapeHtml(p.icon)}"></ha-icon></div>
                   <div>
                     <div class="card-name">${name}</div>
                     <div class="item-meta">
-                      ${selected ? `<span class="mode-selected">${canActivate ? "Aktiv" : "Gewählt"}</span> · ` : ""}${escapeHtml(profileStatsText(p))}
+                      ${selected ? `<span class="mode-selected">${canActivate ? "Aktiv" : "Gewählt"}</span> · ` : ""}${escapeHtml(profileStatsText(p, globalStartText(p, this._state)))}
                     </div>
                   </div>
                 </div>
@@ -1568,8 +1570,9 @@ class IQLightPanel extends HTMLElement {
   _filterModes() {
     const query = this._modeFilter.trim().toLowerCase();
     let matches = 0;
-    this.shadowRoot.querySelectorAll(".mode-card").forEach((card, i) => {
-      const mode = this._state.profiles[i];
+    this.shadowRoot.querySelectorAll("[data-mode-card]").forEach((card) => {
+      const mode = this._state.profiles.find((p) => p.id === card.dataset.modeCard);
+      if (!mode) return;
       card.hidden = !`${mode.name} ${mode.description || ""}`.toLowerCase().includes(query);
       if (!card.hidden) matches++;
     });
@@ -2044,6 +2047,13 @@ class IQLightPanel extends HTMLElement {
       });
     }
     r.getElementById("btn-new-mode")?.addEventListener("click", () => this._newMode());
+    if (this._tab === "profiles") {
+      bindCardDrag(this, {
+        attr: "data-mode-card",
+        message: (ids, expected) => ({ type: "iqlight/profile/reorder", profile_ids: ids, expected }),
+        okText: "Reihenfolge der Modi gespeichert",
+      });
+    }
     if (this._tab === "rooms") bindRoomsTab(this);
     if (this._tab === "combined") bindCombinedTab(this);
     if (this._tab === "daylight") bindDaylightTab(this);

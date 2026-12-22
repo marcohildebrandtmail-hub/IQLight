@@ -82,6 +82,13 @@ test("profileStatsText handles builtins and custom profiles", () => {
     }),
     "1 Raum · 1 Element"
   );
+  assert.equal(profileStatsText({ id: "silvester", items: [] }), "Ändert beim Aktivieren kein Licht");
+  assert.equal(profileStatsText({ id: "alarm", items: [] }, "Alle Lichter aus"), "Alle Lichter aus");
+  assert.equal(
+    profileStatsText({ id: "alarm", items: [1], rooms: { bad: { on_activate: "off" } } }, "Alle Lichter aus"),
+    "Alle Lichter aus · 1 Raum mit eigenen Regeln · 1 Element"
+  );
+  assert.equal(profileStatsText({ id: "normal", items: [] }, "Alle Lichter aus"), "Standardmodus · Alle Lichter aus");
 });
 
 test("formatOffDelay shows short delays readable", () => {

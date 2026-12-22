@@ -134,6 +134,37 @@ class RuntimeTests(unittest.IsolatedAsyncioTestCase):
         saved = await self.rt.save_profile({"name": "Free Design", "items": [item]})
         self.assertEqual((saved.id, len(saved.items)), ("free_design_2", 1))
 
+    async def test_modes_keep_their_sorted_order(self) -> None:
+        def order() -> list[str]:
+            return [p["id"] for p in self.rt.snapshot()["profiles"]]
+
+        before = order()
+        stale = self.cfg.profiles["silvester"].to_dict()
+        wanted = ["silvester", *[pid for pid in before if pid != "silvester"]]
+        await self.rt.reorder_profiles(wanted, before)
+        self.assertEqual(order(), wanted)
+        # Saving an editor that was opened before sorting must not undo it.
+        await self.rt.save_profile({**stale, "description": "Neu"})
+        self.assertEqual(self.cfg.profiles["silvester"].description, "Neu")
+        self.assertEqual(order(), wanted)
+        # New modes line up at the end, however many there are.
+        added = [(await self.rt.save_profile({"name": f"Eigener {n}"})).id for n in range(5)]
+        added.append((await self.rt.duplicate_profile("silvester")).id)
+        self.assertEqual(order(), [*wanted, *added])
+        with self.assertRaises(ValueError):  # sorted from an outdated list
+            await self.rt.reorder_profiles(before, before)
+        with self.assertRaises(ValueError):  # a mode is missing
+            await self.rt.reorder_profiles(wanted, order())
+        await self.rt.store.async_load()
+        self.assertEqual(order(), [*wanted, *added])
+
+    async def test_saving_a_room_keeps_its_sorted_position(self) -> None:
+        stale = self.room.to_dict()
+        flur = await self.rt.save_room({"name": "Flur"})
+        await self.rt.reorder_rooms([flur.id, self.room.id], [self.room.id, flur.id])
+        await self.rt.save_room({**stale, "name": "Essküche"})
+        self.assertEqual([r.id for r in self.cfg.ordered_rooms()], [flur.id, self.room.id])
+
     async def test_auto_reset_needs_a_real_change(self) -> None:
         self._add_mode("besuch", auto_reset_entity="sun.sun", auto_reset_state="above_horizon")
         self.hass.states.set("sun.sun", "above_horizon")

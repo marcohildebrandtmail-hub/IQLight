@@ -909,6 +909,10 @@ class IQLightRuntime:
             suffix += 1
         return pid
 
+    def _next_profile_order(self) -> int:
+        """Sort position behind all existing modes."""
+        return max((p.sort_order for p in self.config.profiles.values()), default=0) + 10
+
     async def capture_profile(
         self,
         *,
@@ -985,7 +989,7 @@ class IQLightRuntime:
                     "locked_areas": list(locked_areas or []),
                     "items": [i.to_dict() for i in items],
                     "transition": self.config.settings.default_transition,
-                    "sort_order": 50 + len(self.config.profiles) * 5,
+                    "sort_order": self._next_profile_order(),
                     "updated_at": time.time(),
                 }
             )
@@ -1010,6 +1014,11 @@ class IQLightRuntime:
             # Freies Design only freezes the current state.
             raw_profile = {**raw_profile, "items": []}
 
+        # An editor opened before sorting still holds the old position.
+        existing = self.config.profiles.get(pid)
+        order = existing.sort_order if existing else self._next_profile_order()
+        raw_profile = {**raw_profile, "sort_order": order}
+
         raw_profile = {**raw_profile, "updated_at": time.time()}
         profile = LightProfile.from_dict(raw_profile)
         self.config.profiles[profile.id] = profile
@@ -1020,6 +1029,10 @@ class IQLightRuntime:
             self._refresh_room_listener()
         self.publish()
         return profile
+
+    async def reorder_profiles(self, profile_ids: list[str], expected: list[str]) -> None:
+        """Save a complete mode ordering without overwriting concurrent changes."""
+        await self._save_order(self.config.ordered_profiles(), profile_ids, expected)
 
     async def duplicate_profile(
         self, source_id: str, new_name: str | None = None
@@ -1035,7 +1048,7 @@ class IQLightRuntime:
             "id": pid,
             "name": clean_name,
             "builtin": False,
-            "sort_order": 50 + len(self.config.profiles) * 5,
+            "sort_order": self._next_profile_order(),
             "updated_at": time.time(),
         }
         created = LightProfile.from_dict(data)
@@ -1137,6 +1150,8 @@ class IQLightRuntime:
                 "automations": previous.automations,
                 "automation_room": previous.automation_room,
                 **raw_room,
+                # An editor opened before sorting still holds the old position.
+                "sort_order": previous.sort_order,
             }
         room = Room.from_dict({**raw_room, "id": rid})
         motion_owned = self.rooms.motion_owned(rid)
@@ -1160,19 +1175,25 @@ class IQLightRuntime:
 
     async def reorder_rooms(self, room_ids: list[str], expected: list[str]) -> None:
         """Save a complete room ordering without overwriting concurrent changes."""
-        current = [room.id for room in self.config.ordered_rooms()]
+        await self._save_order(self.config.ordered_rooms(), room_ids, expected)
+
+    async def _save_order(
+        self, ordered: list[Any], new_ids: list[str], expected: list[str]
+    ) -> None:
+        """Save the new order of all rooms or all modes; `ordered` is the current one."""
+        current = [entry.id for entry in ordered]
         if expected != current:
-            raise ValueError("Die Raumliste hat sich geändert. Bitte erneut sortieren.")
-        if len(room_ids) != len(current) or set(room_ids) != set(current):
-            raise ValueError("Die Raumliste ist unvollständig oder enthält doppelte Räume.")
-        old = {room.id: room.sort_order for room in self.config.ordered_rooms()}
+            raise ValueError("Die Liste hat sich geändert. Bitte erneut sortieren.")
+        if len(new_ids) != len(current) or set(new_ids) != set(current):
+            raise ValueError("Die Liste ist unvollständig oder enthält doppelte Einträge.")
+        old = [(entry, entry.sort_order) for entry in ordered]
         try:
-            for index, room_id in enumerate(room_ids):
-                self.config.rooms[room_id].sort_order = (index + 1) * 10
+            for entry in ordered:
+                entry.sort_order = (new_ids.index(entry.id) + 1) * 10
             await self.store.async_save(config=self.config)
         except Exception:
-            for room_id, order in old.items():
-                self.config.rooms[room_id].sort_order = order
+            for entry, order in old:
+                entry.sort_order = order
             raise
         self.publish()
 

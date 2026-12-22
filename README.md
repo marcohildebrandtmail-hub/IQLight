@@ -4,6 +4,14 @@ Lokale Home-Assistant-Integration für **Lichtprofile, Live-Snapshots und Automa
 
 > **Wichtig:** IQLight greift nach der Installation **nicht** in bestehende Home-Assistant-Automatisierungen ein. Alles läuft vollständig lokal und opt-in.
 
+## Modi sortieren (v0.34.0)
+
+Unter **Modi** lassen sich die Karten jetzt wie bei den Räumen sortieren: das **Symbol** eines Modus anfassen, an die neue Stelle ziehen und loslassen. Die Reihenfolge wird sofort gespeichert und gilt überall, wo IQLight Modi auflistet, auch auf der Dashboard-Karte und in der Auswahl-Entität. Neue und duplizierte Modi stehen am Ende.
+
+## Modus-Karten zeigen, was der Start bewirkt (v0.34.0)
+
+Unter dem Namen eines Modus steht jetzt, was er beim Aktivieren global mit dem Licht macht, zum Beispiel **„Alle Lichter aus“**. Folgen nicht alle Räume, weil sie eine eigene Einstellung haben oder bei ausgeschaltetem Hauptschalter ihr Raumschalter aus ist, steht dort zum Beispiel **„Licht aus in 2 von 4 Räumen“**. Modi ohne Vorgabe zeigen **„Ändert beim Aktivieren kein Licht“** statt „Keine Lichter hinterlegt“.
+
 ## Beim Modus-Start global schalten (v0.33.0)
 
 In den **Globalen Vorgaben** eines Modus steht jetzt ganz oben **„Beim Aktivieren des Modus“**: *Nichts ändern*, *Licht ausschalten* oder *Licht einschalten* (Helligkeit, dazu auf Wunsch ein Weißton oder eine Farbe). Die Vorgabe gilt für alle Räume, die dort auf **„Global“** stehen. Unter **„Eigene“** legst du für einzelne Räume etwas anderes fest, wie bisher auch eine Szene oder eine feste Lichtstimmung.
@@ -110,7 +118,7 @@ IQLight führt Helligkeit und Farbtemperatur selbst über den Tag, für jede Lam
 
 ## Räume sortieren (v0.15.0)
 
-Unter **Räume → Räume sortieren** einen Raum auswählen und anschließend auf die gewünschte Einfügeposition tippen. Mit **Reihenfolge speichern** gilt die Reihenfolge dauerhaft. Über **Abbrechen** bleiben die bisherigen Positionen erhalten.
+Am schnellsten geht es, das Raumsymbol auf der Karte anzufassen und an die neue Stelle zu ziehen. Alternativ unter **Räume → Räume sortieren** einen Raum auswählen und anschließend auf die gewünschte Einfügeposition tippen. Mit **Reihenfolge speichern** gilt die Reihenfolge dauerhaft. Über **Abbrechen** bleiben die bisherigen Positionen erhalten.
 
 ## Leuchten pro Bewegungsmelder und Taste zuweisen (v0.14.0)
 
