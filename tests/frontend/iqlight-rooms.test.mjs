@@ -870,8 +870,8 @@ test("Raumkarte zeigt Global oder Eigene je Regel des aktiven Modus", () => {
   const card = (active) => renderRoomsTab({
     _state: { rooms: [room], profiles, active_profile_id: active, room_status: {}, enabled: true }, _catalog: {},
   });
-  assert.match(card("normal"), />Global \/ Global \/ Global \/ Global</);
-  assert.match(card("besuch"), />Global \/ Global \/ <b>Eigene<\/b> \/ Global</);
+  assert.match(card("normal"), />Global \| Global \| Global \| Global</);
+  assert.match(card("besuch"), />Global \| Global \| <b>Eigene<\/b> \| Global</);
   assert.match(card("besuch"), /Modus „Besuch“ · Bewegungsmelder: Global · Helligkeit: Global · Lichtschalter: Eigene · Fenster: Global/);
 });
 

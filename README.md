@@ -92,7 +92,7 @@ Der Nachlauf der Deckenleuchte lässt die Nischen an. Ein Tastendruck pausiert d
 - Unter **Modi** siehst du den aktiven Modus und den Status der externen Automatik. Die Suche filtert nach Name und Beschreibung.
 - **Aktivieren** wendet einen Modus direkt an. Über das **Dreipunktmenü** einer Karte kannst du den Modus bearbeiten, duplizieren oder eigene Modi löschen.
 - Unter **Räume** öffnet **Modus-Regeln** die Regeln des Raums. Zum Bearbeiten oder Löschen des Raums öffnest du das Dreipunktmenü.
-- Auf jeder Raumkarte steht, welche Regeln im aktiven Modus gelten, z. B. **Global / Global / Eigene / Global**, in der Reihenfolge Bewegungsmelder, Helligkeit, Lichtschalter, Fenster. Ein Strich heißt: Diese Regel gibt es im Raum nicht.
+- Auf jeder Raumkarte steht, welche Regeln im aktiven Modus gelten, z. B. **Global | Global | Eigene | Global**, in der Reihenfolge Bewegungsmelder, Helligkeit, Lichtschalter, Fenster. Ein Strich heißt: Diese Regel gibt es im Raum nicht.
 - Der **Hauptschalter** bleibt beim Scrollen oben rechts erreichbar. Ist er aus, kannst du über **Raumschalter** einzelne Räume freigeben.
 - Auf schmalen Bildschirmen heißen die Tabs für Kombi-Leuchten, Live-Snapshot und Einstellungen **Kombi**, **Snapshot** und **System**.
 

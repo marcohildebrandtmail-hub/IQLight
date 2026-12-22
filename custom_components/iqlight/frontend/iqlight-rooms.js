@@ -1,4 +1,4 @@
-/* IQLight 0.30.1 · rooms tab and per-mode room rules · zero dependencies */
+/* IQLight 0.30.2 · rooms tab and per-mode room rules · zero dependencies */
 import {
   LIGHT_KIND_META,
   brightnessToPercent,
@@ -8,8 +8,8 @@ import {
   itemSwatchColor,
   percentToBrightness,
   roomKindMeta,
-} from "./iqlight-utils.js?v=0.30.1";
-import { formatCalibrationBadge } from "./iqlight-combined.js?v=0.30.1";
+} from "./iqlight-utils.js?v=0.30.2";
+import { formatCalibrationBadge } from "./iqlight-combined.js?v=0.30.2";
 
 const ROOM_CAL_KELVINS = [2700, 3500, 4000, 5000, 6500];
 
@@ -316,14 +316,14 @@ export function roomRuleSources(profile, room, cat) {
   }));
 }
 
-/** One line for the room card, e.g. "Global / Eigene / Global / –". */
+/** One line for the room card, e.g. "Global | Eigene | Global | –". */
 export function renderRoomRuleSources(profile, room, cat) {
   const sources = profile ? roomRuleSources(profile, room, cat) : [];
   if (!sources.some((r) => r.source)) return "";
   const title = `Modus „${profile.name}“ · ${sources.map((r) => `${r.label}: ${r.source || "nicht vorhanden"}`).join(" · ")}`;
   return `<div class="item-meta room-rule-sources" title="${escapeHtml(title)}">${sources
     .map((r) => (r.source === "Eigene" ? "<b>Eigene</b>" : r.source || "–"))
-    .join(" / ")}</div>`;
+    .join(" | ")}</div>`;
 }
 
 /** Merge mode defaults and per-room behavior independently per category. */
