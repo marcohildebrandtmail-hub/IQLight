@@ -385,6 +385,27 @@ export function roomsWithOwnActivate(profile, rooms) {
   });
 }
 
+/** What the mode's global default does to the lights, for the mode card; "" = nothing.
+ *  Counts the rooms it really reaches: rooms with their own start light may differ, and with
+ *  the master switch off only rooms with their room switch on take part. */
+export function globalStartText(profile, state) {
+  const action = profile?.room_defaults?.activate_action;
+  if (action !== "off" && action !== "light") return "";
+  const lit = (state?.rooms || []).filter((room) => (room.lights || []).length);
+  const on = new Set(state?.settings?.enabled_rooms || []);
+  const partial = state?.enabled === false && lit.some((room) => on.has(room.id));
+  const reached = lit.filter(
+    (room) =>
+      (!partial || on.has(room.id)) &&
+      effectiveActivate(profile.room_defaults, (profile.rooms || {})[room.id]).action === action
+  );
+  const verb = action === "off" ? "aus" : "an";
+  const values = action === "light" ? ` (${profile.room_defaults.activate_brightness_pct ?? 100} %)` : "";
+  return reached.length === lit.length
+    ? `Alle Lichter ${verb}${values}`
+    : `Licht ${verb} in ${reached.length} von ${lit.length} Räumen${values}`;
+}
+
 /** Merge mode defaults and per-room behavior independently per category. */
 export function effectiveRoomBehavior(defaults, rs) {
   const d = { ...DEFAULT_BEHAVIOR, ...(defaults || {}) };
