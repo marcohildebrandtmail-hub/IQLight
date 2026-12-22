@@ -256,6 +256,7 @@ class TestEngineAndSnapshot(unittest.TestCase):
                     "2026-12-19",
                     {"event_types": ["initial_press", "short_release"]},
                 ),
+                FakeState("scene.iqlight_naturliches_licht_kuche", "2026-12-19"),
                 FakeState("scene.kueche_abend", "2026-12-19", {"group_name": "Küche"}),
             ]
         )
@@ -268,6 +269,7 @@ class TestEngineAndSnapshot(unittest.TestCase):
             "light.ha_grp": _RegEntry("kueche", platform="group"),
             "select.wled_strip_voreinstellung": _RegEntry("kueche", platform="wled"),
             "binary_sensor.fensterkontakt_alle": _RegEntry("kueche", platform="zwave_js"),
+            "scene.iqlight_naturliches_licht_kuche": _RegEntry(None, platform="iqlight"),
         }
         hass._ent_reg = types.SimpleNamespace(async_get=lambda k: reg.get(k))
 
@@ -290,6 +292,8 @@ class TestEngineAndSnapshot(unittest.TestCase):
         btn_map = {b["entity_id"]: b for b in cat["buttons"]}
         self.assertTrue(btn_map["event.backup_auto"].get("secondary"))
         self.assertFalse(btn_map["event.hue_wall_switch_1"].get("secondary"))
+        # Our own scenes are not offered inside IQLight.
+        self.assertEqual([s["entity_id"] for s in cat["scenes"]], ["scene.kueche_abend"])
         self.assertEqual(cat["scenes"][0]["group_name"], "Küche")
         windows = {w["entity_id"]: w for w in cat["windows"]}
         self.assertEqual(windows["binary_sensor.fensterkontakt_alle"]["platform"], "zwave_js")

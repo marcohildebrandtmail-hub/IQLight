@@ -100,6 +100,14 @@ test("a variant that switches off at once shows no odd fraction of a minute", ()
   assert.doesNotMatch(html, /0\.01/);
 });
 
+test("light called by the scene „Natürliches Licht“ is named as such", () => {
+  const state = structuredClone(STATE);
+  Object.assign(state.room_status.kueche.groups[0], { source: "scene", off_at: null });
+  const html = renderOverviewTab({ _state: state, _hass: HASS, _catalog: {} });
+  assert.match(html, /Szene „Natürliches Licht“/);
+  assert.doesNotMatch(html, /Von außen eingeschaltet/);
+});
+
 test("light totals count every light once, also when it is in two rooms", () => {
   assert.deepEqual(lightTotals(STATE), { on: 1, total: 2 });
   const st = structuredClone(STATE);

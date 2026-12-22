@@ -1,6 +1,6 @@
-/* IQLight 0.29.0 · Tagesverlauf (day plan) tab · zero dependencies */
-import { escapeHtml } from "./iqlight-utils.js?v=0.29.0";
-import { DEFAULT_BEHAVIOR, effectiveRoomBehavior } from "./iqlight-rooms.js?v=0.29.0";
+/* IQLight 0.30.0 · Tagesverlauf (day plan) tab · zero dependencies */
+import { escapeHtml } from "./iqlight-utils.js?v=0.30.0";
+import { DEFAULT_BEHAVIOR, effectiveRoomBehavior } from "./iqlight-rooms.js?v=0.30.0";
 
 export const START_TYPES = [
   ["time", "Uhrzeit"],
@@ -79,6 +79,7 @@ export function renderDaylightTab(panel) {
     .sort();
   const dirty = Boolean(panel._dlDirty);
   const activeName = status?.phase_name || "–";
+  const sceneRoom = rooms.find((r) => r.id === testRoom && (r.lights || []).length) || rooms.find((r) => (r.lights || []).length);
 
   const phaseRow = (ph, idx) => {
     const id = escapeHtml(ph.id);
@@ -175,6 +176,11 @@ export function renderDaylightTab(panel) {
       <div class="notice">
         IQLight führt Helligkeit und Farbtemperatur über den Tag selbst, für jede Lampe mit Kelvin (Hue, Kombi-Leuchten, WLED, Dimmer).
         Einschalten je Modus und Raum unter <b>Bei Bewegung → Tagesverlauf</b> (auch in den Globalen Vorgaben).
+        ${
+          sceneRoom
+            ? `<div style="margin-top:6px;">In Automatisierungen: Aktion <b>Szene aktivieren</b> und die Szene des Raums wählen, z. B. <b>Natürliches Licht ${escapeHtml(sceneRoom.name)}</b>. Das Licht folgt dann dem Tagesverlauf, bis es jemand ausschaltet oder anders einstellt.</div>`
+            : ""
+        }
       </div>
       <div class="sub-card">
         <div class="sub-card-title">
@@ -204,7 +210,7 @@ export function renderDaylightTab(panel) {
       </div>
 
       <div class="sub-card">
-        <label class="check-row"><input type="checkbox" id="dl-follow" ${plan.follow !== false ? "checked" : ""} /> Brennende Lichter dem Tagesverlauf nachführen (nur per Bewegung eingeschaltete)</label>
+        <label class="check-row"><input type="checkbox" id="dl-follow" ${plan.follow !== false ? "checked" : ""} /> Brennende Lichter dem Tagesverlauf nachführen (per Bewegung oder Szene „Natürliches Licht“ eingeschaltete)</label>
         <label class="field" style="max-width:260px;margin-top:8px;">Nachführen alle … Minuten
           <input type="number" id="dl-follow-min" min="1" max="60" step="1" value="${plan.follow_minutes ?? 5}" />
         </label>

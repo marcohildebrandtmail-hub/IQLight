@@ -16,7 +16,7 @@ from .combined_lights import (
     detect_combined_candidates,
     uncalibrate_profile_item,
 )
-from .const import MAX_UNDO_ITEMS
+from .const import DOMAIN, MAX_UNDO_ITEMS
 from .device_triggers import async_discover_device_triggers
 from .models import ProfileItem, entity_domain
 from .wled_devices import WLED_DEVICE_PREFIX, device_light, device_preset
@@ -425,6 +425,8 @@ def build_catalog(
                 light_entry["combined_backing"] = True
             lights.append(light_entry)
         elif dom == "scene":
+            if platform == DOMAIN:
+                continue  # our own „Natürliches Licht“: in IQLight that is the Tagesverlauf
             scenes.append(
                 {
                     "entity_id": eid,

@@ -1,10 +1,11 @@
-/* IQLight 0.29.0 · live overview tab (rooms with lights on, running timers) */
-import { brightnessToPercent, escapeHtml, formatOffDelay, formatTimestamp } from "./iqlight-utils.js?v=0.29.0";
+/* IQLight 0.30.0 · live overview tab (rooms with lights on, running timers) */
+import { brightnessToPercent, escapeHtml, formatOffDelay, formatTimestamp } from "./iqlight-utils.js?v=0.30.0";
 
 const SOURCE = {
   motion: { label: "Per Bewegungsmelder an", icon: "mdi:motion-sensor" },
   switch: { label: "Per Lichtschalter an", icon: "mdi:light-switch" },
   mode: { label: "Licht vom Modus", icon: "mdi:palette-outline" },
+  scene: { label: "Szene „Natürliches Licht“", icon: "mdi:weather-sunset" },
   other: { label: "Von außen eingeschaltet", icon: "mdi:lightbulb-outline" },
   automation: { label: "Automatisierung aktiv", icon: "mdi:robot" },
 };

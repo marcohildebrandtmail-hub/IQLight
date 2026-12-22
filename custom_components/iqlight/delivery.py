@@ -185,6 +185,10 @@ class SmartDelivery:
             return item
         return calibrate_profile_item(item, cal)
 
+    def calibrated(self, item: ProfileItem) -> ProfileItem:
+        """The values that are really sent to the light for `item`."""
+        return self._apply_calibration(item)
+
     def _emit_note(self, scope: str, text: str) -> None:
         _LOGGER.debug("IQLight SmartDelivery [%s]: %s", scope, text)
         if (action := current_action()) is not None:

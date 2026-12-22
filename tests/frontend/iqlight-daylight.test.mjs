@@ -97,6 +97,10 @@ test("Tagesverlauf tab renders schedule, active phase and helpers", async () => 
   assert.match(html, /Räume mit Tagesverlauf im aktiven Modus: HWR/);
   assert.match(html, /data-dlp-test="abend"/);
   assert.match(html, /id="btn-dl-save" disabled/);
+  // Without lights a room has no scene, so nothing is promised.
+  assert.doesNotMatch(html, /Szene aktivieren/);
+  panel._state.rooms = [{ id: "hwr", name: "HWR" }, { id: "bad", name: "Bad <1>", lights: ["light.bad"] }];
+  assert.match(renderDaylightTab(panel), /Szene aktivieren.*Natürliches Licht Bad &lt;1&gt;/);
 });
 
 test("planPhaseValues follows the sun for sun phases", async () => {
