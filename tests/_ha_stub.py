@@ -11,6 +11,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+import yaml
+
 PKG_ROOT = Path(__file__).resolve().parent.parent / "custom_components" / "iqlight"
 
 
@@ -76,6 +78,14 @@ def install_ha_stubs() -> None:
     util.dt.now = datetime.now
     util.color = types.ModuleType("homeassistant.util.color")
     util.color.color_temperature_to_rgb = _color_temperature_to_rgb
+    util.yaml = types.ModuleType("homeassistant.util.yaml")
+    util.yaml.load_yaml_dict = lambda path: yaml.safe_load(Path(path).read_text(encoding="utf-8"))
+    const = types.ModuleType("homeassistant.const")
+    const.EVENT_SERVICE_REGISTERED = "service_registered"
+    service = types.ModuleType("homeassistant.helpers.service")
+    service.async_set_service_schema = lambda hass, domain, name, schema: (
+        hass.service_schemas.__setitem__((domain, name), schema)
+    )
 
     class _FakeRegistry:
         def __init__(self, items: dict[str, Any] | None = None) -> None:
@@ -113,6 +123,9 @@ def install_ha_stubs() -> None:
     sys.modules["homeassistant.util"] = util
     sys.modules["homeassistant.util.dt"] = util.dt
     sys.modules["homeassistant.util.color"] = util.color
+    sys.modules["homeassistant.util.yaml"] = util.yaml
+    sys.modules["homeassistant.const"] = const
+    sys.modules["homeassistant.helpers.service"] = service
 
 
 def load_submodule(name: str) -> types.ModuleType:

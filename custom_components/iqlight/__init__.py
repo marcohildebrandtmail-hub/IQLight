@@ -17,6 +17,7 @@ from homeassistant.helpers.service import async_register_admin_service
 
 from .const import DOMAIN, NAME, PANEL_WEBCOMPONENT, PLATFORMS, VERSION
 from .runtime import IQLightRuntime
+from .service_fields import async_setup_service_fields, id_from_input
 from .websocket_api import get_runtime, register
 
 _LOGGER = logging.getLogger(__name__)
@@ -120,6 +121,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             )
             data["services_registered"] = True
 
+        entry.async_on_unload(
+            await async_setup_service_fields(hass, lambda: instance.config, instance.subscribe)
+        )
+
         if DOMAIN in hass.data.get(frontend.DATA_PANELS, {}):
             raise HomeAssistantError("Der Seitenpanel-Pfad /iqlight ist bereits belegt")
 
@@ -164,8 +169,9 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
 async def _svc_activate_profile(hass: HomeAssistant, call: ServiceCall) -> None:
     try:
-        await get_runtime(hass).activate_profile(
-            call.data["profile_id"],
+        runtime = get_runtime(hass)
+        await runtime.activate_profile(
+            id_from_input(runtime.config.profiles, call.data["profile_id"]),
             transition=call.data.get("transition"),
         )
     except ValueError as err:
@@ -204,13 +210,16 @@ async def _svc_restore_previous(hass: HomeAssistant, call: ServiceCall) -> None:
 
 async def _svc_pause_room(hass: HomeAssistant, call: ServiceCall) -> None:
     try:
-        await get_runtime(hass).pause_room(call.data["room_id"], call.data.get("minutes", 30.0))
+        runtime = get_runtime(hass)
+        room_id = id_from_input(runtime.config.rooms, call.data["room_id"])
+        await runtime.pause_room(room_id, call.data.get("minutes", 30.0))
     except ValueError as err:
         raise ServiceValidationError(str(err)) from err
 
 
 async def _svc_resume_room(hass: HomeAssistant, call: ServiceCall) -> None:
     try:
-        await get_runtime(hass).resume_room(call.data["room_id"])
+        runtime = get_runtime(hass)
+        await runtime.resume_room(id_from_input(runtime.config.rooms, call.data["room_id"]))
     except ValueError as err:
         raise ServiceValidationError(str(err)) from err

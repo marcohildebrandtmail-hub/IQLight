@@ -4,6 +4,12 @@ Lokale Home-Assistant-Integration für **Lichtprofile, Live-Snapshots und Automa
 
 > **Wichtig:** IQLight greift nach der Installation **nicht** in bestehende Home-Assistant-Automatisierungen ein. Alles läuft vollständig lokal und opt-in.
 
+## Modus in Automatisierungen auswählen (v0.35.0)
+
+Die Aktion **„IQLight: Modus aktivieren“** (bisher „Profil aktivieren“) zeigt im Automatisierungs-Editor jetzt ein **Dropdown mit allen Modi** statt eines Textfelds für die ID. Neue, umbenannte und gelöschte Modi erscheinen dort von allein. Bei **„Bewegungsmelder im Raum pausieren / fortsetzen“** wählst du genauso den Raum aus.
+
+In YAML gehen ID und Name, Groß-/Kleinschreibung und Leerzeichen spielen dabei keine Rolle. Die Auswahl im Dropdown speichert die ID und bleibt deshalb auch nach dem Umbenennen richtig; bei einem von Hand eingetragenen Namen musst du ihn dann anpassen.
+
 ## Modi sortieren (v0.34.0)
 
 Unter **Modi** lassen sich die Karten jetzt wie bei den Räumen sortieren: das **Symbol** eines Modus anfassen, an die neue Stelle ziehen und loslassen. Die Reihenfolge wird sofort gespeichert und gilt überall, wo IQLight Modi auflistet, auch auf der Dashboard-Karte und in der Auswahl-Entität. Neue und duplizierte Modi stehen am Ende.
@@ -262,8 +268,8 @@ title: Lichtprofile
 
 ## Dienste
 
-- `iqlight.activate_profile` – Modus aktivieren
-- `iqlight.pause_room` / `iqlight.resume_room` – Bewegungsmelder eines Raums pausieren / fortsetzen
+- `iqlight.activate_profile` – Modus aktivieren (`profile_id`: ID oder Name)
+- `iqlight.pause_room` / `iqlight.resume_room` – Bewegungsmelder eines Raums pausieren / fortsetzen (`room_id`: ID oder Name)
 - `iqlight.reset_normal`, `iqlight.restore_previous`, `iqlight.capture_profile`
 
 ## Umstieg von bestehenden Automationen
