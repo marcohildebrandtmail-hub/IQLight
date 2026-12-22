@@ -234,6 +234,15 @@ class IQLightRuntime:
         self.publish()
         return self.room_switch_on(room_id)
 
+    async def switch_all_lights(self, on: bool) -> ExecutionResult:
+        """Licht-Hauptschalter: switch the lights of all rooms, whatever the mode says."""
+        async with self._apply_lock:
+            # A repeat pass of the last mode change would switch its lights again.
+            self._cancel_repeat()
+            result = await self.rooms.async_switch_all(on)
+        self.publish()
+        return result
+
     def _log_room(self, room: Room, source: str, text: str) -> None:
         """Log something that switches no light itself but explains later behaviour."""
         with self.log.action(
