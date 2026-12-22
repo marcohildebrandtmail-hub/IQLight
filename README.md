@@ -4,6 +4,19 @@ Lokale Home-Assistant-Integration für **Lichtprofile, Live-Snapshots und Automa
 
 > **Wichtig:** IQLight greift nach der Installation **nicht** in bestehende Home-Assistant-Automatisierungen ein. Alles läuft vollständig lokal und opt-in.
 
+## Vorwärmen und „Strom aus“ für Vorschalt-Schalter (v0.32.0)
+
+Manche LED-Controller hängen hinter einer geschalteten Steckdose und brauchen nach dem Einschalten 6–11 Sekunden. Unter **Räume → ⋯ → Bearbeiten → Vorschalt-Schalter** hat jetzt jeder Schalter eigene Regeln:
+
+- **Vorwärmen bei Bewegung in:** Bewegung in anderen Räumen oder an einzelnen Meldern schaltet nur den Strom ein, kein Licht. Wer dann den Raum betritt, hat sofort Licht. Controller, die mit Strom von selbst leuchten, schaltet IQLight dabei wieder aus.
+- **Nicht vorwärmen, wenn:** Bedingungen (Zustand einer Entität, z. B. Alarm `armed_night`) und ein Zeitfenster. Ist beides eingetragen, muss beides zutreffen. Bewegung oder ein Taster im Raum selbst schalten den Strom immer ein.
+- **Strom aus nach X Minuten ohne Licht im Raum:** Die Zeit beginnt von vorn, wenn jemand vorwärmt, und läuft nicht ab, solange ein Melder zum Vorwärmen noch Bewegung meldet. Versorgt ein Schalter mehrere Räume, bleibt er an, bis alle dunkel sind. Leer = bleibt an, wie bisher.
+- Die Regeln gelten in jedem Modus, aber nur, solange IQLight den Raum steuert (Haupt- oder Raumschalter AN). Die Raumkarte zeigt „Strom an bis …“, das Protokoll nennt den Auslöser „Vorschalt-Strom“.
+
+**Licht nachholen:** „Warte auf X Geräte“ liefert das Licht nach, sobald eine Lampe erreichbar wird. Neu gilt das auch, wenn Home Assistant nach dem Einschalten noch den alten Zustand der Lampe zeigt, wenn der Strom kurz vorher schon anging und für einzelne Lampen einer Lichtgruppe. IQLight prüft dafür bis zu 15 Sekunden nach.
+
+**Taster „Hell / zurück auf normal“:** Der erste Druck schaltet hell, der zweite holt das normale Licht zurück (Tagesverlauf, Szene oder Modus-Licht), statt auszuschalten. Danach sind die Bewegungsmelder wieder zuständig und schalten das Licht nach der eingestellten Zeit aus.
+
 ## Sofort-Zustandsvarianten (v0.31.0)
 
 In den **Zustandsvarianten** eines Raums gibt es jetzt die Option **Sofort bei Zustandswechsel umschalten** (`apply_immediately`). Damit reagiert IQLight auch ohne neue Bewegung direkt auf den Zustandswechsel der Bedingung:
@@ -35,7 +48,7 @@ data:
 Oben im Banner schaltet **Alle Leuchten** auf jedem Reiter das Licht im ganzen Haus. Darunter steht, wie viele Leuchten gerade an sind.
 
 - Ist irgendwo Licht an, schaltet ein Tipp **alles aus**. Ist alles aus, schaltet er **alles an**: in Räumen mit Tagesverlauf mit der Helligkeit und Farbtemperatur von jetzt, sonst mit dem letzten Wert der Lampe.
-- Geschaltet werden alle Leuchten, die einem IQLight-Raum zugeordnet sind, auch bei Hauptschalter AUS. Vorschalt-Schalter bleiben an.
+- Geschaltet werden alle Leuchten, die einem IQLight-Raum zugeordnet sind, auch bei Hauptschalter AUS. Vorschalt-Schalter schaltet er nicht mit aus.
 - Bewegungsmelder bleiben aktiv: Nach „alles aus“ geht das Licht bei der nächsten Bewegung wieder an. Nach „alles an“ bleibt es wie nach einem Lichtschalter-Druck an, bis es jemand ausschaltet.
 - Der Schalter oben rechts in der Kopfzeile ist weiterhin der **Hauptschalter** für IQLight selbst.
 
@@ -124,7 +137,7 @@ Statt starrer `delay`-Timer schaltet IQLight **event-gesteuert**:
 
 ### Vorschalt-Schalter (Strom vor Licht)
 
-Viele Lampen oder LED-Controller hängen hinter einem Relais oder einer schaltbaren Steckdose (z. B. `switch.pergola`). Dafür gibt es im Raum-Editor den eigenen Slot **Vorschalt-Schalter**: Sie werden beim Einschalten von Licht, Szene oder Modus automatisch **vorher** eingeschaltet, bleiben aber bei „Licht aus“ (Bewegungsende, Schalter-Aus, Fenster oder Modus „Aus“) immer **an**.
+Viele Lampen oder LED-Controller hängen hinter einem Relais oder einer schaltbaren Steckdose (z. B. `switch.pergola`). Dafür gibt es im Raum-Editor den eigenen Slot **Vorschalt-Schalter**: Sie werden beim Einschalten von Licht, Szene oder Modus automatisch **vorher** eingeschaltet, bleiben aber bei „Licht aus“ (Bewegungsende, Schalter-Aus, Fenster oder Modus „Aus“) **an**. Mit **Strom aus nach X Minuten ohne Licht im Raum** gehen sie später von selbst aus, mit **Vorwärmen** schon vorher an (siehe oben, v0.32.0).
 
 ### Bei Bewegung → Bei keiner Bewegung (z. B. Szene A → Szene B)
 
@@ -165,7 +178,7 @@ Alle Modi sind frei bearbeitbar, eigene Modi kommen über **„Neuer Modus“** 
 Im Tab **Räume** bekommt jeder Raum einen eigenen farbig markierten Kasten mit:
 
 - **Lichtern & Presets** (Hue-Gruppen, Hue-Einzellampen, WLED inkl. Presets, Shelly, Matter, andere Lampen) – mit Live-Suche, Bereichs- und Geräte-Typ-Filtern
-- **Vorschalt-Schaltern** (Strom-Relais/Steckdosen vor Lampen oder LED-Controllern – werden beim Einschalten aktiviert, beim Ausschalten aber nicht abgeschaltet)
+- **Vorschalt-Schaltern** (Strom-Relais/Steckdosen vor Lampen oder LED-Controllern – gehen vor dem Licht an und bleiben an, wenn kein „Strom aus nach“ eingestellt ist)
 - **Lichtschaltern / Tastern** (Hue-Dimmer-`event`-Entitäten, Shelly-Inputs, Homematic, Zigbee2MQTT-`*_action`-Sensoren, Taster …)
 - **Bewegungsmeldern** (auch Gruppen ohne `device_class`), **Fenstern / Türen** und optional einem **Helligkeitssensor**
 

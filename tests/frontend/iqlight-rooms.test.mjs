@@ -14,6 +14,10 @@ import {
   hasActiveWindowOverride,
   mergeRoomRules,
   parseDeviceTriggerInput,
+  powerRuleError,
+  powerRuleSummary,
+  renderPowerRule,
+  renderPowerStatus,
   renderGlobalDefaultsForm,
   roomLuxSensors,
   kelvinLabel,
@@ -890,4 +894,119 @@ test("Raumkarte: Regeln, die es im Raum nicht gibt, stehen als Strich", () => {
   assert.deepEqual(sources(legacy, { switches: ["event.t"], windows: ["binary_sensor.f"] }), [null, null, "Eigene", "Eigene"]);
   assert.equal(renderRoomRuleSources(normal, { id: "r", lights: ["light.a"] }, {}), "");
   assert.equal(renderRoomRuleSources(undefined, { id: "r", switches: ["event.t"] }, {}), "");
+});
+
+/* ---------------------------------------------------------- Vorschalt-Schalter */
+
+const powerCat = {
+  switches: [{ entity_id: "switch.spiegel", name: "Badspiegel Strom" }],
+  motion: [
+    { entity_id: "binary_sensor.bett", name: "Bett" },
+    { entity_id: "binary_sensor.flur", name: "Flur" },
+  ],
+  condition_entities: [
+    { entity_id: "alarm_control_panel.iqalarm", name: "IQAlarm", state: "disarmed" },
+    { entity_id: "input_boolean.gaeste", name: "Gäste", state: "off" },
+  ],
+};
+
+function powerSetup(rule) {
+  const bad = {
+    id: "bad",
+    name: "Elternbad",
+    lights: ["light.spiegel"],
+    motion_sensors: ["binary_sensor.bad"],
+    power_switches: ["switch.spiegel"],
+    ...(rule ? { power_rules: { "switch.spiegel": rule } } : {}),
+  };
+  const rooms = [
+    bad,
+    { id: "schlaf", name: "Schlafzimmer", motion_sensors: ["binary_sensor.bett"] },
+    { id: "keller", name: "Keller", motion_sensors: [], power_switches: ["switch.spiegel"] },
+    { id: "auto", name: "Automatisierungen", automation_room: true, motion_sensors: ["binary_sensor.flur"] },
+  ];
+  return { bad, rooms, panel: { _state: { rooms, profiles: [] }, _catalog: powerCat } };
+}
+
+test("Vorschalt-Schalter ohne Regel: Räume und Melder zur Auswahl, bleibt an", () => {
+  const { bad, panel } = powerSetup();
+  const html = renderPowerRule(panel, bad, "switch.spiegel", powerCat);
+  assert.match(html, /kein Vorwärmen · bleibt an/);
+  assert.match(html, /data-pw-room="switch.spiegel\|schlaf" aria-pressed="false"/);
+  assert.doesNotMatch(html, /switch.spiegel\|(bad|keller|auto)"/);
+  assert.match(html, /data-pw-search="switch.spiegel\|sensor"/);
+  assert.match(html, /disabled type="button" class="btn btn-primary" data-pw-add="switch.spiegel\|sensor"/);
+  assert.doesNotMatch(html, /Nicht vorwärmen, wenn/);
+  assert.match(html, /Versorgt auch „Keller“/);
+});
+
+test("Vorschalt-Schalter mit Regel: Vorwärmen, Sperre und Strom aus", () => {
+  const { bad, rooms, panel } = powerSetup({
+    warm_rooms: ["schlaf", "geloescht"],
+    warm_sensors: ["binary_sensor.flur"],
+    block_conditions: [{ entity_id: "alarm_control_panel.iqalarm", state: "armed_night" }],
+    block_from: "00:00",
+    block_to: "05:00",
+    off_minutes: 15,
+  });
+  const rule = bad.power_rules["switch.spiegel"];
+  assert.equal(
+    powerRuleSummary(rule, rooms, powerCat),
+    "Vorwärmen: Schlafzimmer, Flur · aus nach 15 min"
+  );
+  const html = renderPowerRule(panel, bad, "switch.spiegel", powerCat);
+  assert.match(html, /data-pw-room="switch.spiegel\|schlaf" aria-pressed="true"/);
+  assert.match(html, /data-pw-sensor-rm="switch.spiegel\|binary_sensor.flur"/);
+  assert.match(html, /Nicht vorwärmen, wenn/);
+  assert.match(html, /value="armed_night" data-pw-cond="switch.spiegel\|0"/);
+  assert.match(html, /gerade: disarmed/);
+  assert.match(html, /value="15" data-pw="switch.spiegel\|off_minutes"/);
+  // Chosen entries are not offered again; one condition needs no ODER / UND.
+  assert.doesNotMatch(html, /<option value="binary_sensor.flur">/);
+  assert.doesNotMatch(html, /<option value="alarm_control_panel.iqalarm">/);
+  assert.match(html, /<option value="input_boolean.gaeste">/);
+  assert.doesNotMatch(html, /block_match/);
+  rule.block_conditions.push({ entity_id: "input_boolean.gaeste", state: "on" });
+  assert.match(renderPowerRule(panel, bad, "switch.spiegel", powerCat), /data-pw="switch.spiegel\|block_match"/);
+});
+
+test("Vorschalt-Regeln werden vor dem Speichern geprüft", () => {
+  assert.equal(powerRuleError(powerSetup().bad, powerCat), "");
+  assert.equal(powerRuleError(powerSetup({ block_from: "00:00", block_to: "05:00" }).bad, powerCat), "");
+  assert.match(powerRuleError(powerSetup({ block_from: "00:00" }).bad, powerCat), /Badspiegel Strom: .*Beginn und Ende/);
+  assert.match(
+    powerRuleError(powerSetup({ block_conditions: [{ entity_id: "input_boolean.gaeste", state: "" }] }).bad, powerCat),
+    /einen Zustand/
+  );
+});
+
+test("Raumkarte zeigt den Vorschalt-Strom nur für Schalter mit Regel", () => {
+  const off_at = new Date(2026, 11, 22, 10, 35).getTime() / 1000;
+  const power = [{ entity_id: "switch.spiegel", on: true, off_at }];
+  assert.equal(renderPowerStatus(powerSetup().bad, { power }, powerCat), "");
+  const { bad } = powerSetup({ off_minutes: 15 });
+  assert.equal(renderPowerStatus(bad, {}, powerCat), "");
+  assert.match(renderPowerStatus(bad, { power }, powerCat), /Strom an bis 10:35/);
+  assert.match(renderPowerStatus(bad, { power: [{ ...power[0], on: false, off_at: null }] }, powerCat), /Strom aus</);
+});
+
+test("Taster „Hell / zurück auf normal“ hat eigene Helligkeit und steht je Taste zur Wahl", () => {
+  const defaults = { motion_enabled: true, switch_action: "bright_normal", switch_brightness_pct: 90 };
+  const form = renderGlobalDefaultsForm({ ...emptyRoomSettings().behavior, ...defaults }, powerCat);
+  assert.match(form, /value="bright_normal" selected/);
+  assert.match(form, /data-rb="default\|switch_brightness_pct"/);
+  assert.match(behaviorSummary(defaults), /Schalter: Hell \/ zurück auf normal/);
+  const room = { id: "bad", name: "Bad", lights: ["light.spiegel"], switches: ["event.a", "event.b"] };
+  const html = renderSingleRoomModeBody(
+    {
+      id: "normal",
+      room_defaults: {},
+      rooms: { bad: { use_defaults: false, use_global_switch: false, switch_overrides: { "event.a": { enabled: true, action: "bright_normal" } } } },
+    },
+    room,
+    { ...powerCat, lights: [{ entity_id: "light.spiegel", name: "Spiegel", supported_color_modes: ["color_temp"] }] },
+    new Set(["switch:bad:open"])
+  );
+  assert.match(html, /<option value="bright_normal" selected>Hell \/ zurück auf normal<\/option>/);
+  assert.match(html, /data-mrsw="bad\|event.a\|brightness_pct"/);
 });

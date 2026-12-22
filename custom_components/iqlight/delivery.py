@@ -19,7 +19,7 @@ import asyncio
 import logging
 import time
 from collections.abc import Callable, Coroutine
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 from homeassistant.core import HomeAssistant
@@ -41,6 +41,13 @@ PENDING_TTL_SECONDS = 60.0
 WAKE_DELAYS_SECONDS = (4.0, 10.0)
 VERIFY_DELAYS_SECONDS = (1.5, 3.5)
 SCENE_POWER_VERIFY_DELAY = 2.5
+# LED controllers behind a Vorschalt-Schalter take up to 11 s to react after power-on.
+# HA may show them with their old state meanwhile, so commands get lost unnoticed: keep
+# checking them until they surely run.
+POWER_BOOT_SECONDS = 15.0
+BOOT_VERIFY_DELAY = 3.0
+# HA may still report a switch as "on" for this long after it was switched off.
+POWER_CUT_SECONDS = 5.0
 BRIGHTNESS_TOLERANCE = 8
 KELVIN_TOLERANCE = 150
 
@@ -119,10 +126,12 @@ class _ScopeDelivery:
     generation: int
     started_at: float
     transition: float = 1.0
-    power_switched_on: bool = False
     pending_items: dict[str, ProfileItem] = field(default_factory=dict)
     verify_items: dict[str, tuple[ProfileItem, int]] = field(default_factory=dict)
     pending_scene: str | None = None
+    # Scene to repeat if no light reacts to it, because its lamps were still booting.
+    scene_check: str | None = None
+    boot_until: float = 0.0  # lamps behind a fresh power-on may start up until then
     scene_watch: set[str] = field(default_factory=set)
     timers: list[Callable[[], None]] = field(default_factory=list)
     unsub: Callable[[], None] | None = None
@@ -136,7 +145,7 @@ class _ScopeDelivery:
         return bool(self.pending_items or (self.pending_scene and self.scene_watch))
 
     def has_work(self) -> bool:
-        return self.has_pending() or bool(self.verify_items)
+        return self.has_pending() or bool(self.verify_items or self.scene_check)
 
 
 class SmartDelivery:
@@ -164,6 +173,10 @@ class SmartDelivery:
             self._note_listeners.append(on_note)
         self._scopes: dict[str, _ScopeDelivery] = {}
         self._gen = 0
+        # When a power switch went on / off, and when a waited-on lamp came online.
+        self._powered_at: dict[str, float] = {}
+        self._cut_at: dict[str, float] = {}
+        self._online_at: dict[str, float] = {}
 
     def add_note_listener(self, listener: NoteListener) -> None:
         if listener not in self._note_listeners:
@@ -303,7 +316,9 @@ class SmartDelivery:
             return
         # A pending scene cannot be replayed for just the remaining lights.
         sc.pending_scene = None
+        sc.scene_check = None
         sc.scene_watch.clear()
+        entities = [*entities, *(m for eid in entities for m in self._members(eid))]
         for eid in entities:
             sc.pending_items.pop(eid, None)
             sc.verify_items.pop(eid, None)
@@ -342,21 +357,87 @@ class SmartDelivery:
         *,
         skip: set[str] | None = None,
     ) -> tuple[int, list[str], bool]:
-        """Immediately turn ON upstream power switches without sleeping."""
+        """Immediately turn ON upstream power switches without sleeping.
+
+        The last value tells whether the lamps behind them may still be booting, also
+        when the power came on a moment ago already (Vorwärmen, by hand).
+        """
+        switches = [eid for eid in power_switches if not skip or eid not in skip]
         off_switches = [
             eid
-            for eid in power_switches
-            if (not skip or eid not in skip)
-            and str(getattr(self.hass.states.get(eid), "state", "")) != "on"
+            for eid in switches
+            if not self._is_on(eid) or self._recent(self._cut_at, eid, POWER_CUT_SECONDS)
         ]
         if not off_switches:
-            return 0, [], False
+            return 0, [], any(
+                self._recent(self._powered_at, eid, POWER_BOOT_SECONDS) for eid in switches
+            )
         try:
             await async_switch(self.hass, "switch", "turn_on", {"entity_id": off_switches})
-            return len(off_switches), [], True
         except Exception as err:  # noqa: BLE001
             _LOGGER.warning("IQLight switch.turn_on fehlgeschlagen: %s", err)
             return 0, [f"switch.turn_on: {err}"], False
+        for eid in off_switches:
+            self.mark_powered(eid)
+        return len(off_switches), [], True
+
+    def _is_on(self, entity_id: str) -> bool:
+        return str(getattr(self.hass.states.get(entity_id), "state", "")) == "on"
+
+    def _recent(self, times: dict[str, float], entity_id: str, seconds: float) -> bool:
+        at = times.get(entity_id)
+        return at is not None and self._now() - at < seconds
+
+    def mark_powered(self, power_switch: str) -> None:
+        """This switch just came on: the lamps behind it need a few seconds."""
+        self._powered_at[power_switch] = self._now()
+        self._cut_at.pop(power_switch, None)
+
+    async def turn_off_power_switch(self, power_switch: str) -> str | None:
+        """Cut the power of the lamps behind `power_switch`. Returns an error or None."""
+        # Light wanted right now must switch it on again, whatever HA still reports.
+        self._cut_at[power_switch] = self._now()
+        self._powered_at.pop(power_switch, None)
+        try:
+            await async_switch(self.hass, "switch", "turn_off", {"entity_id": [power_switch]})
+            return None
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.warning("IQLight switch.turn_off fehlgeschlagen: %s", err)
+            self._cut_at.pop(power_switch, None)
+            return f"switch.turn_off: {err}"
+
+    def _members(self, light: str) -> list[str]:
+        """Single lamps of a light group (empty for a lamp)."""
+        attrs = getattr(self.hass.states.get(light), "attributes", None) or {}
+        members = attrs.get("entity_id")
+        if not light.startswith("light.") or not isinstance(members, (list, tuple)):
+            return []
+        return [
+            eid
+            for eid in members
+            if isinstance(eid, str)
+            and eid.startswith("light.")
+            and self.hass.states.get(eid) is not None
+        ]
+
+    def after_power_on(
+        self, item: ProfileItem, targeted: set[str]
+    ) -> tuple[list[ProfileItem], list[ProfileItem]]:
+        """(waiting, to check) after `item` was sent while its lamps may still be booting.
+
+        A light group is reachable as soon as one lamp is and skips the others, so each
+        lamp is followed up on its own. `targeted` lamps have their own command.
+        """
+        members = self._members(item.entity_id) if item.state == "on" else []
+        if not members:
+            return [], [item]
+        items = [replace(item, entity_id=eid) for eid in members if eid not in targeted]
+        waiting = [i for i in items if not is_available(self.hass.states.get(i.entity_id))]
+        return waiting, [i for i in items if i not in waiting]
+
+    def _mark_booting(self, sc: _ScopeDelivery, booting: bool) -> None:
+        if booting:
+            sc.boot_until = self._now() + POWER_BOOT_SECONDS
 
     def queue_room_items(
         self,
@@ -372,7 +453,7 @@ class SmartDelivery:
         if not offline_items and not v_items:
             return
         sc = self._ensure_scope(scope, transition=transition, cancel_existing=False)
-        sc.power_switched_on = sc.power_switched_on or power_switched_on
+        self._mark_booting(sc, power_switched_on)
         for item in offline_items:
             sc.pending_items[item.entity_id] = item
         for item in v_items:
@@ -410,8 +491,11 @@ class SmartDelivery:
         sc.superseded.clear()
         sc.dispatching = True
         try:
-            sc.power_switched_on = await self._dispatch_items(
-                scope, sc, items, power_switches, transition, result
+            self._mark_booting(
+                sc,
+                await self._dispatch_items(
+                    scope, sc, items, power_switches, transition, result
+                ),
             )
         finally:
             sc.dispatching = False
@@ -496,15 +580,23 @@ class SmartDelivery:
                 return_exceptions=False,
             )
             for item, (applied, err) in zip(to_run, outcomes, strict=True):
+                if (
+                    # A lamp that is still booting often answers with an error.
+                    (applied or (err and power_switched_on))
+                    and item.entity_id not in sc.superseded
+                    and (power_switched_on or item.entity_id in unsure)
+                    and item.domain in ("light", "select", "input_select", "switch")
+                    and item.state != "off"
+                ):
+                    waiting, check = (
+                        self.after_power_on(item, item_ids)
+                        if power_switched_on
+                        else ([], [item])
+                    )
+                    sc.pending_items.update((i.entity_id, i) for i in waiting)
+                    sc.verify_items.update((i.entity_id, (i, 0)) for i in check)
                 if applied:
                     result.applied += 1
-                    if (
-                        item.entity_id not in sc.superseded
-                        and (power_switched_on or item.entity_id in unsure)
-                        and item.domain in ("light", "select", "input_select", "switch")
-                        and item.state != "off"
-                    ):
-                        sc.verify_items[item.entity_id] = (item, 0)
                 elif err:
                     result.errors.append(err)
                 else:
@@ -574,9 +666,11 @@ class SmartDelivery:
             return result  # a newer command took over while the scene was running
 
         # Collect candidate entities that belong to this scene/room.
+        lamps = [eid for eid in watch_candidates or [] if eid not in relays]
+        if power_switched_on:
+            lamps += [member for eid in lamps for member in self._members(eid)]
         candidates = list(dict.fromkeys(
-            [eid for eid in watch_candidates or [] if eid not in relays]
-            + [eid for eid in members if isinstance(eid, str)]
+            lamps + [eid for eid in members if isinstance(eid, str)]
         ))
 
         offline = [
@@ -585,7 +679,7 @@ class SmartDelivery:
             if (st := self.hass.states.get(eid)) is not None and not is_available(st)
         ]
 
-        sc.power_switched_on = power_switched_on
+        self._mark_booting(sc, power_switched_on)
         if offline:
             sc.pending_scene = scene_id
             sc.scene_watch = set(offline)
@@ -593,7 +687,7 @@ class SmartDelivery:
             self._emit_note(scope, f"Warte auf Gerät ({names})…")
         elif power_switched_on and candidates:
             gen = sc.generation
-            sc.pending_scene = scene_id
+            sc.scene_check = scene_id
             self._schedule(
                 sc,
                 SCENE_POWER_VERIFY_DELAY,
@@ -603,22 +697,17 @@ class SmartDelivery:
         if sc.has_pending():
             self._refresh_watch(scope, sc)
             self._arm_pending_timers(scope, sc)
-        self._cleanup_if_idle_keeping_timers(scope, sc, keep=bool(power_switched_on and candidates))
+        self._cleanup_if_idle(scope, sc)
         self._on_change()
         return result
-
-    def _cleanup_if_idle_keeping_timers(
-        self, scope: str, sc: _ScopeDelivery, *, keep: bool
-    ) -> None:
-        if keep and sc.pending_scene:
-            return
-        self._cleanup_if_idle(scope, sc)
 
     # ------------------------------------------------------------ event & timers
     async def async_handle_state_change(self, entity_id: str, old: Any, new: Any) -> None:
         """Deliver queued commands the instant a waited-on device comes online."""
         if not is_available(new):
             return
+        if old is not None and not is_available(old):
+            self._online_at[entity_id] = self._now()
         for scope in list(self._scopes):
             sc = self._scopes.get(scope)
             if sc is not None:
@@ -633,23 +722,28 @@ class SmartDelivery:
             item = sc.pending_items.pop(entity_id)
             name = _friendly_name(self.hass, entity_id)
             cal_item = self._apply_calibration(item)
-            applied, err = await apply_item(self.hass, cal_item, sc.transition)
+            # A lamp that has to stay off is only switched if it came back lit.
+            dark = item.state == "off" and not self._is_on(entity_id)
+            applied, err = (
+                (True, None) if dark else await apply_item(self.hass, cal_item, sc.transition)
+            )
             if self._scopes.get(scope) is not sc or sc.generation != gen:
                 return
             elapsed = max(0.0, self._now() - sc.started_at)
-            if applied:
+            if applied and not dark:
                 self._emit_note(scope, f"Nachgeliefert ({elapsed:.1f} s): {name}")
+            elif err:
+                self._emit_note(scope, f"Nachlieferung fehlgeschlagen ({name}): {err}")
+            if err and needs_verify(self.hass.states.get(entity_id)):
+                # Still booting: try again with its first real state.
+                sc.pending_items[entity_id] = item
+            elif applied or err:
                 sc.verify_items[entity_id] = (item, 0)
                 self._schedule(
                     sc,
                     VERIFY_DELAYS_SECONDS[0],
                     lambda s=scope, g=gen: self._run_verify(s, g, 0),
                 )
-            elif err:
-                self._emit_note(scope, f"Nachlieferung fehlgeschlagen ({name}): {err}")
-                if needs_verify(self.hass.states.get(entity_id)):
-                    # Still booting: try again with its first real state.
-                    sc.pending_items[entity_id] = item
             changed = True
 
         if sc.pending_scene and entity_id in sc.scene_watch:
@@ -700,8 +794,17 @@ class SmartDelivery:
                 continue
             st = self.hass.states.get(eid)
             cal_item = self._apply_calibration(item)
+            booting = self._now() < sc.boot_until and not self._recent(
+                self._online_at, eid, 2 * POWER_BOOT_SECONDS
+            )
             if _item_matches_state(cal_item, st):
-                sc.verify_items.pop(eid, None)
+                if booting:
+                    # Perhaps only what HA expects: the lamp may still start up and
+                    # come back with its own power-on state.
+                    sc.verify_items[eid] = (item, retry_idx + 1)
+                    need_next = True
+                else:
+                    sc.verify_items.pop(eid, None)
                 continue
             if st is not None and not is_available(st):
                 # Device dropped offline right after power-on: wait for event instead.
@@ -717,7 +820,7 @@ class SmartDelivery:
             if applied:
                 name = _friendly_name(self.hass, eid)
                 self._emit_note(scope, f"Soll-Zustand nachgezogen: {name}")
-            if retry_idx + 1 < len(VERIFY_DELAYS_SECONDS):
+            if booting or retry_idx + 1 < len(VERIFY_DELAYS_SECONDS):
                 sc.verify_items[eid] = (item, retry_idx + 1)
                 need_next = True
             else:
@@ -730,7 +833,11 @@ class SmartDelivery:
             next_idx = retry_idx + 1
             self._schedule(
                 sc,
-                VERIFY_DELAYS_SECONDS[next_idx],
+                (
+                    VERIFY_DELAYS_SECONDS[next_idx]
+                    if next_idx < len(VERIFY_DELAYS_SECONDS)
+                    else BOOT_VERIFY_DELAY
+                ),
                 lambda g=generation, i=next_idx: self._run_verify(scope, g, i),
             )
         self._cleanup_if_idle(scope, sc)
@@ -739,16 +846,23 @@ class SmartDelivery:
         self, scope: str, generation: int, candidates: list[str]
     ) -> None:
         sc = self._scopes.get(scope)
-        if sc is None or sc.generation != generation or not sc.pending_scene:
+        if sc is None or sc.generation != generation or not sc.scene_check:
             return
-        scene_id = sc.pending_scene
-        sc.pending_scene = None
-        light_candidates = [eid for eid in candidates if eid.startswith("light.")]
-        any_on = any(
-            str(getattr(self.hass.states.get(eid), "state", "")) == "on"
-            for eid in light_candidates
-        )
-        if light_candidates and not any_on:
+        scene_id = sc.scene_check
+        lamps = [eid for eid in candidates if eid.startswith("light.")]
+        off = [eid for eid in lamps if not self._is_on(eid)]
+        booting = self._now() < sc.boot_until
+        if off and booting:
+            self._schedule(
+                sc,
+                BOOT_VERIFY_DELAY,
+                lambda: self._run_scene_power_verify(scope, generation, candidates),
+            )
+        else:
+            sc.scene_check = None
+        # While booting only a completely dark room is a clear sign. In the end a single
+        # dark lamp is enough: it may just have missed the scene.
+        if off and (len(off) == len(lamps) or not booting):
             try:
                 with follow_up(sc.origin) as action:
                     if action is not None:
