@@ -10,6 +10,10 @@ In den **Globalen Vorgaben** eines Modus steht jetzt ganz oben **„Beim Aktivie
 
 Nach dem Update ändert sich nichts von allein: Räume, für die schon etwas eingestellt war, stehen auf „Eigene“ und behalten es. Alle anderen stehen auf „Global“, und die Vorgabe ist zunächst „Nichts ändern“.
 
+## „Freies Design“ löschbar (v0.33.0)
+
+Der Modus **Freies Design** lässt sich jetzt wie jeder andere Modus löschen: **Modi → ⋯ → Löschen**. Dabei verschwindet auch der Schalter `switch.iqlight_freies_design`; Automatisierungen, die ihn nutzen, musst du anpassen. War der Modus gerade aktiv, gilt danach „Natürliches Licht“. Nur dieser Standardmodus bleibt vor dem Löschen geschützt.
+
 ## Bewegungslicht bei ausreichender Helligkeit ausschalten (v0.32.2)
 
 Unter **Helligkeit** lässt sich global oder pro Raum festlegen, wie viele Sekunden der Lux-Wert über dem Einschaltgrenzwert liegen muss, bevor das Bewegungslicht ausgeht. IQLight verwendet denselben Sensor und Grenzwert wie beim Einschalten. Sinkt der Wert zwischendurch oder ist der Sensor nicht verfügbar, beginnt die Wartezeit von vorn. Ein leeres Feld deaktiviert die Abschaltung.
@@ -189,7 +193,7 @@ IQLight ist die eine Stelle, die entscheidet, was das Licht in jedem Raum tut. S
 | **Halloween**, **Weihnachten**, **Geburtstag Sophie**, **Silvester** | Feste Lichtstimmung pro Raum, keine Bewegungsmelder, Schalter gesperrt |
 | **Freies Design** | Nichts wird geschaltet, Schalter schalten an/aus |
 
-Alle Modi sind frei bearbeitbar, eigene Modi kommen über **„Neuer Modus“** oder den **Live-Snapshot** dazu.
+Alle Modi sind frei bearbeitbar und bis auf **Natürliches Licht** löschbar, eigene Modi kommen über **„Neuer Modus“** oder den **Live-Snapshot** dazu.
 
 ### Räume
 
@@ -232,7 +236,7 @@ Im Tab **Räume** bekommt jeder Raum einen eigenen farbig markierten Kasten mit:
 | `scene.iqlight_naturliches_licht_<raum>` | Schaltet den Raum auf den Tagesverlauf „Natürliches Licht“, z. B. aus einer Automatisierung |
 | `switch.iqlight_hauptschalter` | Hauptschalter (AN/AUS): pausiert alle Reaktionen & Sperren, während du konfigurierst oder pausierst |
 | `switch.iqlight_raumschalter_<raum>` | Raumschalter pro Raum: nur bei Hauptschalter AUS verfügbar, schaltet IQLight für diesen einen Raum an |
-| `switch.iqlight_freies_design` | 1-Klick-Schalter für *Freies Design* (Automatik sperren ohne Lichtwechsel) |
+| `switch.iqlight_freies_design` | 1-Klick-Schalter für *Freies Design* (Automatik sperren ohne Lichtwechsel), nur solange es den Modus gibt |
 
 ## Installation über HACS
 

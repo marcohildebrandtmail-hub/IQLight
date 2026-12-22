@@ -4,7 +4,7 @@ activate_profile:
   fields:
     profile_id:
       name: Profil-ID
-      description: Die ID des Profils (z. B. normal, free_design oder ein eigenes Profil).
+      description: Die ID des Profils (z. B. normal, halloween oder ein eigenes Profil).
       required: true
       selector:
         text:

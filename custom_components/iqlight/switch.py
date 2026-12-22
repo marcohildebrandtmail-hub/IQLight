@@ -7,11 +7,15 @@ from typing import Any
 from homeassistant.components.switch import SwitchEntity
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
-from .const import FREE_DESIGN_PROFILE_ID, NORMAL_PROFILE_ID
+from .const import DOMAIN, FREE_DESIGN_PROFILE_ID, NORMAL_PROFILE_ID
 from .entity import IQLightEntity
 from .runtime import IQLightRuntime
+
+FREE_DESIGN_KEY = "free_design"
+FREE_DESIGN_UNIQUE_ID = f"{DOMAIN}_{FREE_DESIGN_KEY}"
 
 
 async def async_setup_entry(
@@ -21,6 +25,7 @@ async def async_setup_entry(
 ) -> None:
     runtime: IQLightRuntime = entry.runtime_data
     known: set[str] = set()
+    has_free_design = False
 
     def _new_rooms() -> list[IQLightRoomSwitch]:
         # A deleted room may come back under the same name (and so the same id).
@@ -32,13 +37,24 @@ async def async_setup_entry(
                 new.append(IQLightRoomSwitch(runtime, room.id, room.name))
         return new
 
-    async_add_entities(
-        [IQLightMasterSwitch(runtime), IQLightFreeDesignSwitch(runtime), *_new_rooms()]
-    )
+    def _sync_free_design() -> list[IQLightFreeDesignSwitch]:
+        """The switch exists only as long as its mode does."""
+        nonlocal has_free_design
+        had, has_free_design = has_free_design, FREE_DESIGN_PROFILE_ID in runtime.config.profiles
+        if has_free_design:
+            return [] if had else [IQLightFreeDesignSwitch(runtime)]
+        registry = er.async_get(hass)
+        entity_id = registry.async_get_entity_id("switch", DOMAIN, FREE_DESIGN_UNIQUE_ID)
+        if entity_id:
+            # Removes the running entity too.
+            registry.async_remove(entity_id)
+        return []
+
+    async_add_entities([IQLightMasterSwitch(runtime), *_sync_free_design(), *_new_rooms()])
 
     @callback
     def _on_update() -> None:
-        if new := _new_rooms():
+        if new := [*_sync_free_design(), *_new_rooms()]:
             async_add_entities(new)
 
     entry.async_on_unload(runtime.subscribe(_on_update))
@@ -109,7 +125,7 @@ class IQLightFreeDesignSwitch(IQLightEntity, SwitchEntity):
     _attr_icon = "mdi:palette-outline"
 
     def __init__(self, runtime: IQLightRuntime) -> None:
-        super().__init__(runtime, "free_design", "Freies Design")
+        super().__init__(runtime, FREE_DESIGN_KEY, "Freies Design")
 
     @property
     def is_on(self) -> bool:

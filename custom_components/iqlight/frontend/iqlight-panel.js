@@ -1361,7 +1361,11 @@ class IQLightPanel extends HTMLElement {
   async _deleteProfile(profileId) {
     const prof = this._state?.profiles?.find((p) => p.id === profileId);
     if (!prof) return;
-    if (!window.confirm(`Modus „${prof.name}“ wirklich löschen?`)) return;
+    const alsoSwitch =
+      profileId === "free_design"
+        ? " Damit verschwindet auch der Schalter „Freies Design“ in Home Assistant."
+        : "";
+    if (!window.confirm(`Modus „${prof.name}“ wirklich löschen?${alsoSwitch}`)) return;
     try {
       const res = await this._hass.callWS({
         type: "iqlight/profile/delete",
