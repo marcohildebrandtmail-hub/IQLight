@@ -697,6 +697,7 @@ class RoomVariant:
     motion_time_from: str | None = None
     motion_time_to: str | None = None
     enabled: bool = True
+    apply_immediately: bool = False  # react right away when condition becomes true/false
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -712,6 +713,7 @@ class RoomVariant:
             "motion_time_from": self.motion_time_from,
             "motion_time_to": self.motion_time_to,
             "enabled": self.enabled,
+            "apply_immediately": self.apply_immediately,
         }
 
     @classmethod
@@ -745,6 +747,7 @@ class RoomVariant:
             motion_time_from=time_from,
             motion_time_to=time_to,
             enabled=bool(raw.get("enabled", True)),
+            apply_immediately=bool(raw.get("apply_immediately", False)),
         )
 
 

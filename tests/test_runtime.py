@@ -223,6 +223,33 @@ class RuntimeTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(ValueError):
             await self.rt.natural_light("gibt_es_nicht")
 
+    async def test_apply_immediately_variant_tracks_and_switches_live_on_profile_save(self) -> None:
+        self.hass.states.set("switch.spiegel", "off")
+        self.hass.states.set("scene.kuhl", "scening", entity_id=[LIGHT])
+        normal = self.cfg.profiles["normal"].to_dict()
+        normal["rooms"] = {
+            self.room.id: {
+                "use_global_motion": False,
+                "variants": [
+                    {
+                        "name": "Spiegel",
+                        "conditions": [{"entity_id": "switch.spiegel", "state": "on"}],
+                        "light_mode": "scene",
+                        "scene": "scene.kuhl",
+                        "apply_immediately": True,
+                    }
+                ],
+            }
+        }
+        await self.rt.save_profile(normal)
+        self.assertIn("switch.spiegel", self.rt.rooms.tracked_entities())
+        self.hass.services.calls.clear()
+        await self.hass.change("switch.spiegel", "on")
+        self.assertEqual(
+            [c for c in self.hass.services.calls if c[0] == "scene"],
+            [("scene", "turn_on", {"entity_id": "scene.kuhl"})],
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

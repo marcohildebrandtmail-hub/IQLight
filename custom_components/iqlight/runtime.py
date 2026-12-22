@@ -792,6 +792,7 @@ class IQLightRuntime:
         result.errors.extend(room_result.errors)
         self.last_result = result
         self._refresh_auto_reset_listener()
+        self._refresh_room_listener()
         self.publish()
 
         # Schedule optional repeat passes (e.g. for power-up devices like Pergola/WLED)
@@ -877,6 +878,7 @@ class IQLightRuntime:
         # The undo backup already restored the lights; only reset room timers.
         await self.rooms.async_mode_activated(target_profile, apply_lights=False)
         self._refresh_auto_reset_listener()
+        self._refresh_room_listener()
         self.publish()
         return result
 
@@ -1000,6 +1002,7 @@ class IQLightRuntime:
         self._refresh_auto_reset_listener()
         if profile.id == self.active_profile_id:
             self.rooms.rules_changed()
+            self._refresh_room_listener()
         self.publish()
         return profile
 
@@ -1057,6 +1060,7 @@ class IQLightRuntime:
         await self.store.async_save(config=self.config)
         if self.active_profile_id in targets:
             self.rooms.rules_changed()
+            self._refresh_room_listener()
         self.publish()
         return updated
 
@@ -1079,6 +1083,7 @@ class IQLightRuntime:
         )
         await self.store.async_save(config=self.config, active_profile_id=new_active)
         self._refresh_auto_reset_listener()
+        self._refresh_room_listener()
         self.publish()
 
     async def save_settings(self, raw_settings: dict[str, Any]) -> GlobalSettings:

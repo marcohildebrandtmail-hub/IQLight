@@ -104,6 +104,7 @@ def is_switch_press(entity_id: str, old: Any, new: Any) -> bool:
 class RoomRuntimeState:
     paused_until: float | None = None
     auto_on: bool = False  # lights were switched on by motion → motion may switch them off
+    variant_applied: bool = False  # active apply_immediately variant switched/updated this group
     switch_on: bool = False  # lights were switched on by the wall switch
     mode_on: bool = False  # lights were set by the mode itself (scene / fixed light)
     active_off_minutes: float | None = None
@@ -194,15 +195,26 @@ class RoomEngine:
             )
         return room
 
-    def _condition_holds(self, cond: VariantCondition) -> bool:
-        current = _state(self.hass.states.get(cond.entity_id))
+    def _condition_holds(
+        self,
+        cond: VariantCondition,
+        state_overrides: dict[str, str | None] | None = None,
+    ) -> bool:
+        if state_overrides is not None and cond.entity_id in state_overrides:
+            current = state_overrides[cond.entity_id]
+        else:
+            current = _state(self.hass.states.get(cond.entity_id))
         if current is None:
             return False
         wanted = {w.strip().lower() for w in cond.state.split(",") if w.strip()}
         return str(current).lower() in wanted
 
     def active_variant(
-        self, room: Room, mode: LightProfile | None = None
+        self,
+        room: Room,
+        mode: LightProfile | None = None,
+        *,
+        state_overrides: dict[str, str | None] | None = None,
     ) -> RoomVariant | None:
         """First enabled Zustandsvariante of the room whose conditions hold."""
         settings = (mode or self._get_mode()).rooms.get(room.id)
@@ -211,7 +223,7 @@ class RoomEngine:
         for variant in settings.variants:
             if not variant.enabled or not variant.conditions:
                 continue
-            results = [self._condition_holds(c) for c in variant.conditions]
+            results = [self._condition_holds(c, state_overrides) for c in variant.conditions]
             if all(results) if variant.match == "all" else any(results):
                 return variant
         return None
@@ -254,6 +266,7 @@ class RoomEngine:
                 rs = self._control(group)
                 self._cancel_off(rs)
                 rs.auto_on = False
+                rs.variant_applied = False
                 rs.dim_restore = None
 
     def _own_lights(self, group: Room) -> list[str]:
@@ -437,6 +450,7 @@ class RoomEngine:
     def rooms_for(self, entity_id: str) -> list[tuple[Room, str]]:
         """Rooms an entity belongs to, with its role there."""
         found: list[tuple[Room, str]] = []
+        mode = self._get_mode()
         for raw_room in self._get_config().rooms.values():
             room = self._eff(raw_room)
             if entity_id in room.motion_sensors:
@@ -445,15 +459,29 @@ class RoomEngine:
                 found.append((room, "switch"))
             if entity_id in room.windows:
                 found.append((room, "window"))
+            settings = mode.rooms.get(raw_room.id)
+            if settings is not None and any(
+                variant.enabled
+                and variant.apply_immediately
+                and any(c.entity_id == entity_id for c in variant.conditions)
+                for variant in settings.variants
+            ):
+                found.append((room, "variant"))
         return found
 
     def tracked_entities(self) -> list[str]:
         out: set[str] = set()
         prefix = f"{DEVICE_TRIGGER_DOMAIN}."
+        mode = self._get_mode()
         for room in self._get_config().rooms.values():
             out.update(room.motion_sensors)
             out.update(e for e in room.switches if not e.startswith(prefix))
             out.update(room.windows)
+            settings = mode.rooms.get(room.id)
+            if settings is not None:
+                for variant in settings.variants:
+                    if variant.enabled and variant.apply_immediately:
+                        out.update(c.entity_id for c in variant.conditions)
         return sorted(out)
 
     def tracked_lights(self) -> list[str]:
@@ -944,6 +972,211 @@ class RoomEngine:
                     await self.async_window_opened(room, entity_id)
                 elif old_s == "on" and new_s != "on":
                     await self.async_window_closed(room, entity_id)
+            elif role == "variant":
+                await self.async_variant_changed(room, entity_id, old, new)
+
+    async def async_variant_changed(
+        self, room: Room, entity_id: str, old: Any, new: Any
+    ) -> None:
+        """React immediately when an `apply_immediately` Zustandsvariante starts or ends."""
+        raw_room = self._get_config().rooms.get(room.id) or room
+        if not self.is_enabled(raw_room.id):
+            return
+        old_s, new_s = _state(old), _state(new)
+        if old_s in _INVALID or new_s in _INVALID or old_s == new_s:
+            return
+        mode = self._get_mode()
+        before = self.active_variant(raw_room, mode, state_overrides={entity_id: old_s})
+        after = self.active_variant(raw_room, mode)
+        if before == after:
+            return
+
+        if (
+            after is not None
+            and after.apply_immediately
+            and after.light_mode != "disabled"
+        ):
+            behavior = self._behavior(mode, raw_room)
+            if not behavior.motion_enabled or self.blocking_windows_open(raw_room, mode):
+                return
+            if after.motion_time_from and after.motion_time_to:
+                cur = self._now_hm()
+                t_from, t_to = after.motion_time_from, after.motion_time_to
+                in_window = (
+                    (t_from <= cur <= t_to)
+                    if t_from <= t_to
+                    else (cur >= t_from or cur <= t_to)
+                )
+                if not in_window:
+                    self._note(
+                        raw_room,
+                        f"Zustand „{after.name}“ ignoriert (außerhalb Zeitfenster {t_from}–{t_to})",
+                    )
+                    return
+            eff_room = self._eff(raw_room, mode)
+            groups = eff_room.control_groups()
+            ready = (
+                [g for g in groups if g.motion_sensors]
+                if (eff_room.has_targets and eff_room.motion_sensors)
+                else list(groups)
+            )
+            if not ready:
+                return
+            with self._action("motion", eff_room, trigger=entity_id):
+                self._supersede_mode_items([eid for g in ready for eid in g.lights])
+                for group in ready:
+                    rs = self._control(group)
+                    self._cancel_off(rs)
+                    self._cancel_pause(rs)
+                    rs.paused_until = None
+                    rs.auto_on = True
+                    rs.variant_applied = True
+                    rs.motion_group = group
+                    rs.scene_items = None
+                    rs.dim_restore = None
+                    rs.switch_on = False
+                    rs.mode_on = False
+                    eff_off, eff_off_action, eff_off_scene = self._motion_off_rule(
+                        group, mode, None
+                    )
+                    rs.active_off_minutes = eff_off
+                    rs.active_off_action = eff_off_action
+                    rs.active_off_scene = eff_off_scene
+
+                settings = mode.room_settings(raw_room.id)
+                source = f"Zustand ({after.name})"
+                unrestricted = not eff_room.has_targets and len(ready) == len(groups)
+                if after.light_mode == "scene" and after.scene:
+                    if not await self._input_scene(
+                        eff_room, ready, after.scene, source, unrestricted=unrestricted
+                    ):
+                        self._note(eff_room, f"{source} → Licht an")
+                        for group in ready:
+                            await self._lights(group, on=True)
+                elif after.light_mode == "color":
+                    await self._variant_color(eff_room, ready, after, source)
+                else:
+                    phase = self.daylight_phase(eff_room, mode)
+                    if phase is not None:
+                        await self._apply_daylight(
+                            eff_room,
+                            ready,
+                            phase,
+                            settings,
+                            unrestricted=unrestricted,
+                            source=source,
+                        )
+                    elif settings.motion_scene and await self._input_scene(
+                        eff_room, ready, settings.motion_scene, source, unrestricted=unrestricted
+                    ):
+                        pass
+                    else:
+                        self._note(eff_room, f"{source} → Licht an")
+                        for group in ready:
+                            await self._lights(group, on=True)
+
+                for group in ready:
+                    rs = self._control(group)
+                    if (
+                        group.motion_sensors
+                        and rs.active_off_minutes is not None
+                        and rs.active_off_minutes > 0
+                        and rs.active_off_action != "keep"
+                        and not self.motion_active(group, mode)
+                    ):
+                        self._schedule_off(group, rs.active_off_minutes)
+            self._on_change()
+            return
+
+        if (
+            before is not None
+            and before.apply_immediately
+            and before.light_mode != "disabled"
+        ):
+            eff_room = self._eff(raw_room, mode)
+            groups = eff_room.control_groups()
+            ready = (
+                [g for g in groups if g.motion_sensors]
+                if (eff_room.has_targets and eff_room.motion_sensors)
+                else list(groups)
+            )
+            orphans = self._orphan_groups(eff_room)
+            restore_groups: list[Room] = []
+            for group in ready:
+                rs = self._control(group)
+                orphan_active = False
+                for orphan in orphans:
+                    if set(orphan.lights) & set(group.lights):
+                        o_rs = self._control(orphan)
+                        if o_rs.variant_applied or o_rs.auto_on:
+                            orphan_active = True
+                        self._cancel_off(o_rs)
+                        o_rs.auto_on = False
+                        o_rs.variant_applied = False
+                        o_rs.dim_restore = None
+                was_active = rs.variant_applied or rs.auto_on or orphan_active
+                if not was_active:
+                    continue
+                if self.is_paused(self._scope(group)):
+                    rs.variant_applied = False
+                    continue
+                if not self.lights_on(group):
+                    self._cancel_off(rs)
+                    rs.auto_on = False
+                    rs.variant_applied = False
+                    rs.dim_restore = None
+                    continue
+                restore_groups.append(group)
+
+            if not restore_groups:
+                self._on_change()
+                return
+
+            with self._action("motion", eff_room, trigger=entity_id):
+                settings = mode.room_settings(raw_room.id)
+                behavior = self._behavior(mode, raw_room)
+                source = f"Zustand beendet ({before.name})"
+                unrestricted = not eff_room.has_targets and len(restore_groups) == len(groups)
+                phase = self.daylight_phase(eff_room, mode)
+                if phase is not None:
+                    await self._apply_daylight(
+                        eff_room,
+                        restore_groups,
+                        phase,
+                        settings,
+                        unrestricted=unrestricted,
+                        source=source,
+                    )
+                elif settings.motion_scene and await self._input_scene(
+                    eff_room, restore_groups, settings.motion_scene, source,
+                    unrestricted=unrestricted,
+                ):
+                    pass
+                else:
+                    self._note(eff_room, f"{source} → Normalbetrieb")
+
+                for group in restore_groups:
+                    rs = self._control(group)
+                    self._cancel_off(rs)
+                    rs.auto_on = True
+                    rs.variant_applied = False
+                    rs.motion_group = group
+                    rs.dim_restore = None
+                    eff_off, eff_off_action, eff_off_scene = self._motion_off_rule(
+                        group, mode, None
+                    )
+                    rs.active_off_minutes = eff_off
+                    rs.active_off_action = eff_off_action
+                    rs.active_off_scene = eff_off_scene
+                    if (
+                        group.motion_sensors
+                        and behavior.motion_enabled
+                        and eff_off > 0
+                        and eff_off_action != "keep"
+                        and not self.motion_active(group, mode)
+                    ):
+                        self._schedule_off(group, eff_off)
+            self._on_change()
 
     async def async_motion_detected(
         self, room: Room, sensor: str, *, door_scene: str | None = None, door: bool = False
@@ -979,6 +1212,9 @@ class RoomEngine:
         variant = self.active_variant(room, mode)
         if variant is not None:
             source = f"{source} ({variant.name})"
+            if variant.apply_immediately:
+                for group in ready:
+                    self._control(group).variant_applied = True
         unrestricted = sensor not in room.motion_targets and len(ready) == len(groups)
         if variant is not None and variant.light_mode == "scene" and variant.scene:
             door_scene = door_scene or variant.scene
@@ -1243,6 +1479,7 @@ class RoomEngine:
             rs.dim_restore = None
             rs.scene_items = None
             rs.auto_on = False
+            rs.variant_applied = False
             rs.active_off_minutes = None
             rs.active_off_action = None
             rs.active_off_scene = None
@@ -1323,6 +1560,7 @@ class RoomEngine:
         rs.scene_items = None
         rs.dim_restore = None
         rs.auto_on = False
+        rs.variant_applied = False
         rs.switch_on = switch_on
         rs.mode_on = mode_on
         rs.active_off_minutes = None
@@ -1576,6 +1814,7 @@ class RoomEngine:
                 rs = self._control(group)
                 self._cancel_off(rs)
                 rs.auto_on = False
+                rs.variant_applied = False
                 rs.switch_on = False
                 rs.mode_on = False
                 rs.active_off_minutes = None

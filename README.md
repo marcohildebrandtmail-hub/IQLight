@@ -4,6 +4,14 @@ Lokale Home-Assistant-Integration für **Lichtprofile, Live-Snapshots und Automa
 
 > **Wichtig:** IQLight greift nach der Installation **nicht** in bestehende Home-Assistant-Automatisierungen ein. Alles läuft vollständig lokal und opt-in.
 
+## Sofort-Zustandsvarianten (v0.31.0)
+
+In den **Zustandsvarianten** eines Raums gibt es jetzt die Option **Sofort bei Zustandswechsel umschalten** (`apply_immediately`). Damit reagiert IQLight auch ohne neue Bewegung direkt auf den Zustandswechsel der Bedingung:
+
+- **Bedingung wird wahr** (z. B. ein Spiegelschalter geht an): IQLight schaltet sofort die konfigurierte Szene/Farbe der Variante ein (unabhängig vom Lux-Grenzwert) und übernimmt die Nachlaufzeit der Variante.
+- **Bedingung wird wieder falsch** (z. B. Spiegelschalter geht aus): Solange das Licht noch durch Bewegung/Variante an ist, schaltet IQLight sofort zurück auf die normale Raum-Szene (bzw. den Tagesverlauf) und stellt die normale Nachlaufzeit wieder her.
+- Wurde das Licht bereits über einen Wandtaster oder extern ausgeschaltet, bleibt es aus.
+
 ## Szene „Natürliches Licht“ für Automatisierungen (v0.30.0)
 
 Jeder IQLight-Raum mit Leuchten hat eine eigene Szene `scene.iqlight_naturliches_licht_<raum>`. Damit lässt sich der Tagesverlauf überall aufrufen: in Automatisierungen, Skripten, auf dem Dashboard oder per Sprache.

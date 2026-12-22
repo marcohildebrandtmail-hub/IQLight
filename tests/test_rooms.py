@@ -2393,3 +2393,207 @@ class BugfixTests(unittest.TestCase):
             self.assertIn(("light", "turn_off"), h.services())
 
         run(go())
+
+    def test_variant_apply_immediately_roundtrip_and_default(self) -> None:
+        v_default = room_models.RoomVariant.from_dict({"name": "Standard"})
+        self.assertFalse(v_default.apply_immediately)
+        self.assertFalse(v_default.to_dict()["apply_immediately"])
+
+        v_imm = room_models.RoomVariant.from_dict({"name": "Sofort", "apply_immediately": True})
+        self.assertTrue(v_imm.apply_immediately)
+        self.assertTrue(v_imm.to_dict()["apply_immediately"])
+        self.assertEqual(room_models.RoomVariant.from_dict(v_imm.to_dict()), v_imm)
+
+    def test_variant_apply_immediately_sophies_bad_lifecycle(self) -> None:
+        cfg = models.Configuration.from_dict(None)
+        room = room_models.Room.from_dict(
+            {
+                "name": "Sophies Bad",
+                "lights": ["light.sophies_bad", "switch.badspiegel_sophie"],
+                "switches": ["event.hue_wall_switch_module_13_button_1"],
+                "motion_sensors": ["binary_sensor.sophies_bad_motionsensor_sbad_bewegung"],
+                "motion_targets": {
+                    "binary_sensor.sophies_bad_motionsensor_sbad_bewegung": ["light.sophies_bad"]
+                },
+                "lux_sensor": "sensor.haus_aussen",
+            }
+        )
+        cfg.rooms[room.id] = room
+        prof = cfg.profiles["normal"]
+        prof.rooms[room.id] = room_models.ModeRoomSettings.from_dict(
+            {
+                "use_global_motion": False,
+                "use_global_brightness": False,
+                "use_global_switch": False,
+                "use_global_window": False,
+                "motion_scene": "scene.sophies_bad_farben_natur",
+                "behavior": {
+                    "motion_enabled": True,
+                    "motion_off_minutes": 2.0,
+                    "motion_max_lux": 5000.0,
+                    "motion_daylight": False,
+                    "switch_action": "toggle",
+                },
+                "switch_overrides": {
+                    "event.hue_wall_switch_module_13_button_1": {
+                        "enabled": True,
+                        "action": "toggle",
+                        "relay_action": "off",
+                    }
+                },
+                "variants": [
+                    {
+                        "name": "Spiegel an",
+                        "conditions": [
+                            {"entity_id": "switch.badspiegel_sophie", "state": "on"}
+                        ],
+                        "light_mode": "scene",
+                        "scene": "scene.sophies_bad_kuhl_hell",
+                        "off_seconds": 1800.0,
+                        "apply_immediately": True,
+                    }
+                ],
+            },
+            prof.room_defaults,
+        )
+        h = Harness(cfg)
+        h.hass.states.set("light.sophies_bad", "off")
+        h.hass.states.set("switch.badspiegel_sophie", "off")
+        h.hass.states.set("event.hue_wall_switch_module_13_button_1", "unknown")
+        h.hass.states.set("binary_sensor.sophies_bad_motionsensor_sbad_bewegung", "off")
+        h.hass.states.set("sensor.haus_aussen", "100")
+        h.hass.states.set(
+            "scene.sophies_bad_farben_natur", "scening", entity_id=["light.sophies_bad"]
+        )
+        h.hass.states.set("scene.sophies_bad_kuhl_hell", "scening", entity_id=["light.sophies_bad"])
+
+        async def go():
+            # 1. Motion turns on normal scene (mirror untouched).
+            await h.change("binary_sensor.sophies_bad_motionsensor_sbad_bewegung", "on")
+            self.assertEqual(h.hass.states.get("switch.badspiegel_sophie").state, "off")
+            self.assertEqual(
+                h.hass.services.calls[-1][2]["entity_id"], "scene.sophies_bad_farben_natur"
+            )
+            h.hass.states.set("light.sophies_bad", "on")
+
+            # 2. Mirror switches ON -> immediately switches to Kuehl hell, extends timeout to 1800s.
+            h.hass.services.calls.clear()
+            await h.change("binary_sensor.sophies_bad_motionsensor_sbad_bewegung", "off")
+            await h.change("switch.badspiegel_sophie", "on")
+            self.assertEqual(
+                [c for c in h.hass.services.calls if c[0] == "scene"],
+                [("scene", "turn_on", {"entity_id": "scene.sophies_bad_kuhl_hell"})],
+            )
+            self.assertEqual(h.hass.states.get("switch.badspiegel_sophie").state, "on")
+            await h.clock.advance(5 * 60)
+            self.assertEqual(h.hass.states.get("light.sophies_bad").state, "on")
+
+            # 3. Mirror OFF while light is on -> back to Farben der Natur + 2 min off.
+            h.hass.services.calls.clear()
+            await h.change("switch.badspiegel_sophie", "off")
+            self.assertEqual(
+                [c for c in h.hass.services.calls if c[0] == "scene"],
+                [("scene", "turn_on", {"entity_id": "scene.sophies_bad_farben_natur"})],
+            )
+            await h.clock.advance(2 * 60 + 1)
+            self.assertEqual(h.hass.states.get("light.sophies_bad").state, "off")
+
+            # 4. Daytime (lux > max_lux) & light off: mirror ON switches Kuehl hell.
+            h.hass.states.set("sensor.haus_aussen", "20000")
+            h.hass.services.calls.clear()
+            await h.change("switch.badspiegel_sophie", "on")
+            self.assertEqual(
+                [c for c in h.hass.services.calls if c[0] == "scene"],
+                [("scene", "turn_on", {"entity_id": "scene.sophies_bad_kuhl_hell"})],
+            )
+            h.hass.states.set("light.sophies_bad", "on")
+
+            # 5. Wall switch turns light + mirror OFF -> mirror off must NOT turn light on!
+            h.hass.services.calls.clear()
+            await h.change("event.hue_wall_switch_module_13_button_1", "2026-12-22T10:00:00")
+            self.assertEqual(h.hass.states.get("light.sophies_bad").state, "off")
+            self.assertEqual(h.hass.states.get("switch.badspiegel_sophie").state, "off")
+            h.hass.services.calls.clear()
+            old_m, new_m = type("S", (), {"state": "on", "attributes": {}})(), type(
+                "S", (), {"state": "off", "attributes": {}}
+            )()
+            await h.engine.async_handle_state_change("switch.badspiegel_sophie", old_m, new_m)
+            self.assertEqual(h.hass.services.calls, [])
+            self.assertEqual(h.hass.states.get("light.sophies_bad").state, "off")
+
+            # 6. Externally turned off light -> mirror OFF must NOT turn light back on.
+            await h.change("switch.badspiegel_sophie", "on")
+            h.hass.states.set("light.sophies_bad", "off")
+            h.hass.services.calls.clear()
+            await h.change("switch.badspiegel_sophie", "off")
+            self.assertEqual(h.hass.services.calls, [])
+
+            # 7. Unavailable / startup / attribute-only update must NOT trigger variant.
+            h.hass.states.set("switch.badspiegel_sophie", "unavailable")
+            h.hass.services.calls.clear()
+            await h.change("switch.badspiegel_sophie", "on")
+            self.assertEqual(h.hass.services.calls, [])
+            old_a, new_a = h.hass.states.set("switch.badspiegel_sophie", "on", extra_attr=1)
+            await h.engine.async_handle_state_change("switch.badspiegel_sophie", old_a, new_a)
+            self.assertEqual(h.hass.services.calls, [])
+
+        run(go())
+
+    def test_variant_without_apply_immediately_does_not_react_without_motion(self) -> None:
+        cfg, room = _config_with_room()
+        prof = cfg.profiles["normal"]
+        prof.rooms[room.id] = room_models.ModeRoomSettings.from_dict(
+            {
+                "variants": [
+                    {
+                        "name": "Im Bett",
+                        "conditions": [{"entity_id": "input_boolean.im_bett", "state": "on"}],
+                        "light_mode": "color",
+                        "rgb_color": [255, 0, 0],
+                        "brightness_pct": 10,
+                        "off_seconds": 0,
+                    }
+                ]
+            },
+            prof.room_defaults,
+        )
+        h = Harness(cfg)
+        h.hass.states.set("input_boolean.im_bett", "off")
+
+        async def go():
+            self.assertNotIn("input_boolean.im_bett", h.engine.tracked_entities())
+            await h.change("input_boolean.im_bett", "on")
+            self.assertEqual(h.hass.services.calls, [])
+
+        run(go())
+
+    def test_variant_apply_immediately_respects_time_window(self) -> None:
+        cfg, room = _config_with_room()
+        prof = cfg.profiles["normal"]
+        prof.rooms[room.id] = room_models.ModeRoomSettings.from_dict(
+            {
+                "variants": [
+                    {
+                        "name": "Nacht",
+                        "conditions": [{"entity_id": "input_boolean.nacht", "state": "on"}],
+                        "light_mode": "color",
+                        "rgb_color": [255, 0, 0],
+                        "brightness_pct": 10,
+                        "motion_time_from": "22:00",
+                        "motion_time_to": "06:00",
+                        "apply_immediately": True,
+                    }
+                ]
+            },
+            prof.room_defaults,
+        )
+        h = Harness(cfg)
+        h.engine._now_hm = lambda: "12:00"
+        h.hass.states.set("input_boolean.nacht", "off")
+
+        async def go():
+            await h.change("input_boolean.nacht", "on")
+            self.assertEqual(h.hass.services.calls, [])
+            self.assertIn("außerhalb Zeitfenster", h.engine.room_status(room)["last_event"])
+
+        run(go())
