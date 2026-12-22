@@ -16,5 +16,5 @@
   "iot_class": "local_push",
   "issue_tracker": "https://github.com/marcohildebrandtmail-hub/IQLight/issues",
   "requirements": [],
-  "version": "0.30.2"
+  "version": "0.31.1"
 }

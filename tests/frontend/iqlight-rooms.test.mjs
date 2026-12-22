@@ -740,6 +740,7 @@ test("Zustandsvarianten im Modus-Raum", () => {
     name: "Im Bett", match: "any",
     conditions: [{ entity_id: "input_boolean.im_bett", state: "on" }, { entity_id: "alarm_control_panel.iqalarm", state: "armed_night" }],
     lights: ["light.bett_rechts"], light_mode: "color", rgb_color: [255, 0, 0], brightness_pct: 10, off_seconds: 0,
+    apply_immediately: true,
   }] };
   const html = renderVariants(room, rs, { condition_entities: [{ entity_id: "input_boolean.im_bett", name: "Im Bett", state: "off" }] });
   assert.match(html, /value="Im Bett" data-mrv="schlafen\|0\|name"/);
@@ -747,6 +748,7 @@ test("Zustandsvarianten im Modus-Raum", () => {
   assert.match(html, /data-mrv-light="schlafen\|0\|light.bett_rechts"\s+aria-pressed="true"/);
   assert.match(html, /type="color" value="#ff0000"/);
   assert.match(html, /value="0" data-mrv="schlafen\|0\|off_seconds"/);
+  assert.match(html, /data-mrv="schlafen\|0\|apply_immediately" checked/);
   assert.match(html, /<datalist id="iq-cond-schlafen"><option value="input_boolean.im_bett">/);
   const body = renderSingleRoomModeBody({ id: "normal", room_defaults: {}, rooms: { schlafen: rs } }, room, {}, null);
   assert.match(body, /Zustandsvarianten/);
@@ -759,6 +761,7 @@ test("Zustandsvariante: Bewegungsmelder deaktiviert", () => {
   assert.match(html, /Bewegungsmelder deaktiviert/);
   assert.doesNotMatch(html, /data-mrv-light=/);
   assert.doesNotMatch(html, /data-mrv="wohnen\|0\|off_seconds"/);
+  assert.doesNotMatch(html, /data-mrv="wohnen\|0\|apply_immediately"/);
 });
 
 test("Sonder-Automatisierungen: Suchfeld + Auswahl + Plus", () => {

@@ -1,4 +1,4 @@
-/* IQLight 0.30.2 · rooms tab and per-mode room rules · zero dependencies */
+/* IQLight 0.31.1 · rooms tab and per-mode room rules · zero dependencies */
 import {
   LIGHT_KIND_META,
   brightnessToPercent,
@@ -8,8 +8,8 @@ import {
   itemSwatchColor,
   percentToBrightness,
   roomKindMeta,
-} from "./iqlight-utils.js?v=0.30.2";
-import { formatCalibrationBadge } from "./iqlight-combined.js?v=0.30.2";
+} from "./iqlight-utils.js?v=0.31.1";
+import { formatCalibrationBadge } from "./iqlight-combined.js?v=0.31.1";
 
 const ROOM_CAL_KELVINS = [2700, 3500, 4000, 5000, 6500];
 
@@ -2744,6 +2744,10 @@ export function renderVariants(room, rs, cat, openSubPanels = null) {
           <label class="field">Nur von (optional) <input type="time" value="${escapeHtml(v.motion_time_from || "")}" data-mrv="${ref}|motion_time_from" /></label>
           <label class="field">bis <input type="time" value="${escapeHtml(v.motion_time_to || "")}" data-mrv="${ref}|motion_time_to" /></label>
         </div>
+        ${mode === "disabled" ? "" : `<label class="check-row" style="margin-top:8px;">
+          <input type="checkbox" data-mrv="${ref}|apply_immediately" ${v.apply_immediately ? "checked" : ""} />
+          <span><strong>Sofort bei Zustandswechsel umschalten</strong> (reagiert auch ohne neue Bewegung direkt und schaltet danach zurück)</span>
+        </label>`}
       </div>`;
     })
     .join("");
@@ -4212,7 +4216,7 @@ function bindSingleRoomModeEvents(panel, p, { onDirty = null, root = null } = {}
       rs.variants = [
         ...(Array.isArray(rs.variants) ? rs.variants : []),
         { name: "Im Bett", match: "any", conditions: [{ entity_id: "", state: "on" }], lights: [],
-          light_mode: "color", rgb_color: [255, 0, 0], brightness_pct: 10, off_seconds: 0, enabled: true },
+          light_mode: "color", rgb_color: [255, 0, 0], brightness_pct: 10, off_seconds: 0, enabled: true, apply_immediately: false },
       ];
       markDirty();
       panel._render();
@@ -4274,7 +4278,7 @@ function bindSingleRoomModeEvents(panel, p, { onDirty = null, root = null } = {}
       const [rid, idx, field] = el.dataset.mrv.split("|");
       const { v } = variantAt(`${rid}|${idx}`);
       if (!v) return;
-      if (field === "enabled") v.enabled = el.checked;
+      if (field === "enabled" || field === "apply_immediately") v[field] = el.checked;
       else if (field === "rgb_color") v.rgb_color = hexToRgb(el.value);
       else if (field === "brightness_pct") v.brightness_pct = el.value === "" ? null : Number(el.value);
       else if (field === "off_seconds") v.off_seconds = el.value === "" ? null : Number(el.value);
