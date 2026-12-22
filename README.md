@@ -4,6 +4,10 @@ Lokale Home-Assistant-Integration für **Lichtprofile, Live-Snapshots und Automa
 
 > **Wichtig:** IQLight greift nach der Installation **nicht** in bestehende Home-Assistant-Automatisierungen ein. Alles läuft vollständig lokal und opt-in.
 
+## Fehlerkorrektur für Bewegungszeitfenster (v0.32.1)
+
+Außerhalb des eingestellten Bewegungszeitfensters übernimmt IQLight bereits eingeschaltetes Licht nicht mehr. Der Tagesverlauf passt bewegungsgesteuertes Licht nur innerhalb des Zeitfensters an. Ein laufender Ausschalt-Timer kann wie gewohnt auslaufen.
+
 ## Vorwärmen und „Strom aus“ für Vorschalt-Schalter (v0.32.0)
 
 Manche LED-Controller hängen hinter einer geschalteten Steckdose und brauchen nach dem Einschalten 6–11 Sekunden. Unter **Räume → ⋯ → Bearbeiten → Vorschalt-Schalter** hat jetzt jeder Schalter eigene Regeln:

@@ -263,6 +263,48 @@ class EngineTests(unittest.IsolatedAsyncioTestCase):
         await h.engine.async_phase_changed()
         self.assertEqual(self._light_calls(h), [])
 
+    async def test_motion_outside_room_window_leaves_external_light_alone(self) -> None:
+        h, room = self._harness(
+            use_global_motion=True, motion_time_from="08:00", motion_time_to="09:00"
+        )
+        h.engine._now_hm = lambda: "12:04"
+        h.hass.states.set("light.kueche", "on", brightness=13)
+
+        await h.change("binary_sensor.kueche_bewegung", "on")
+        await h.change("binary_sensor.kueche_bewegung", "off")
+        await h.engine.async_phase_changed()
+        await h.clock.advance(6 * 60)
+
+        self.assertEqual(h.hass.services.calls, [])
+        self.assertIn("außerhalb Zeitfenster", h.engine.room_status(room)["last_event"])
+
+    async def test_enabling_room_outside_motion_window_does_not_adopt_light(self) -> None:
+        h, room = self._harness(motion_time_from="08:00", motion_time_to="09:00")
+        h.engine._now_hm = lambda: "12:04"
+        h.hass.states.set("light.kueche", "on", brightness=13)
+
+        h.engine.adopt_leftover_light(room, h.cfg.profiles["normal"])
+        await h.engine.async_phase_changed()
+        await h.clock.advance(6 * 60)
+
+        self.assertEqual(h.hass.services.calls, [])
+
+    async def test_motion_light_stops_following_daylight_when_window_ends(self) -> None:
+        h, _room = self._harness(motion_time_from="08:00", motion_time_to="09:00")
+        now = "08:59"
+        h.engine._now_hm = lambda: now
+        await h.change("binary_sensor.kueche_bewegung", "on")
+        self.assertTrue(self._light_calls(h))
+        await h.change("binary_sensor.kueche_bewegung", "off")
+        h.hass.services.calls.clear()
+
+        now = "09:01"
+        h.phase = _phase("abend")
+        await h.engine.async_phase_changed()
+        self.assertEqual(h.hass.services.calls, [])
+        await h.clock.advance(6 * 60)
+        self.assertIn(("light", "turn_off"), h.services())
+
     async def test_curve_nudges_only_noticeable_changes(self) -> None:
         h, _room = self._harness("abend")
         h.phase = _phase("abend", fraction=0.0)

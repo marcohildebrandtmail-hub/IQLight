@@ -230,6 +230,16 @@ class RoomEngine:
         cur = self._now_hm()
         return (t_from <= cur <= t_to) if t_from <= t_to else (cur >= t_from or cur <= t_to)
 
+    def _motion_window_reason(
+        self, behavior: RoomBehavior, variant: RoomVariant | None
+    ) -> str | None:
+        t_from, t_to = behavior.motion_time_from, behavior.motion_time_to
+        if variant is not None and variant.motion_time_from and variant.motion_time_to:
+            t_from, t_to = variant.motion_time_from, variant.motion_time_to
+        if t_from and t_to and not self._in_time_window(t_from, t_to):
+            return f"außerhalb Zeitfenster {t_from}–{t_to}"
+        return None
+
     def active_variant(
         self,
         room: Room,
@@ -968,6 +978,7 @@ class RoomEngine:
             or not behavior.motion_enabled
             or behavior.motion_off_minutes <= 0
             or not self.lights_on(room)
+            or self._motion_window_reason(behavior, self.active_variant(room, mode)) is not None
         ):
             return
         off_action, off_scene = self._effective_motion_off(room, mode)
@@ -1362,6 +1373,9 @@ class RoomEngine:
         if self.blocking_windows_open(room, mode):
             self._note(room, "Bewegung ignoriert (Fenster offen)")
             return False
+        if (reason := self._motion_window_reason(behavior, variant)) is not None:
+            self._note(room, f"Bewegung ignoriert ({reason})")
+            return False
 
         eff_off, eff_off_action, eff_off_scene = self._motion_off_rule(room, mode, override)
 
@@ -1395,7 +1409,7 @@ class RoomEngine:
                 return False
             else:
                 return False
-        reason = self._motion_criteria_reason(room, behavior, override, variant)
+        reason = self._motion_brightness_reason(room, behavior, override)
         if reason is not None:
             self._note(room, f"Bewegung ignoriert ({reason})")
             return False
@@ -1430,12 +1444,11 @@ class RoomEngine:
         )
         return minutes, *self._effective_motion_off(room, mode, override)
 
-    def _motion_criteria_reason(
+    def _motion_brightness_reason(
         self,
         room: Room,
         behavior: RoomBehavior,
         override: SensorOverride | None,
-        variant: RoomVariant | None = None,
     ) -> str | None:
         only_dark = (
             override.only_when_dark
@@ -1444,12 +1457,6 @@ class RoomEngine:
         )
         if only_dark and _state(self.hass.states.get("sun.sun")) == "above_horizon":
             return "noch hell / Tag"
-
-        t_from, t_to = behavior.motion_time_from, behavior.motion_time_to
-        if variant is not None and variant.motion_time_from and variant.motion_time_to:
-            t_from, t_to = variant.motion_time_from, variant.motion_time_to
-        if t_from and t_to and not self._in_time_window(t_from, t_to):
-            return f"außerhalb Zeitfenster {t_from}–{t_to}"
 
         max_lux = (
             override.max_lux
@@ -2357,10 +2364,12 @@ class RoomEngine:
         for raw_room in self._get_config().ordered_rooms():
             room = self._eff(raw_room, mode)
             variant = self.active_variant(room, mode)
+            behavior = self._behavior(mode, room)
             by_motion = (
                 self.is_enabled(room.id)
-                and self._behavior(mode, room).motion_daylight
+                and behavior.motion_daylight
                 and (variant is None or variant.light_mode == "normal")
+                and self._motion_window_reason(behavior, variant) is None
             )
             settings = self._daylight_settings(room, mode)
             bri, kelvin = moment_light_values(
