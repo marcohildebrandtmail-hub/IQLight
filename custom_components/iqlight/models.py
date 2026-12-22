@@ -16,7 +16,7 @@ from .const import (
     SUPPORTED_ITEM_DOMAINS,
 )
 from .daylight import DaylightPlan
-from .room_models import ModeRoomSettings, Room, RoomBehavior
+from .room_models import ACTIVATE_LIGHT_FIELDS, ModeRoomSettings, Room, RoomBehavior
 
 _ID_RE = re.compile(r"[^a-z0-9_]+")
 _COLOR_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
@@ -218,12 +218,21 @@ class LightProfile:
         """Per-room settings of this mode (fresh defaults if the room is not configured)."""
         settings = self.rooms.get(room_id)
         if settings is None:
-            return ModeRoomSettings(behavior=RoomBehavior.from_dict(None, self.room_defaults))
+            settings = ModeRoomSettings(behavior=RoomBehavior.from_dict(None, self.room_defaults))
         tweaked = settings.daylight_phases or settings.daylight_scale != 100
         if settings.use_global_motion and tweaked:
             # "Global": the room follows the global Tagesverlauf; room tweaks stay
             # stored (back on "Eigene") but do not apply.
-            return replace(settings, daylight_phases={}, daylight_scale=100)
+            settings = replace(settings, daylight_phases={}, daylight_scale=100)
+        if settings.use_global_activate:
+            d = self.room_defaults
+            settings = replace(
+                settings,
+                on_activate=d.activate_action,
+                behavior=replace(
+                    settings.behavior, **{key: getattr(d, key) for key in ACTIVATE_LIGHT_FIELDS}
+                ),
+            )
         return settings
 
     def room_behavior(self, room_id: str, relay: bool = False) -> RoomBehavior:

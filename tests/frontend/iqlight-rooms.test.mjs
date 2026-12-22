@@ -18,7 +18,11 @@ import {
   powerRuleSummary,
   renderPowerRule,
   renderPowerStatus,
+  activateSummary,
+  effectiveActivate,
   renderGlobalDefaultsForm,
+  roomsWithOwnActivate,
+  setBehaviorField,
   roomLuxSensors,
   kelvinLabel,
   renderDimBeforeOff,
@@ -1071,4 +1075,50 @@ test("Taster „Hell / zurück auf normal“ hat eigene Helligkeit und steht je 
   );
   assert.match(html, /<option value="bright_normal" selected>Hell \/ zurück auf normal<\/option>/);
   assert.match(html, /data-mrsw="bad\|event.a\|brightness_pct"/);
+});
+
+test("Modus-Start: Globale Vorgabe steht über den Reitern und nennt Räume mit eigener Einstellung", () => {
+  const d = { ...emptyRoomSettings().behavior, activate_action: "off" };
+  for (const tab of ["lights", "relays"]) {
+    const html = renderGlobalDefaultsForm(d, {}, [], tab, [{ id: "flur", name: "Flur <EG>" }]);
+    assert.match(html, /data-rb="default\|activate_action"[^]*value="off" selected/);
+    assert.ok(html.indexOf("activate_action") < html.indexOf("data-gd-tab"));
+    assert.match(html, /folgt dieser Vorgabe nicht: Flur &lt;EG&gt;/);
+    assert.doesNotMatch(html, /activate_brightness_pct|value="items"/);
+  }
+  const light = renderGlobalDefaultsForm({ ...d, activate_action: "light", activate_kelvin: 2700 }, {}, []);
+  assert.match(light, /value="100" data-rb="default\|activate_brightness_pct"/);
+  assert.match(light, /type="range"[^>]*value="2700"[^>]*data-rb="default\|activate_kelvin"/);
+  assert.doesNotMatch(light, /folgt dieser Vorgabe nicht|data-rb="default\|activate_rgb"/);
+});
+
+test("Modus-Start: Raum folgt Global oder hat seine eigene Einstellung", () => {
+  const room = { id: "bad", name: "Bad", lights: ["light.bad"] };
+  const cat = { lights: [{ entity_id: "light.bad", name: "Bad", supported_color_modes: ["xy"] }] };
+  const profile = { id: "alarm", name: "Alarm", room_defaults: { activate_action: "light", activate_brightness_pct: 40, activate_kelvin: 2700 }, rooms: {} };
+  const global = renderSingleRoomModeBody(profile, room, cat);
+  assert.match(global, /Licht einschalten \(40 %, Warmweiß 2700 K\)/);
+  assert.match(global, /data-mr-preview="bad"/);
+  assert.doesNotMatch(global, /data-mr="bad\|on_activate"/);
+  // Settings from before v0.33.0 have no flag: an own start light stays "Eigene".
+  profile.rooms.bad = { on_activate: "scene", activate_scene: "scene.x" };
+  assert.deepEqual(roomsWithOwnActivate(profile, [room, { id: "neu", name: "Neu" }]), [room]);
+  assert.equal(effectiveActivate(profile.room_defaults, profile.rooms.bad).action, "scene");
+  profile.rooms.bad = { use_global_activate: false, on_activate: "keep" };
+  const own = renderSingleRoomModeBody(profile, room, cat);
+  assert.match(own, /data-mr="bad\|on_activate"/);
+  assert.doesNotMatch(own, /data-mr-preview/);
+  assert.equal(activateSummary("light", { activate_brightness_pct: 10, activate_rgb: [255, 0, 0] }), "Licht einschalten (10 %, Farbe)");
+  assert.equal(activateSummary("light", null), "Licht einschalten");
+});
+
+test("Modus-Start: Weißton und Farbe schließen sich aus", () => {
+  const b = {};
+  setBehaviorField(b, "activate_color", { value: "kelvin" });
+  assert.deepEqual(b, { activate_kelvin: 2700, activate_rgb: null });
+  setBehaviorField(b, "activate_color", { value: "rgb" });
+  setBehaviorField(b, "activate_rgb", { value: "#00ff10" });
+  assert.deepEqual(b, { activate_kelvin: null, activate_rgb: [0, 255, 16] });
+  setBehaviorField(b, "activate_color", { value: "" });
+  assert.deepEqual(b, { activate_kelvin: null, activate_rgb: null });
 });

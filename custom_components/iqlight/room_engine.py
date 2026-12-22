@@ -25,6 +25,7 @@ from .delivery import PROFILE_SCOPE, SmartDelivery, is_available, needs_verify
 from .device_triggers import DEVICE_TRIGGER_DOMAIN
 from .models import Configuration, ExecutionResult, LightProfile, ProfileItem
 from .room_models import (
+    MODE_LIGHT_ACTIONS,
     ModeRoomSettings,
     PowerRule,
     Room,
@@ -747,7 +748,7 @@ class RoomEngine:
     def _has_mode_light(settings: ModeRoomSettings) -> bool:
         """True if the mode defines what this room's light looks like without motion."""
         return (
-            settings.on_activate == "off"
+            settings.on_activate in ("off", "light")
             or (settings.on_activate == "scene" and bool(settings.activate_scene))
             or (settings.on_activate == "items" and bool(settings.items))
         )
@@ -855,11 +856,27 @@ class RoomEngine:
         """Apply what the mode defines for this room. Returns (description, result)."""
         res = ExecutionResult(profile_id=f"room:{room.id}")
         restricted = grouped and room.has_targets
+        if settings.on_activate in ("off", "light") and not room.lights:
+            return None, res  # e.g. a room that only collects automations
         if settings.on_activate == "off":
             applied, errors = await self._lights(room, on=False, grouped=grouped)
             res.applied += applied
             res.errors.extend(errors)
             return "Licht aus", res
+        if settings.on_activate == "light":
+            values = settings.behavior
+            res = await self.delivery.deliver_items(
+                self._prepare_delivery(room, grouped=grouped),
+                self._uniform_items(
+                    room.lights,
+                    values.activate_brightness_pct,
+                    kelvin=values.activate_kelvin,
+                    rgb=values.activate_rgb,
+                ),
+                power_switches=room.power_switches,
+                transition=transition,
+            )
+            return f"Licht an ({values.activate_brightness_pct} %)", res
         if settings.on_activate == "scene" and settings.activate_scene:
             if restricted and not self._scene_fits(room.lights, settings.activate_scene):
                 return "Szene außerhalb der Leuchtenauswahl", res
@@ -945,7 +962,7 @@ class RoomEngine:
         )
         for room in rooms:
             settings = mode.room_settings(room.id)
-            if settings.on_activate in ("scene", "items"):
+            if settings.on_activate in MODE_LIGHT_ACTIONS:
                 for group in self._eff(room, mode).control_groups():
                     self._control(group).mode_on = True
             elif settings.on_activate == "keep":
@@ -1348,35 +1365,51 @@ class RoomEngine:
             else:
                 await self._lights(group, on=True)
 
+    def _uniform_items(
+        self,
+        lights: list[str],
+        brightness_pct: int | None,
+        *,
+        kelvin: int | None = None,
+        rgb: list[int] | None = None,
+    ) -> list[ProfileItem]:
+        """The same brightness and colour for every light; relays just switch on."""
+        brightness = (
+            max(1, min(255, int(round(brightness_pct * 255 / 100))))
+            if brightness_pct is not None
+            else None
+        )
+        items: list[ProfileItem] = []
+        for target in lights:
+            eid = self._light_entity(target)
+            if not eid:
+                continue
+            if eid.startswith("switch."):
+                items.append(ProfileItem(entity_id=eid, state="on"))
+            elif eid.startswith("light."):
+                items.append(
+                    ProfileItem(
+                        entity_id=eid,
+                        state="on",
+                        brightness=brightness,
+                        color_temp_kelvin=(
+                            kelvin if kelvin and self._supports_kelvin(eid) else None
+                        ),
+                        rgb_color=list(rgb) if rgb else None,
+                    )
+                )
+        return items
+
     async def _variant_color(
         self, room: Room, groups: list[Room], variant: RoomVariant, source: str
     ) -> None:
         """Zustandsvariante with fixed colour/brightness (e.g. red at 10 %)."""
         label = f"{variant.brightness_pct} %" if variant.brightness_pct is not None else "an"
         self._note(room, f"{source} → {'Farbe, ' if variant.rgb_color else ''}{label}")
-        brightness = (
-            max(1, min(255, int(round(variant.brightness_pct * 255 / 100))))
-            if variant.brightness_pct is not None
-            else None
-        )
         for group in groups:
-            items = []
-            for target in group.lights:
-                eid = self._light_entity(target)
-                if eid and eid.startswith("switch."):
-                    items.append(ProfileItem(entity_id=eid, state="on"))
-                elif eid:
-                    items.append(
-                        ProfileItem(
-                            entity_id=eid,
-                            state="on",
-                            brightness=brightness,
-                            rgb_color=list(variant.rgb_color) if variant.rgb_color else None,
-                        )
-                    )
             await self.delivery.deliver_items(
                 self._prepare_delivery(group, grouped=True),
-                items,
+                self._uniform_items(group.lights, variant.brightness_pct, rgb=variant.rgb_color),
                 power_switches=room.power_switches,
                 transition=0.0,  # no own fade, like a plain "Licht an"
                 cancel_existing=False,
@@ -1669,7 +1702,7 @@ class RoomEngine:
             elif off_action == "restore":
                 settings = mode.room_settings(room.id)
                 done, _res = await self._apply_mode_light(room, settings, 1.0, grouped=True)
-                rs.mode_on = settings.on_activate in ("scene", "items")
+                rs.mode_on = settings.on_activate in MODE_LIGHT_ACTIONS
                 if not self.delivery.pending_for_scope(self._scope(room)):
                     self._note(
                         room, f"Keine Bewegung mehr → Modus-Licht ({done or 'nichts hinterlegt'})"
@@ -1885,7 +1918,7 @@ class RoomEngine:
             self._take_over(
                 group,
                 switch_on=not turn_off and action != "restore",
-                mode_on=action == "restore" and settings.on_activate in ("scene", "items"),
+                mode_on=action == "restore" and settings.on_activate in MODE_LIGHT_ACTIONS,
             )
             if (shown := before.get(self._scope(group))) is not None:
                 rs = self._control(group)
@@ -2029,7 +2062,7 @@ class RoomEngine:
             rs.paused_until = None
             sensor = self._motion_sensor_for(group, mode)
             if self._has_mode_light(settings) and (over == "mode" or sensor is None):
-                rs.mode_on = settings.on_activate in ("scene", "items")
+                rs.mode_on = settings.on_activate in MODE_LIGHT_ACTIONS
                 by_mode.append(group)
             elif sensor is not None:
                 self._own_by_motion(

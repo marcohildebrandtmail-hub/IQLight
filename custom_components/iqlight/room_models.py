@@ -6,7 +6,7 @@ optional lux sensor.
 
 Every mode (profile) decides per room what happens:
 
-* when the mode is activated (keep, all off, scene, fixed light items),
+* when the mode is activated (keep, all off, all on, scene, fixed light items),
 * whether motion sensors switch the light (and which scene, per sensor if wanted),
 * what a wall switch does (nothing, toggle, bright, scene, restore the mode scene)
   and for how long motion is paused afterwards,
@@ -55,7 +55,11 @@ SWITCH_ACTIONS = (
     "off", "scene", "scene_on", "restore",
 )
 WINDOW_ACTIONS = ("normal", "block_motion", "lights_off", "lights_off_and_block", "light_on")
-ACTIVATE_ACTIONS = ("keep", "off", "scene", "items")
+ACTIVATE_ACTIONS = ("keep", "off", "light", "scene", "items")
+# Mode-wide default: only what makes sense for every room (a scene belongs to one room).
+GLOBAL_ACTIVATE_ACTIONS = ("keep", "off", "light")
+# The mode itself defines a light for the room; motion does not take it over.
+MODE_LIGHT_ACTIONS = ("light", "scene", "items")
 MOTION_OFF_ACTIONS = ("off", "scene", "restore", "keep")
 
 
@@ -155,6 +159,15 @@ def _optional_bool(raw: Any) -> bool | None:
             return False
         return None
     return bool(raw)
+
+
+def _optional_rgb(raw: Any) -> list[int] | None:
+    if not isinstance(raw, (list, tuple)) or len(raw) != 3:
+        return None
+    try:
+        return [max(0, min(255, int(v))) for v in raw]
+    except (TypeError, ValueError, OverflowError):
+        return None
 
 
 def _room_color(raw: Any) -> str:
@@ -375,6 +388,12 @@ class RoomBehavior:
     relay_motion_enabled: bool = True
     relay_motion_off_minutes: float = 5.0
     relay_switch_action: str = "toggle"
+    # When the mode starts. The action is a mode default only (a room has its own
+    # `on_activate`); brightness and colour of "light" exist for both.
+    activate_action: str = "keep"  # keep | off | light
+    activate_brightness_pct: int = 100
+    activate_kelvin: int | None = None  # white; None = colour unchanged
+    activate_rgb: list[int] | None = None  # wins over activate_kelvin
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -400,6 +419,10 @@ class RoomBehavior:
             "relay_motion_enabled": self.relay_motion_enabled,
             "relay_motion_off_minutes": self.relay_motion_off_minutes,
             "relay_switch_action": self.relay_switch_action,
+            "activate_action": self.activate_action,
+            "activate_brightness_pct": self.activate_brightness_pct,
+            "activate_kelvin": self.activate_kelvin,
+            "activate_rgb": list(self.activate_rgb) if self.activate_rgb else None,
         }
 
     @classmethod
@@ -434,6 +457,7 @@ class RoomBehavior:
             if "switch_kelvin" in raw
             else base.switch_kelvin
         )
+        activate_rgb = _optional_rgb(raw.get("activate_rgb", base.activate_rgb))
         try:
             bri = int(raw.get("switch_brightness_pct", base.switch_brightness_pct))
         except (TypeError, ValueError):
@@ -503,6 +527,19 @@ class RoomBehavior:
             relay_switch_action=_choice(
                 raw.get("relay_switch_action"), RELAY_SWITCH_ACTIONS, base.relay_switch_action
             ),
+            activate_action=_choice(
+                raw.get("activate_action"), GLOBAL_ACTIVATE_ACTIONS, base.activate_action
+            ),
+            activate_brightness_pct=(
+                _optional_int(raw.get("activate_brightness_pct"), 1, 100)
+                or base.activate_brightness_pct
+            ),
+            activate_kelvin=(
+                None
+                if activate_rgb
+                else _optional_int(raw.get("activate_kelvin", base.activate_kelvin), 1500, 10000)
+            ),
+            activate_rgb=activate_rgb,
         )
 
 
@@ -523,6 +560,7 @@ SWITCH_CATEGORY_FIELDS = (
     "switch_pause_minutes",
     "switch_kelvin",
 )
+ACTIVATE_LIGHT_FIELDS = ("activate_brightness_pct", "activate_kelvin", "activate_rgb")
 
 
 @dataclass
@@ -799,13 +837,6 @@ class RoomVariant:
     def from_dict(cls, raw: Any) -> RoomVariant | None:
         if not isinstance(raw, dict):
             return None
-        rgb = raw.get("rgb_color")
-        rgb_color = None
-        if isinstance(rgb, (list, tuple)) and len(rgb) == 3:
-            try:
-                rgb_color = [max(0, min(255, int(v))) for v in rgb]
-            except (TypeError, ValueError):
-                rgb_color = None
         time_from = _optional_hhmm(raw.get("motion_time_from"))
         time_to = _optional_hhmm(raw.get("motion_time_to"))
         if not (time_from and time_to):
@@ -817,7 +848,7 @@ class RoomVariant:
             lights=_entity_list(raw.get("lights"), CONTROL_DOMAINS),
             light_mode=_choice(raw.get("light_mode"), VARIANT_LIGHT_MODES, "normal"),
             scene=_optional_entity(raw.get("scene"), ("scene",)),
-            rgb_color=rgb_color,
+            rgb_color=_optional_rgb(raw.get("rgb_color")),
             brightness_pct=_optional_int(raw.get("brightness_pct"), 1, 100),
             off_seconds=_optional_float(raw.get("off_seconds"), 0.0, 43200.0),
             motion_time_from=time_from,
@@ -836,6 +867,9 @@ class ModeRoomSettings:
     use_global_brightness: bool | None = None
     use_global_switch: bool | None = None
     use_global_window: bool | None = None
+    # Not part of `use_defaults`: a room that already had its own start light before
+    # this existed keeps it, every other room follows the mode.
+    use_global_activate: bool | None = None
     behavior: RoomBehavior = field(default_factory=RoomBehavior)
     on_activate: str = "keep"
     activate_scene: str | None = None
@@ -873,6 +907,8 @@ class ModeRoomSettings:
             self.use_global_switch = self.use_defaults
         if self.use_global_window is None:
             self.use_global_window = self.use_defaults
+        if self.use_global_activate is None:
+            self.use_global_activate = self.on_activate == "keep"
         self.use_defaults = bool(
             self.use_global_motion
             and self.use_global_brightness
@@ -898,6 +934,7 @@ class ModeRoomSettings:
             "use_global_brightness": bool(self.use_global_brightness),
             "use_global_switch": bool(self.use_global_switch),
             "use_global_window": bool(self.use_global_window),
+            "use_global_activate": bool(self.use_global_activate),
             "behavior": self.behavior.to_dict(),
             "on_activate": self.on_activate,
             "activate_scene": self.activate_scene,
@@ -979,6 +1016,12 @@ class ModeRoomSettings:
         use_global_window = (
             bool(raw["use_global_window"]) if "use_global_window" in raw else legacy_default
         )
+        on_activate = _choice(raw.get("on_activate"), ACTIVATE_ACTIONS, "keep")
+        use_global_activate = (
+            bool(raw["use_global_activate"])
+            if "use_global_activate" in raw
+            else on_activate == "keep"
+        )
         behavior = RoomBehavior.from_dict(raw.get("behavior"), defaults)
         base = defaults or RoomBehavior()
 
@@ -1040,8 +1083,9 @@ class ModeRoomSettings:
             use_global_brightness=use_global_brightness,
             use_global_switch=use_global_switch,
             use_global_window=use_global_window,
+            use_global_activate=use_global_activate,
             behavior=behavior,
-            on_activate=_choice(raw.get("on_activate"), ACTIVATE_ACTIONS, "keep"),
+            on_activate=on_activate,
             activate_scene=_optional_entity(raw.get("activate_scene"), ("scene",)),
             items=[i for i in items if isinstance(i, dict)] if isinstance(items, list) else [],
             motion_scene=_optional_entity(raw.get("motion_scene"), ("scene",)),
@@ -1071,6 +1115,7 @@ class ModeRoomSettings:
                     "use_global_brightness": use_global_brightness,
                     "use_global_switch": use_global_switch,
                     "use_global_window": use_global_window,
+                    "use_global_activate": use_global_activate,
                 }[k]
             },
         )
@@ -1121,6 +1166,7 @@ PARKED_KEYS = (
     "use_global_brightness",
     "use_global_switch",
     "use_global_window",
+    "use_global_activate",
 )
 
 

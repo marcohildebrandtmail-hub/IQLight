@@ -4,6 +4,12 @@ Lokale Home-Assistant-Integration für **Lichtprofile, Live-Snapshots und Automa
 
 > **Wichtig:** IQLight greift nach der Installation **nicht** in bestehende Home-Assistant-Automatisierungen ein. Alles läuft vollständig lokal und opt-in.
 
+## Beim Modus-Start global schalten (v0.33.0)
+
+In den **Globalen Vorgaben** eines Modus steht jetzt ganz oben **„Beim Aktivieren des Modus“**: *Nichts ändern*, *Licht ausschalten* oder *Licht einschalten* (Helligkeit, dazu auf Wunsch ein Weißton oder eine Farbe). Die Vorgabe gilt für alle Räume, die dort auf **„Global“** stehen. Unter **„Eigene“** legst du für einzelne Räume etwas anderes fest, wie bisher auch eine Szene oder eine feste Lichtstimmung.
+
+Nach dem Update ändert sich nichts von allein: Räume, für die schon etwas eingestellt war, stehen auf „Eigene“ und behalten es. Alle anderen stehen auf „Global“, und die Vorgabe ist zunächst „Nichts ändern“.
+
 ## Bewegungslicht bei ausreichender Helligkeit ausschalten (v0.32.2)
 
 Unter **Helligkeit** lässt sich global oder pro Raum festlegen, wie viele Sekunden der Lux-Wert über dem Einschaltgrenzwert liegen muss, bevor das Bewegungslicht ausgeht. IQLight verwendet denselben Sensor und Grenzwert wie beim Einschalten. Sinkt der Wert zwischendurch oder ist der Sensor nicht verfügbar, beginnt die Wartezeit von vorn. Ein leeres Feld deaktiviert die Abschaltung.
@@ -200,7 +206,7 @@ Im Tab **Räume** bekommt jeder Raum einen eigenen farbig markierten Kasten mit:
 
 ### Pro Modus und Raum einstellbar
 
-- **Beim Aktivieren des Modus:** nichts ändern, Licht aus, Szene aktivieren oder eine feste Lichtstimmung (Helligkeit, RGB-Farbe, Kelvin + W/N/K-Schnelltasten, Effekte, WLED-Presets & Szenen – mit **Live-Test** und 1-Klick-Übernahme des aktuellen Raumlichts)
+- **Beim Aktivieren des Modus:** global für alle Räume oder je Raum eigen: nichts ändern, Licht aus, Licht an (Helligkeit, Weißton oder Farbe), je Raum zusätzlich Szene aktivieren oder eine feste Lichtstimmung (Helligkeit, RGB-Farbe, Kelvin + W/N/K-Schnelltasten, Effekte, WLED-Presets & Szenen – mit **Live-Test** und 1-Klick-Übernahme des aktuellen Raumlichts)
 - **Bewegungsmeldern:** an/aus, Szene bei Bewegung, Aktion bei **keiner** Bewegung (aus, Szene B, Modus-Licht wiederherstellen oder an lassen) nach X Minuten, **nur bei Dunkelheit** (`sun.sun`), **Zeitfenster** (auch über Mitternacht), nur unter X Lux – und **jeder einzelne Melder** abschaltbar oder mit eigener Szene, Aus-Aktion/-Szene, Nachlaufzeit, Lux-Grenze und Dunkelheitsregel
 - **Lichtschalter:** nichts tun (gesperrt), an/aus, hell (nochmal = aus), aus, Szene (nochmal = aus) oder Modus-Licht wiederherstellen; danach Bewegungsmelder X Minuten pausieren – **jeder Schalter einzeln** sperr- und konfigurierbar (mit eigenem Debounce pro Taste und korrekter Filterung von Release-/Repeat-Events)
 - **Fenster / Türen offen:** keine Auswirkung, Bewegungsmelder ignorieren, Licht aus oder **Licht aus & Bewegung sperren** – auch **jedes Fenster einzeln** einstellbar

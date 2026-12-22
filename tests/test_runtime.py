@@ -143,6 +143,16 @@ class RuntimeTests(unittest.IsolatedAsyncioTestCase):
         data = next(d for dom, s, d in self.hass.services.calls if (dom, s) == ("light", "turn_on"))
         self.assertEqual((data["brightness"], data["color_temp_kelvin"]), (100, 3000))
 
+    async def test_undo_covers_the_global_start_light(self) -> None:
+        for action, state in (("off", "on"), ("light", "off")):
+            with self.subTest(action=action):
+                self.hass.states.set(LIGHT, state)
+                self._add_mode("alarm", room_defaults={"activate_action": action})
+                await self.rt.activate_profile("alarm")
+                self.assertNotEqual(self.hass.states.get(LIGHT).state, state)
+                await self.rt.restore_previous()
+                self.assertEqual(self.hass.states.get(LIGHT).state, state)
+
     async def test_undo_without_backup_goes_to_normal(self) -> None:
         self._add_mode("leer")
         await self.rt.activate_profile("leer")

@@ -707,7 +707,7 @@ class IQLightRuntime:
                         if entity_domain(e) in ("light", "switch", "select", "input_select")
                     ]
                 )
-            elif rs.on_activate == "off":
+            elif rs.on_activate in ("off", "light"):
                 _add_many(
                     [
                         e
