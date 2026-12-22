@@ -1,5 +1,5 @@
-/* IQLight 0.28.1 · live overview tab (rooms with lights on, running timers) */
-import { brightnessToPercent, escapeHtml, formatOffDelay, formatTimestamp } from "./iqlight-utils.js?v=0.28.1";
+/* IQLight 0.29.0 · live overview tab (rooms with lights on, running timers) */
+import { brightnessToPercent, escapeHtml, formatOffDelay, formatTimestamp } from "./iqlight-utils.js?v=0.29.0";
 
 const SOURCE = {
   motion: { label: "Per Bewegungsmelder an", icon: "mdi:motion-sensor" },
@@ -86,6 +86,19 @@ export function litRooms(state) {
   return rooms
     .map((room) => ({ room, s: status[room.id] || {} }))
     .filter(({ s }) => (s.groups || []).some((g) => (g.lights_on || []).length));
+}
+
+/** How many lights of all rooms exist and are on; a light in two rooms counts once. */
+export function lightTotals(state) {
+  const all = new Set();
+  const on = new Set();
+  for (const room of state?.rooms || []) {
+    for (const group of state.room_status?.[room.id]?.groups || []) {
+      (group.lights || []).forEach((id) => all.add(id));
+      (group.lights_on || []).forEach((id) => on.add(id));
+    }
+  }
+  return { on: on.size, total: all.size };
 }
 
 /** Signature of all room lights' on/off and values, to re-render on hass changes. */

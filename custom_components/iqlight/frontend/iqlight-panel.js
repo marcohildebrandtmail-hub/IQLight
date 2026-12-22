@@ -1,5 +1,5 @@
-/* IQLight 0.28.1 · native ES module sidebar panel · zero build step */
-import { DESIGN_CSS, LOGO, masterSwitch } from "./iqlight-design.js?v=0.28.1";
+/* IQLight 0.29.0 · native ES module sidebar panel · zero build step */
+import { DESIGN_CSS, LOGO, masterSwitch } from "./iqlight-design.js?v=0.29.0";
 import {
   PRESET_COLORS,
   PRESET_ICONS,
@@ -11,28 +11,32 @@ import {
   liveSubscription,
   percentToBrightness,
   profileStatsText,
-} from "./iqlight-utils.js?v=0.28.1";
-import { bindCombinedTab, renderCombinedTab } from "./iqlight-combined.js?v=0.28.1";
+} from "./iqlight-utils.js?v=0.29.0";
+import { bindCombinedTab, renderCombinedTab } from "./iqlight-combined.js?v=0.29.0";
 import {
   bindModeRooms,
   bindRoomsTab,
   renderModeRooms,
   renderRoomsTab,
   setDaylightContext,
-} from "./iqlight-rooms.js?v=0.28.1";
-import { bindDaylightTab, renderDaylightTab } from "./iqlight-daylight.js?v=0.28.1";
+} from "./iqlight-rooms.js?v=0.29.0";
+import { bindDaylightTab, renderDaylightTab } from "./iqlight-daylight.js?v=0.29.0";
 import {
   OVERVIEW_CSS,
   bindOverviewTab,
   lightSignature,
+  lightTotals,
   litRooms,
   renderOverviewTab,
   tickOverview,
-} from "./iqlight-overview.js?v=0.28.1";
-import { LOG_CSS, bindLogTab, renderLogTab, tickLog } from "./iqlight-log.js?v=0.28.1";
+} from "./iqlight-overview.js?v=0.29.0";
+import { LOG_CSS, bindLogTab, renderLogTab, tickLog } from "./iqlight-log.js?v=0.29.0";
 
-const FRONTEND_VERSION = "0.28.1";
-const PANEL_TAG = "iqlight-panel-0-28-1";
+const FRONTEND_VERSION = "0.29.0";
+const PANEL_TAG = "iqlight-panel-0-29-0";
+
+// Lamps report their new state a moment after the command (Hue up to a few seconds).
+const LIGHTS_SETTLE_MS = 5000;
 
 const PANEL_CSS = `
 ${DESIGN_CSS}
@@ -139,6 +143,40 @@ ${LOG_CSS}
 .status-actions .btn { color: white; background: #17192dcc; border-color: #ffffff52; }
 .status-actions .btn:hover { background: #32364c; }
 .status-banner .room-switches { margin-top: 14px; }
+.all-lights {
+  position: absolute;
+  top: 24px;
+  right: 28px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 52px;
+  padding: 7px 14px;
+  border: 1px solid #ffffff52;
+  border-radius: 16px;
+  background: #17192dd9;
+  color: white;
+  text-align: left;
+}
+.all-lights:hover { background: #32364c; }
+.all-lights:disabled { opacity: .85; cursor: progress; }
+.all-lights > ha-icon { --mdc-icon-size: 25px; color: #aab3c7; }
+.all-lights[aria-checked="true"] > ha-icon { color: #ffd262; }
+.all-lights-text { display: grid; line-height: 1.3; font-weight: 600; }
+.all-lights-text small { font-size: 12px; font-weight: 500; color: #cbd3e3; }
+.all-lights::after {
+  content: "";
+  flex: none;
+  width: 44px;
+  height: 26px;
+  margin-left: auto;
+  border-radius: 30px;
+  background: radial-gradient(circle at 13px 50%, white 9px, transparent 10px), #77828f;
+}
+.all-lights[aria-checked="true"]::after {
+  background: radial-gradient(circle at 31px 50%, white 9px, transparent 10px), #d98e04;
+}
+.compact-status .all-lights { top: 18px; right: 20px; }
 .compact-status { padding: 18px 24px; min-height: auto; border-radius: 16px; }
 .compact-status .status-title { font-size: 22px; margin: 4px 0; }
 .compact-status .status-label { font-size: 10px; }
@@ -260,6 +298,7 @@ ${LOG_CSS}
   .status-banner::before { width: 100%; background-position: 10% center; --shade: linear-gradient(90deg, #101222f5, #101222bd 45%, #10122222 96%); }
   .status-title { font-size: 26px; max-width: 92%; margin-block: 8px 12px; }
   .status-label { font-size: 10px; }
+  .all-lights, .compact-status .all-lights { position: static; margin-top: 14px; width: 100%; }
   .status-meta { max-width: 100%; align-items: start; flex-direction: column; gap: 5px; font-size: 12px; }
   .status-meta span { text-shadow: 0 1px 4px #000; }
   .compact-status { padding: 14px 18px; }
@@ -1010,6 +1049,9 @@ class IQLightPanel extends HTMLElement {
     // Banner / settings state
     this._masterRoomsOpen = false;
     this._deferredRender = false;
+    // Licht-Hauptschalter: wanted state until the lamps report it (null = nothing pending)
+    this._lightsTarget = null;
+    this._lightsTimer = null;
   }
 
   set hass(hass) {
@@ -1138,6 +1180,7 @@ class IQLightPanel extends HTMLElement {
     this._unsub = liveSubscription(this._hass.connection, {
       onState: (msg) => {
         this._state = msg;
+        this._settleLightSwitch();
         this._renderUnlessTyping();
       },
       onOpen: async () => {
@@ -1363,6 +1406,55 @@ class IQLightPanel extends HTMLElement {
     } catch (err) {
       this._showToast(`Fehler: ${err?.message || err}`, true);
     }
+  }
+
+  _renderLightSwitch() {
+    const { on, total } = lightTotals(this._state);
+    if (!total) return "";
+    const target = this._lightsTarget;
+    const checked = target ?? on > 0;
+    let text = on ? `${on} von ${total} an` : "Alle aus";
+    if (target !== null) text = target ? "Wird eingeschaltet …" : "Wird ausgeschaltet …";
+    return `<button class="all-lights" id="btn-all-lights" role="switch" aria-checked="${checked}" aria-label="Alle Leuchten" title="Alle Leuchten ${checked ? "ausschalten" : "einschalten"}" ${target !== null ? "disabled" : ""}>
+      <ha-icon icon="mdi:${checked ? "lightbulb-group" : "lightbulb-group-outline"}"></ha-icon>
+      <span class="all-lights-text">Alle Leuchten<small>${text}</small></span>
+    </button>`;
+  }
+
+  async _switchAllLights() {
+    if (this._lightsTarget !== null) return;
+    const on = lightTotals(this._state).on === 0;
+    this._lightsTarget = on;
+    this._render();
+    try {
+      const res = await this._hass.callWS({ type: "iqlight/lights/switch_all", on });
+      this._state = res.state;
+      this._lightsTimer = setTimeout(() => this._endLightSwitch(), LIGHTS_SETTLE_MS);
+      this._settleLightSwitch();
+      const failed = res.result.errors?.length;
+      this._showToast(
+        `Alle Leuchten ${on ? "an" : "aus"}${failed ? ` (${failed} Fehler, siehe Protokoll)` : ""}`,
+        Boolean(failed)
+      );
+    } catch (err) {
+      this._lightsTarget = null;
+      this._showToast(`Fehler: ${err?.message || err}`, true);
+    }
+  }
+
+  // The switch shows the wanted state until the lamps have reported it.
+  _settleLightSwitch() {
+    if (this._lightsTimer === null) return; // nothing pending, or command still running
+    if ((lightTotals(this._state).on > 0) !== this._lightsTarget) return;
+    clearTimeout(this._lightsTimer);
+    this._lightsTimer = null;
+    this._lightsTarget = null;
+  }
+
+  _endLightSwitch() {
+    this._lightsTimer = null;
+    this._lightsTarget = null;
+    this._renderUnlessTyping();
   }
 
   async _setRoomEnabled(roomId, enabled) {
@@ -1784,6 +1876,7 @@ class IQLightPanel extends HTMLElement {
             <span><ha-icon icon="mdi:clock-outline"></ha-icon>
               ${st.last_applied_at ? `Zuletzt geschaltet um ${formatTimestamp(st.last_applied_at)}` : "Noch nicht geschaltet"}</span>
           </div>
+          ${this._renderLightSwitch()}
           ${!enabled ? `
             <div class="status-actions">
               ${rooms.length ? `<button class="btn" id="btn-master-rooms-toggle" aria-expanded="${this._masterRoomsOpen}">
@@ -1913,6 +2006,7 @@ class IQLightPanel extends HTMLElement {
       })
     );
 
+    r.getElementById("btn-all-lights")?.addEventListener("click", () => this._switchAllLights());
     r.getElementById("btn-master-enable")?.addEventListener("click", () => this._setEnabled(true));
     r.getElementById("btn-master-rooms-toggle")?.addEventListener("click", () => {
       this._masterRoomsOpen = !this._masterRoomsOpen;

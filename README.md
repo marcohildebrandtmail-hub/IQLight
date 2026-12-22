@@ -4,6 +4,15 @@ Lokale Home-Assistant-Integration für **Lichtprofile, Live-Snapshots und Automa
 
 > **Wichtig:** IQLight greift nach der Installation **nicht** in bestehende Home-Assistant-Automatisierungen ein. Alles läuft vollständig lokal und opt-in.
 
+## Licht-Hauptschalter im Banner (v0.29.0)
+
+Oben im Banner schaltet **Alle Leuchten** auf jedem Reiter das Licht im ganzen Haus. Darunter steht, wie viele Leuchten gerade an sind.
+
+- Ist irgendwo Licht an, schaltet ein Tipp **alles aus**. Ist alles aus, schaltet er **alles an**: in Räumen mit Tagesverlauf mit der Helligkeit und Farbtemperatur von jetzt, sonst mit dem letzten Wert der Lampe.
+- Geschaltet werden alle Leuchten, die einem IQLight-Raum zugeordnet sind, auch bei Hauptschalter AUS. Vorschalt-Schalter bleiben an.
+- Bewegungsmelder bleiben aktiv: Nach „alles aus“ geht das Licht bei der nächsten Bewegung wieder an. Nach „alles an“ bleibt es wie nach einem Lichtschalter-Druck an, bis es jemand ausschaltet.
+- Der Schalter oben rechts in der Kopfzeile ist weiterhin der **Hauptschalter** für IQLight selbst.
+
 ## Fehlerbehebungen nach kompletter Durchsicht (v0.28.1)
 
 - **Licht geht zuverlässig wieder aus:** auch wenn eine Zustandsvariante (z. B. „Im Bett“) beginnt oder endet, während das Licht an ist, wenn die Leuchten eines Raums bearbeitet werden, wenn der aktive Modus gelöscht wird oder wenn „Modus-Licht wiederherstellen“ gewählt ist, der Modus für den Raum aber kein Licht vorgibt.

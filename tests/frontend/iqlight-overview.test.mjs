@@ -4,6 +4,7 @@ import {
   automationsBehind,
   formatCountdown,
   lightSignature,
+  lightTotals,
   litRooms,
   renderOverviewTab,
 } from "../../custom_components/iqlight/frontend/iqlight-overview.js";
@@ -97,4 +98,14 @@ test("a variant that switches off at once shows no odd fraction of a minute", ()
   const html = renderOverviewTab({ _state: state, _hass: HASS, _catalog: {} });
   assert.match(html, /keine Bewegung mehr \(sofort\)/);
   assert.doesNotMatch(html, /0\.01/);
+});
+
+test("light totals count every light once, also when it is in two rooms", () => {
+  assert.deepEqual(lightTotals(STATE), { on: 1, total: 2 });
+  const st = structuredClone(STATE);
+  st.room_status.bad.groups[0].lights.push("light.kueche");
+  st.room_status.bad.groups[0].lights_on.push("light.kueche");
+  assert.deepEqual(lightTotals(st), { on: 1, total: 2 });
+  assert.deepEqual(lightTotals({ rooms: [{ id: "neu" }] }), { on: 0, total: 0 });
+  assert.deepEqual(lightTotals(null), { on: 0, total: 0 });
 });

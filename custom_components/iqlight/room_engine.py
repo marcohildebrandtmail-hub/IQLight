@@ -1301,6 +1301,64 @@ class RoomEngine:
                 )
         self._note(room, "Bewegung → wieder hell")
 
+    def _take_over(self, group: Room, *, switch_on: bool, mode_on: bool = False) -> None:
+        """A switch decides about these lights now: motion's timer and rules end."""
+        rs = self._control(group)
+        self._cancel_off(rs)
+        rs.dim_restore = None
+        rs.auto_on = False
+        rs.switch_on = switch_on
+        rs.mode_on = mode_on
+        rs.active_off_minutes = None
+        rs.active_off_action = None
+        rs.active_off_scene = None
+
+    async def async_switch_all(self, on: bool) -> ExecutionResult:
+        """Licht-Hauptschalter: every light of every room on or off.
+
+        It is a direct command, so it also works in rooms IQLight does not control
+        right now. Like after a wall switch, lights switched on here stay on.
+        """
+        rooms = [self._eff(r) for r in self._get_config().ordered_rooms() if r.lights]
+        total = ExecutionResult(profile_id="all_lights")
+        text = f"Licht-Hauptschalter → alle Leuchten {'an' if on else 'aus'}"
+        with self.log.action("manual", text=text, keep=True):
+            for applied, errors in await asyncio.gather(
+                *(self._switch_whole_room(room, on) for room in rooms)
+            ):
+                total.applied += applied
+                total.errors.extend(errors)
+        self._on_change()
+        return total
+
+    async def _switch_whole_room(self, room: Room, on: bool) -> tuple[int, list[str]]:
+        controlled = self.is_enabled(room.id)
+        for group in room.control_groups():
+            self._take_over(group, switch_on=on and controlled)
+        self._release_orphans(room, room.lights)
+        self._supersede_mode_items(room.lights)
+        self._note(room, f"Licht-Hauptschalter → {'an' if on else 'aus'}")
+        if not on:
+            # Dozens of needless "off" commands would only slow down Zigbee and Hue.
+            targets = [e for e in room.lights if self._can_switch_off(e)]
+            return await self._lights(room, on=False, grouped=False, targets=targets)
+        mode = self._get_mode()
+        moment = self.daylight_phase(room, mode) if controlled else None
+        if moment is None:
+            return await self._lights(room, on=True, grouped=False)
+        # Same values motion would give now, but no scene and nothing stays off.
+        items = self.daylight_items(room.lights, moment, mode.room_settings(room.id))
+        res = await self.delivery.deliver_items(
+            self._prepare_delivery(room, grouped=False),
+            [replace(i, state="on") if i.state == "off" else i for i in items],
+            power_switches=room.power_switches,
+        )
+        return res.applied, res.errors
+
+    def _can_switch_off(self, target: str) -> bool:
+        eid = self._light_entity(target)
+        return bool(eid) and _state(self.hass.states.get(eid)) not in ("off", "unavailable")
+
     async def async_switch_pressed(self, room: Room, switch: str) -> None:
         with self._action("switch", room, trigger=switch):
             await self._switch_pressed(room, switch)
@@ -1389,15 +1447,11 @@ class RoomEngine:
             self._note(room, "Lichtschalter → keine passende Szene für die zugewiesenen Leuchten")
             return
         for group in groups:
-            state = self._control(group)
-            self._cancel_off(state)
-            state.dim_restore = None
-            state.auto_on = False
-            state.switch_on = not turn_off and action != "restore"
-            state.mode_on = action == "restore" and settings.on_activate in ("scene", "items")
-            state.active_off_minutes = None
-            state.active_off_action = None
-            state.active_off_scene = None
+            self._take_over(
+                group,
+                switch_on=not turn_off and action != "restore",
+                mode_on=action == "restore" and settings.on_activate in ("scene", "items"),
+            )
         self._release_orphans(room, targets)
         self._supersede_mode_items(targets)
 
