@@ -3465,9 +3465,17 @@ export function renderSingleRoomModeBody(profile, room, cat, openSubPanels = nul
       ["on", "Relais auf AN"], ["off", "Relais auf AUS"], ["toggle", "Relais umschalten"],
     ];
     const actions = relayOnly ? [...relayActions] : [
-      ["off", "Licht ausschalten"], ["on", "Einschalten"],
-      ["max_on", "Max Hell (100 %, 4.000 K)"], ["max_toggle", "Aus / Max Hell umschalten"],
-      ["bright_normal", "Hell / zurück auf normal"], ["scene_on", "Hue-Szene aktivieren"],
+      ["toggle", "Hell / Aus umschalten"],
+      ["instant", "Hell / Aus sofort (0 Fade)"],
+      ["bright", "Immer erst hell (nochmal = aus)"],
+      ["bright_normal", "Hell / zurück auf normal"],
+      ["on", "Einschalten"],
+      ["off", "Licht ausschalten"],
+      ["max_on", "Max Hell (100 %, 4.000 K)"],
+      ["max_toggle", "Aus / Max Hell umschalten"],
+      ["scene", "Szene schalten (nochmal = aus)"],
+      ["scene_on", "Hue-Szene aktivieren"],
+      ["restore", "Modus-Licht wiederherstellen"],
     ];
     // Keep an existing legacy action visible until the user chooses a replacement.
     const actionLabel = (key) =>
@@ -3475,22 +3483,27 @@ export function renderSingleRoomModeBody(profile, room, cat, openSubPanels = nul
     if (ov.action && !actions.some(([id]) => id === ov.action)) {
       actions.push([ov.action, switchActionShort(ov.action)]);
     }
+    const targetBadge = selected
+      ? (selected.length
+          ? `<span class="badge badge-info">→ ${selected.map((id) => escapeHtml(nameOf(cat, id))).join(", ")}${relayOnly ? " · Relais" : ""}</span>`
+          : `<span class="badge badge-lock">Keine Leuchte</span>`)
+      : `<span class="badge badge-info">→ Alle im Raum${relayOnly ? " · Relais" : ""}</span>`;
     const hasBrightness = !relayOnly && !wledOnly && BRIGHT_ACTIONS.includes(effAction);
     const wledFields = wled.map((target) => {
       const field = `${escapeHtml(room.id)}|${escapeHtml(eid)}|`;
       const rule = ov.wled_actions?.[target] || {};
       const entry = findEntry(cat, target);
       const presets = [...new Set([...(entry?.options || []), ...(rule.preset ? [rule.preset] : [])])];
-      const actions = [
+      const wActions = [
         ["on", "WLED einschalten"], ["off", "WLED ausschalten"], ["toggle", "WLED umschalten"],
       ];
       if (entry?.preset_entity_id || rule.action === "preset") {
-        actions.push(["preset", "Preset aktivieren"]);
+        wActions.push(["preset", "Preset aktivieren"]);
       }
       return `<label class="field">WLED · ${escapeHtml(nameOf(cat, target))}
         <select data-mrsw="${field}wled_action|${escapeHtml(target)}">
           <option value="">Ein/Aus wie Raumaktion</option>
-          ${options(actions, rule.action)}
+          ${options(wActions, rule.action)}
         </select>
       </label>
       ${rule.action === "preset" ? `<label class="field">WLED-Preset
@@ -3500,17 +3513,25 @@ export function renderSingleRoomModeBody(profile, room, cat, openSubPanels = nul
         </select>
       </label>` : ""}`;
     }).join("");
+    const hasOwn = showReset || hasActiveSwitchOverride(ov);
     return `
-      <div class="override-row">
-        <label class="check-row" style="margin:0;min-width:170px;">
-          <input type="checkbox" data-mrsw="${escapeHtml(room.id)}|${escapeHtml(eid)}|enabled" ${ov.enabled !== false ? "checked" : ""} />
-          <b>${escapeHtml(nameOf(cat, eid))}</b>
-        </label>
+      <div class="room-box" style="margin-top:8px;padding:10px 12px;">
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+          <label class="check-row" style="margin:0;">
+            <input type="checkbox" data-mrsw="${escapeHtml(room.id)}|${escapeHtml(eid)}|enabled" ${ov.enabled !== false ? "checked" : ""} />
+            <b>${escapeHtml(nameOf(cat, eid))}</b>
+          </label>
+          ${targetBadge}
+          <span style="margin-left:auto;display:flex;align-items:center;gap:6px;">
+            ${ov.enabled === false ? `<span class="badge badge-lock">Schalter gesperrt</span>` : ""}
+            ${hasOwn ? `<button type="button" class="btn btn-sm" data-mrsw-reset="${escapeHtml(room.id)}|${escapeHtml(eid)}">${showReset ? "Auf Raum-Standard zurücksetzen" : "Zurücksetzen"}</button>` : ""}
+          </span>
+        </div>
         ${
           ov.enabled !== false
-            ? `<div class="override-fields">
-                ${wledOnly ? "" : `<label class="field">${relayOnly && wled.length ? "Relaisaktion" : mixed || wled.length ? "Leuchtenaktion" : ""}
-                <select aria-label="Aktion für ${escapeHtml(nameOf(cat, eid))}" data-mrsw="${escapeHtml(room.id)}|${escapeHtml(eid)}|action" style="min-width:170px;">
+            ? `<div class="form-grid compact" style="margin-top:8px;">
+                ${wledOnly ? "" : `<label class="field">${relayOnly && wled.length ? "Relaisaktion" : mixed || wled.length ? "Leuchtenaktion" : "Aktion"}
+                <select aria-label="Aktion für ${escapeHtml(nameOf(cat, eid))}" data-mrsw="${escapeHtml(room.id)}|${escapeHtml(eid)}|action">
                   <option value="" ${!ov.action ? "selected" : ""}>Wie Raum (${escapeHtml(actionLabel(b.switch_action))})</option>
                   ${options(actions, ov.action)}
                 </select>
@@ -3523,36 +3544,37 @@ export function renderSingleRoomModeBody(profile, room, cat, openSubPanels = nul
                 </label>` : ""}
                 ${
                   !relayOnly && !wledOnly && ["scene", "scene_on"].includes(effAction)
-                    ? sceneSelect(`data-mrsw="${escapeHtml(room.id)}|${escapeHtml(eid)}|scene"`, cat, room, ov.scene, rs.switch_scene ? "Szene: wie Raum" : "Szene auswählen")
+                    ? `<label class="field">Szene
+                        ${sceneSelect(`data-mrsw="${escapeHtml(room.id)}|${escapeHtml(eid)}|scene"`, cat, room, ov.scene, rs.switch_scene ? "Szene: wie Raum" : "Szene auswählen")}
+                      </label>`
                     : ""
                 }
                 ${
                   hasBrightness
-                    ? `<input type="number" min="1" max="100" step="1" value="${ov.brightness_pct ?? ""}" placeholder="%" title="Eigene Helligkeit %" style="width:74px;" data-mrsw="${escapeHtml(room.id)}|${escapeHtml(eid)}|brightness_pct" />`
-                    : ""
-                }
-                ${
-                  hasBrightness
-                    ? renderSwitchKelvinOverride(room.id, eid, ov.kelvin, b.switch_kelvin)
+                    ? `<label class="field">Helligkeit (%)
+                        <input type="number" min="1" max="100" step="1" value="${ov.brightness_pct ?? ""}" placeholder="${b.switch_brightness_pct}" data-mrsw="${escapeHtml(room.id)}|${escapeHtml(eid)}|brightness_pct" />
+                      </label>`
                     : ""
                 }
                 ${
                   b.motion_enabled && effAction !== "ignore"
-                    ? `<input type="number" min="0" max="720" step="1" value="${ov.pause_minutes ?? ""}" placeholder="Pause (m)" title="Eigene Pause nach Druck (Minuten)" style="width:94px;" data-mrsw="${escapeHtml(room.id)}|${escapeHtml(eid)}|pause_minutes" />`
+                    ? `<label class="field">Pause nach Druck (Min.)
+                        <input type="number" min="0" max="720" step="1" value="${ov.pause_minutes ?? ""}" placeholder="Standard (${b.switch_pause_minutes})" data-mrsw="${escapeHtml(room.id)}|${escapeHtml(eid)}|pause_minutes" />
+                      </label>`
                     : ""
                 }
                 ${wledFields}
-              </div>`
-            : `<span class="badge badge-lock">Schalter gesperrt</span>`
-        }
-        ${
-          showReset
-            ? `<button type="button" class="btn btn-sm" data-mrsw-reset="${escapeHtml(room.id)}|${escapeHtml(eid)}">Auf Raum-Standard zurücksetzen</button>`
+              </div>
+              ${hasBrightness ? `<div style="margin-top:8px;">${renderSwitchKelvinOverride(room.id, eid, ov.kelvin, b.switch_kelvin)}</div>` : ""}`
             : ""
         }
       </div>`;
   };
 
+  const multiIndividual =
+    !gSwitch &&
+    switches.length > 1 &&
+    !(b.switch_action === "ignore" && activeSwitchOvs.length === 0);
   let switchOverridesHtml = "";
   if (gSwitch) {
     switchOverridesHtml = globalDeviceHint("Schalter", switches, cat);
@@ -3561,14 +3583,16 @@ export function renderSingleRoomModeBody(profile, room, cat, openSubPanels = nul
     switchOverridesHtml = `<div style="margin-top:10px;">
       ${renderSwitchOverrideRow(eid, { showReset: activeSwitchOvs.length > 0 })}
     </div>`;
+  } else if (multiIndividual) {
+    switchOverridesHtml = `<div style="margin-top:6px;">
+      <div class="item-meta" style="margin-bottom:4px;">Jede Taste / jeder Schalter kann hier einzeln eingestellt werden.</div>
+      ${switches.map((eid) => renderSwitchOverrideRow(eid)).join("")}
+    </div>`;
   } else if (switches.length > 1) {
     const key = `switch:${room.id}`;
     const defOpen = activeSwitchOvs.length > 0;
     const isOpen = isSubPanelOpen(openSubPanels, key, defOpen);
-    const label =
-      b.switch_action === "ignore" && activeSwitchOvs.length === 0
-        ? `Einzelne Schalter trotzdem freigeben (${switches.length})`
-        : `Einzelne Schalter / Taster abweichend einstellen (${switches.length})`;
+    const label = `Einzelne Schalter trotzdem freigeben (${switches.length})`;
     switchOverridesHtml = `<div style="margin-top:10px;">
       <button type="button" class="subpanel-toggle" data-subpanel="${escapeHtml(key)}" data-default-open="${defOpen ? "1" : "0"}">
         <span>${escapeHtml(label)}</span>
@@ -3826,45 +3850,103 @@ export function renderSingleRoomModeBody(profile, room, cat, openSubPanels = nul
             <div class="sub-card-title">
               <ha-icon icon="mdi:light-switch" style="--mdc-icon-size:17px;"></ha-icon>
               Lichtschalter / Taster
-              <span class="badge ${switchBadgeCls}">${escapeHtml(switchBadgeLabel)}</span>
+              ${multiIndividual && activeSwitchOvs.length === switches.length ? "" : `<span class="badge ${switchBadgeCls}">${escapeHtml(switchBadgeLabel)}</span>`}
               ${showCustomSwitchBadge ? `<span class="badge badge-info">eigene Regel</span>` : ""}
               ${!gSwitch && switches.length > 1 && activeSwitchOvs.length > 0 ? `<span class="badge badge-info">${activeSwitchOvs.length} Tasten individuell</span>` : ""}
               <span style="margin-left:auto;">${renderSegToggle(room.id, "use_global_switch", gSwitch)}</span>
             </div>
             ${
               gSwitch
-                ? `<div class="global-hint"><span><b>Global${relay ? " · Relais" : ""}</b>: ${escapeHtml(globalSwitchParts.join(" · "))}</span></div>`
-                : `<div class="form-grid compact" style="margin-bottom:8px;">
-                    <label class="field">Lichtschalter gedrückt
-                      <select data-rb="${escapeHtml(room.id)}|switch_action">${options(relay ? [...RELAY_SWITCH_ACTIONS, ...SWITCH_ACTIONS.filter(([k]) => k === b.switch_action && !RELAY_SWITCH_ACTIONS.some(([r]) => r === k))] : SWITCH_ACTIONS, b.switch_action)}</select>
-                    </label>
+                ? `<div class="global-hint"><span><b>Global${relay ? " · Relais" : ""}</b>: ${escapeHtml(globalSwitchParts.join(" · "))}</span></div>
+                   ${
+                     ["scene", "scene_on"].includes(b.switch_action)
+                       ? `<div class="form-grid compact" style="margin-top:8px;">
+                           <label class="field">Szene für den Lichtschalter
+                             ${sceneSelect(`data-mr="${escapeHtml(room.id)}|switch_scene"`, cat, room, rs.switch_scene, "Keine Szene – hell schalten")}
+                           </label>
+                         </div>`
+                       : ""
+                   }
+                   ${switchOverridesHtml}`
+                : multiIndividual
+                  ? `${switchOverridesHtml}
+                     ${(() => {
+                       const defKey = `switch-default:${room.id}`;
+                       const defOpen = isSubPanelOpen(openSubPanels, defKey, false);
+                       const defSummary = `${switchActionShort(b.switch_action)}${b.motion_enabled && b.switch_action !== "ignore" ? ` · ${b.switch_pause_minutes} min Pause` : ""}`;
+                       return `<div style="margin-top:10px;">
+                         <button type="button" class="subpanel-toggle" data-subpanel="${escapeHtml(defKey)}" data-default-open="0">
+                           <span>Raum-Standard für Tasten ohne eigene Auswahl (${escapeHtml(defSummary)})</span>
+                           <span style="margin-left:auto;">${defOpen ? "▴" : "▾"}</span>
+                         </button>
+                         ${
+                           defOpen
+                             ? `<div style="margin-top:8px;">
+                                 <div class="form-grid compact" style="margin-bottom:8px;">
+                                   <label class="field">Lichtschalter gedrückt
+                                     <select data-rb="${escapeHtml(room.id)}|switch_action">${options(relay ? [...RELAY_SWITCH_ACTIONS, ...SWITCH_ACTIONS.filter(([k]) => k === b.switch_action && !RELAY_SWITCH_ACTIONS.some(([r]) => r === k))] : SWITCH_ACTIONS, b.switch_action)}</select>
+                                   </label>
+                                   ${
+                                     !relay && BRIGHT_ACTIONS.includes(b.switch_action)
+                                       ? `<label class="field">Helligkeit beim Einschalten (%)
+                                           <input type="number" min="1" max="100" step="1" value="${b.switch_brightness_pct}" data-rb="${escapeHtml(room.id)}|switch_brightness_pct" />
+                                         </label>
+                                         ${renderKelvinField(room.id, b.switch_kelvin)}`
+                                       : ""
+                                   }
+                                   ${
+                                     b.motion_enabled && b.switch_action !== "ignore"
+                                       ? `<label class="field">Bewegungsmelder danach pausieren (Minuten)
+                                           <input type="number" min="0" max="720" step="1" value="${b.switch_pause_minutes}" data-rb="${escapeHtml(room.id)}|switch_pause_minutes" />
+                                         </label>`
+                                       : ""
+                                   }
+                                 </div>
+                                 ${
+                                   ["scene", "scene_on"].includes(b.switch_action)
+                                     ? `<div class="form-grid compact">
+                                         <label class="field">Szene für den Lichtschalter
+                                           ${sceneSelect(`data-mr="${escapeHtml(room.id)}|switch_scene"`, cat, room, rs.switch_scene, "Keine Szene – hell schalten")}
+                                         </label>
+                                       </div>`
+                                     : ""
+                                 }
+                               </div>`
+                             : ""
+                         }
+                       </div>`;
+                     })()}`
+                  : `<div class="form-grid compact" style="margin-bottom:8px;">
+                      <label class="field">Lichtschalter gedrückt
+                        <select data-rb="${escapeHtml(room.id)}|switch_action">${options(relay ? [...RELAY_SWITCH_ACTIONS, ...SWITCH_ACTIONS.filter(([k]) => k === b.switch_action && !RELAY_SWITCH_ACTIONS.some(([r]) => r === k))] : SWITCH_ACTIONS, b.switch_action)}</select>
+                      </label>
+                      ${
+                        !relay && BRIGHT_ACTIONS.includes(b.switch_action)
+                          ? `<label class="field">Helligkeit beim Einschalten (%)
+                              <input type="number" min="1" max="100" step="1" value="${b.switch_brightness_pct}" data-rb="${escapeHtml(room.id)}|switch_brightness_pct" />
+                            </label>
+                            ${renderKelvinField(room.id, b.switch_kelvin)}`
+                          : ""
+                      }
+                      ${
+                        b.motion_enabled && b.switch_action !== "ignore"
+                          ? `<label class="field">Bewegungsmelder danach pausieren (Minuten)
+                              <input type="number" min="0" max="720" step="1" value="${b.switch_pause_minutes}" data-rb="${escapeHtml(room.id)}|switch_pause_minutes" />
+                            </label>`
+                          : ""
+                      }
+                    </div>
                     ${
-                      !relay && BRIGHT_ACTIONS.includes(b.switch_action)
-                        ? `<label class="field">Helligkeit beim Einschalten (%)
-                            <input type="number" min="1" max="100" step="1" value="${b.switch_brightness_pct}" data-rb="${escapeHtml(room.id)}|switch_brightness_pct" />
-                          </label>
-                          ${renderKelvinField(room.id, b.switch_kelvin)}`
+                      ["scene", "scene_on"].includes(b.switch_action)
+                        ? `<div class="form-grid compact">
+                            <label class="field">Szene für den Lichtschalter
+                              ${sceneSelect(`data-mr="${escapeHtml(room.id)}|switch_scene"`, cat, room, rs.switch_scene, "Keine Szene – hell schalten")}
+                            </label>
+                          </div>`
                         : ""
                     }
-                    ${
-                      b.motion_enabled && b.switch_action !== "ignore"
-                        ? `<label class="field">Bewegungsmelder danach pausieren (Minuten)
-                            <input type="number" min="0" max="720" step="1" value="${b.switch_pause_minutes}" data-rb="${escapeHtml(room.id)}|switch_pause_minutes" />
-                          </label>`
-                        : ""
-                    }
-                  </div>`
+                    ${switchOverridesHtml}`
             }
-            ${
-              ["scene", "scene_on"].includes(b.switch_action)
-                ? `<div class="form-grid compact">
-                    <label class="field">Szene für den Lichtschalter
-                      ${sceneSelect(`data-mr="${escapeHtml(room.id)}|switch_scene"`, cat, room, rs.switch_scene, "Keine Szene – hell schalten")}
-                    </label>
-                  </div>`
-                : ""
-            }
-            ${switchOverridesHtml}
           </div>`
     }
 

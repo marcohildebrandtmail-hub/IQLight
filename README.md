@@ -17,6 +17,10 @@ Manche LED-Controller hängen hinter einer geschalteten Steckdose und brauchen n
 
 **Taster „Hell / zurück auf normal“:** Der erste Druck schaltet hell, der zweite holt das normale Licht zurück (Tagesverlauf, Szene oder Modus-Licht), statt auszuschalten. Danach sind die Bewegungsmelder wieder zuständig und schalten das Licht nach der eingestellten Zeit aus.
 
+## Einzelne Schalter-Konfiguration bei mehreren Tasten (v0.31.2)
+
+Hat ein Raum mehrere Lichtschalter oder Taster (z. B. ein Mehrfach-Wandtaster), zeigt IQLight unter **Eigene** jede Taste direkt als eigene Karte mit ihrem zugewiesenen Ziel-Licht und allen Aktionen an. Der gemeinsame Raum-Standard bleibt darunter einklappbar für Tasten ohne eigene Auswahl.
+
 ## Sofort-Zustandsvarianten (v0.31.0)
 
 In den **Zustandsvarianten** eines Raums gibt es jetzt die Option **Sofort bei Zustandswechsel umschalten** (`apply_immediately`). Damit reagiert IQLight auch ohne neue Bewegung direkt auf den Zustandswechsel der Bedingung:
