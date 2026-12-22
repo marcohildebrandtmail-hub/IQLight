@@ -4,6 +4,10 @@ Lokale Home-Assistant-Integration für **Lichtprofile, Live-Snapshots und Automa
 
 > **Wichtig:** IQLight greift nach der Installation **nicht** in bestehende Home-Assistant-Automatisierungen ein. Alles läuft vollständig lokal und opt-in.
 
+## Einzelne Schalter-Konfiguration bei mehreren Tasten (v0.31.2)
+
+Hat ein Raum mehrere Lichtschalter oder Taster (z. B. ein Mehrfach-Wandtaster), zeigt IQLight unter **Eigene** jede Taste direkt als eigene Karte mit ihrem zugewiesenen Ziel-Licht und allen Aktionen an. Der gemeinsame Raum-Standard bleibt darunter einklappbar für Tasten ohne eigene Auswahl.
+
 ## Sofort-Zustandsvarianten (v0.31.0)
 
 In den **Zustandsvarianten** eines Raums gibt es jetzt die Option **Sofort bei Zustandswechsel umschalten** (`apply_immediately`). Damit reagiert IQLight auch ohne neue Bewegung direkt auf den Zustandswechsel der Bedingung:

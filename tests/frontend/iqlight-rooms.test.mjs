@@ -891,3 +891,52 @@ test("Raumkarte: Regeln, die es im Raum nicht gibt, stehen als Strich", () => {
   assert.equal(renderRoomRuleSources(normal, { id: "r", lights: ["light.a"] }, {}), "");
   assert.equal(renderRoomRuleSources(undefined, { id: "r", switches: ["event.t"] }, {}), "");
 });
+
+test("Mehrere Schalter unter Eigene: jede Taste einzeln sichtbar mit Ziel-Leuchte und eingeklapptem Raum-Standard", () => {
+  const cat = {
+    lights: [
+      { entity_id: "light.decke", name: "Wohnzimmer TV Decke" },
+      { entity_id: "light.gebamsel", name: "Gebamsel TV", supported_color_modes: ["onoff"] },
+    ],
+    buttons: [
+      { entity_id: "event.left", name: "Taste links" },
+      { entity_id: "event.right", name: "Taste rechts" },
+      { entity_id: "event.hold", name: "Taste lang" },
+    ],
+  };
+  const room = {
+    id: "tv",
+    name: "Wohnzimmer TV",
+    lights: ["light.decke", "light.gebamsel"],
+    switches: ["event.left", "event.right", "event.hold"],
+    switch_targets: {
+      "event.left": ["light.decke"],
+      "event.right": ["light.gebamsel"],
+    },
+    motion_sensors: ["binary_sensor.tv"],
+    windows: [],
+  };
+  const rs = {
+    ...emptyRoomSettings(),
+    use_global_switch: false,
+    behavior: { ...emptyRoomSettings().behavior, motion_enabled: true, switch_action: "scene", switch_pause_minutes: 10 },
+  };
+  const profile = { id: "normal", name: "Natürliches Licht", room_defaults: {}, rooms: { tv: rs } };
+
+  const html = renderSingleRoomModeBody(profile, room, cat, new Set());
+  assert.match(html, /Jede Taste \/ jeder Schalter kann hier einzeln eingestellt werden/);
+  assert.match(html, /data-mrsw="tv\|event\.left\|action"/);
+  assert.match(html, /data-mrsw="tv\|event\.right\|action"/);
+  assert.match(html, /data-mrsw="tv\|event\.hold\|action"/);
+  assert.match(html, /→ Wohnzimmer TV Decke/);
+  assert.match(html, /→ Gebamsel TV · Relais/);
+  assert.match(html, /→ Alle im Raum/);
+  assert.match(html, /Pause nach Druck \(Min\.\)/);
+  assert.match(html, /value="toggle"\s*>Hell \/ Aus umschalten/);
+  assert.match(html, /value="restore"\s*>Modus-Licht wiederherstellen/);
+  assert.match(html, /data-subpanel="switch-default:tv"/);
+  assert.doesNotMatch(html, /data-rb="tv\|switch_action"/);
+
+  const expanded = renderSingleRoomModeBody(profile, room, cat, new Set(["switch-default:tv:open"]));
+  assert.match(expanded, /data-rb="tv\|switch_action"/);
+});
