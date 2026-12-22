@@ -327,5 +327,94 @@ class EngineTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("brightness", call)
 
 
+class BrightOffTests(unittest.IsolatedAsyncioTestCase):
+    room_lux = "sensor.flur_helligkeit"
+    global_lux = "sensor.haus_aussenhelligkeit"
+    motion = "binary_sensor.kueche_bewegung"
+    light = "light.kueche"
+
+    def _harness(self, seconds=20):
+        cfg, room = _config_with_room(
+            lux_sensor=self.room_lux,
+            motion_targets={self.motion: [self.light]},
+        )
+        profile = cfg.profiles["normal"]
+        profile.room_defaults.motion_lux_sensor = self.global_lux
+        profile.room_defaults.motion_max_lux = 5000
+        profile.room_defaults.motion_bright_off_seconds = seconds
+        profile.rooms[room.id] = models.ModeRoomSettings.from_dict({
+            "sensor_overrides": {self.motion: {"max_lux": 2000}},
+        }, profile.room_defaults)
+        h = Harness(cfg)
+        h.hass.states.set(self.global_lux, "1900")
+        h.hass.states.set(self.room_lux, "1800")
+        return h, room
+
+    async def test_bright_off_uses_effective_sensor_and_limit_continuously(self):
+        h, room = self._harness()
+        self.assertIn(self.global_lux, h.engine.tracked_entities())
+        self.assertNotIn(self.room_lux, h.engine.tracked_entities())
+        await h.change(self.motion, "on")
+        self.assertEqual(h.hass.states.get(self.light).state, "on")
+        h.hass.states.set("switch.kueche_led", "on")
+        h.hass.services.calls.clear()
+
+        await h.change(self.room_lux, "3000")
+        await h.clock.advance(25)
+        await h.change(self.global_lux, "2100")
+        await h.clock.advance(10)
+        await h.change(self.global_lux, "unavailable")
+        await h.clock.advance(10)
+        await h.change(self.global_lux, "2200")
+        await h.clock.advance(10)
+        await h.change(self.global_lux, "2300")
+        await h.clock.advance(9)
+        self.assertEqual(h.hass.services.calls, [])
+        await h.clock.advance(1)
+
+        self.assertEqual(
+            h.hass.services.calls, [("light", "turn_off", {"entity_id": [self.light]})]
+        )
+        self.assertEqual(h.hass.states.get("switch.kueche_led").state, "on")
+        entry = h.engine.log.query(room_id=room.id)["entries"][0]
+        self.assertEqual(entry["trigger"], self.global_lux)
+        self.assertIn("20 s über 2000 lx", entry["text"])
+
+    async def test_bright_off_leaves_manually_switched_light_alone(self):
+        h, room = self._harness()
+        h.cfg.profiles["normal"].room_defaults.switch_action = "on"
+        room.switch_targets["event.kueche_taster"] = [self.light]
+        await h.change(self.motion, "on")
+        await h.change(self.global_lux, "3000")
+        await h.engine.async_switch_pressed(room, "event.kueche_taster")
+        self.assertEqual(h.hass.states.get(self.light).state, "on")
+        h.hass.services.calls.clear()
+        await h.clock.advance(20)
+        self.assertEqual(h.hass.services.calls, [])
+
+    async def test_bright_off_can_use_room_fallback_and_zero_delay(self):
+        h, room = self._harness()
+        prof = h.cfg.profiles["normal"]
+        settings = prof.rooms[room.id]
+        settings.use_global_brightness = False
+        settings.behavior.motion_lux_sensor = None
+        settings.behavior.motion_bright_off_seconds = 0
+        await h.change(self.motion, "on")
+        await h.change(self.room_lux, "2000")
+        await h.clock.advance(1)
+        self.assertEqual(h.hass.states.get(self.light).state, "on")
+        await h.change(self.room_lux, "2001")
+        await h.clock.advance(0)
+        self.assertEqual(h.hass.states.get(self.light).state, "off")
+
+    async def test_bright_off_is_disabled_without_seconds(self):
+        h, _room = self._harness(seconds=None)
+        await h.change(self.motion, "on")
+        self.assertNotIn(self.global_lux, h.engine.tracked_entities())
+        await h.change(self.global_lux, "3000")
+        await h.clock.advance(60)
+        self.assertEqual(h.hass.states.get(self.light).state, "on")
+
+
 if __name__ == "__main__":
     unittest.main()

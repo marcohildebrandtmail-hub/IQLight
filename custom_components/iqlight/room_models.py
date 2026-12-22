@@ -140,7 +140,7 @@ def _optional_int(raw: Any, lo: int, hi: int) -> int | None:
         return None
     try:
         return max(lo, min(hi, int(round(float(raw)))))
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return None
 
 
@@ -356,6 +356,7 @@ class RoomBehavior:
     motion_off_action: str = "off"  # off | scene | restore | keep
     motion_lux_sensor: str | None = None  # optional global/per-room lux sensor override
     motion_max_lux: float | None = None  # only switch on below this illuminance
+    motion_bright_off_seconds: int | None = None  # switch off after this long above max lux
     motion_only_when_dark: bool = False
     motion_time_from: str | None = None
     motion_time_to: str | None = None
@@ -382,6 +383,7 @@ class RoomBehavior:
             "motion_off_action": self.motion_off_action,
             "motion_lux_sensor": self.motion_lux_sensor,
             "motion_max_lux": self.motion_max_lux,
+            "motion_bright_off_seconds": self.motion_bright_off_seconds,
             "motion_only_when_dark": self.motion_only_when_dark,
             "motion_time_from": self.motion_time_from,
             "motion_time_to": self.motion_time_to,
@@ -449,6 +451,9 @@ class RoomBehavior:
             ),
             motion_lux_sensor=lux_sensor,
             motion_max_lux=max_lux,
+            motion_bright_off_seconds=_optional_int(
+                raw.get("motion_bright_off_seconds", base.motion_bright_off_seconds), 0, 43200
+            ),
             motion_only_when_dark=bool(
                 raw.get("motion_only_when_dark", base.motion_only_when_dark)
             ),

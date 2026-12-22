@@ -263,6 +263,9 @@ class LightProfile:
             motion_off_action=d.motion_off_action if g_motion else b.motion_off_action,
             motion_lux_sensor=d.motion_lux_sensor if g_bright else b.motion_lux_sensor,
             motion_max_lux=d.motion_max_lux if g_bright else b.motion_max_lux,
+            motion_bright_off_seconds=(
+                d.motion_bright_off_seconds if g_bright else b.motion_bright_off_seconds
+            ),
             motion_only_when_dark=d.motion_only_when_dark if g_bright else b.motion_only_when_dark,
             motion_time_from=(
                 settings.motion_time_from

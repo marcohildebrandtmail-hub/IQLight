@@ -4,6 +4,10 @@ Lokale Home-Assistant-Integration für **Lichtprofile, Live-Snapshots und Automa
 
 > **Wichtig:** IQLight greift nach der Installation **nicht** in bestehende Home-Assistant-Automatisierungen ein. Alles läuft vollständig lokal und opt-in.
 
+## Bewegungslicht bei ausreichender Helligkeit ausschalten (v0.32.2)
+
+Unter **Helligkeit** lässt sich global oder pro Raum festlegen, wie viele Sekunden der Lux-Wert über dem Einschaltgrenzwert liegen muss, bevor das Bewegungslicht ausgeht. IQLight verwendet denselben Sensor und Grenzwert wie beim Einschalten. Sinkt der Wert zwischendurch oder ist der Sensor nicht verfügbar, beginnt die Wartezeit von vorn. Ein leeres Feld deaktiviert die Abschaltung.
+
 ## Fehlerkorrektur für Bewegungszeitfenster (v0.32.1)
 
 Außerhalb des eingestellten Bewegungszeitfensters übernimmt IQLight bereits eingeschaltetes Licht nicht mehr. Der Tagesverlauf passt bewegungsgesteuertes Licht nur innerhalb des Zeitfensters an. Ein laufender Ausschalt-Timer kann wie gewohnt auslaufen.

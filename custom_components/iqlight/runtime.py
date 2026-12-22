@@ -539,7 +539,10 @@ class IQLightRuntime:
                 return  # only brightness or colour changed
             if self.stopped:
                 return
-            self.rooms.power_state_changed(event.data.get("entity_id", ""), old, new)
+            entity_id = event.data.get("entity_id", "")
+            self.rooms.power_state_changed(entity_id, old, new)
+            if getattr(old, "state", None) == "on" and getattr(new, "state", None) == "off":
+                self.rooms.light_switched_off(entity_id)
             if self._light_publish is None:
                 self._light_publish = self.hass.loop.call_later(LIGHT_PUBLISH_DELAY, _publish)
 

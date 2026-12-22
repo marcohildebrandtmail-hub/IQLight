@@ -492,6 +492,19 @@ test("global brightness section is hidden while motion sensors are off", () => {
   assert.match(renderGlobalDefaultsForm({ motion_enabled: true }, {}, []), /Helligkeit \(Global\)/);
 });
 
+test("brightness-off duration follows the selected brightness defaults", () => {
+  const defaults = { motion_enabled: true, motion_max_lux: 5000, motion_bright_off_seconds: 45 };
+  const room = { id: "hwr", name: "HWR", motion_sensors: ["binary_sensor.hwr"], lights: ["light.hwr"] };
+  const settings = { ...emptyRoomSettings(), behavior: { motion_bright_off_seconds: 0 } };
+  const profile = { id: "normal", name: "Natürliches Licht", room_defaults: defaults, rooms: { hwr: settings } };
+  assert.match(renderGlobalDefaultsForm(defaults, {}, []), /value="45"\s+placeholder="[^"]*" data-rb="default\|motion_bright_off_seconds"/);
+  assert.equal(effectiveRoomBehavior(defaults, settings).motion_bright_off_seconds, 45);
+  assert.match(renderSingleRoomModeBody(profile, room, {}), /Aus nach 45 s über 5000 lx/);
+  settings.use_global_brightness = false;
+  assert.equal(effectiveRoomBehavior(defaults, settings).motion_bright_off_seconds, 0);
+  assert.match(renderSingleRoomModeBody(profile, room, {}), /value="0"\s+placeholder="[^"]*" data-rb="hwr\|motion_bright_off_seconds"/);
+});
+
 test("switch colour temperature slider with Normalweiß mark", () => {
   const off = renderGlobalDefaultsForm({ motion_enabled: false, switch_action: "toggle", switch_kelvin: null }, {}, []);
   assert.match(off, /Farbtemperatur beim Einschalten festlegen/);

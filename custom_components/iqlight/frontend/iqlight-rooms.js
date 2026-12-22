@@ -1,4 +1,4 @@
-/* IQLight 0.32.1 · rooms tab and per-mode room rules · zero dependencies */
+/* IQLight 0.32.2 · rooms tab and per-mode room rules · zero dependencies */
 import {
   LIGHT_KIND_META,
   brightnessToPercent,
@@ -8,8 +8,8 @@ import {
   itemSwatchColor,
   percentToBrightness,
   roomKindMeta,
-} from "./iqlight-utils.js?v=0.32.1";
-import { formatCalibrationBadge } from "./iqlight-combined.js?v=0.32.1";
+} from "./iqlight-utils.js?v=0.32.2";
+import { formatCalibrationBadge } from "./iqlight-combined.js?v=0.32.2";
 
 const ROOM_CAL_KELVINS = [2700, 3500, 4000, 5000, 6500];
 
@@ -241,6 +241,7 @@ export const DEFAULT_BEHAVIOR = {
   motion_off_action: "off",
   motion_lux_sensor: null,
   motion_max_lux: null,
+  motion_bright_off_seconds: null,
   motion_only_when_dark: false,
   motion_time_from: null,
   motion_time_to: null,
@@ -294,7 +295,9 @@ const CATEGORY_FIELDS = {
     "motion_dim_percent",
     "motion_dim_seconds",
   ],
-  use_global_brightness: ["motion_lux_sensor", "motion_max_lux", "motion_only_when_dark"],
+  use_global_brightness: [
+    "motion_lux_sensor", "motion_max_lux", "motion_bright_off_seconds", "motion_only_when_dark",
+  ],
   use_global_switch: ["switch_action", "switch_brightness_pct", "switch_pause_minutes", "switch_kelvin"],
   use_global_window: ["window_action", "window_delay_seconds"],
 };
@@ -344,6 +347,7 @@ export function effectiveRoomBehavior(defaults, rs) {
     motion_off_action: gMotion ? d.motion_off_action : b.motion_off_action,
     motion_lux_sensor: gBright ? d.motion_lux_sensor : b.motion_lux_sensor,
     motion_max_lux: gBright ? d.motion_max_lux : b.motion_max_lux,
+    motion_bright_off_seconds: gBright ? d.motion_bright_off_seconds : b.motion_bright_off_seconds,
     motion_only_when_dark: gBright ? d.motion_only_when_dark : b.motion_only_when_dark,
     // Room time window wins; otherwise the global one applies (only under "Global").
     motion_time_from: rs?.motion_time_from ? rs.motion_time_from : gMotion ? d.motion_time_from : null,
@@ -955,6 +959,20 @@ function showDirtyBadges(root, badgeKey) {
   });
 }
 
+function brightOffSummary(b) {
+  return b.motion_bright_off_seconds === 0
+    ? `Aus sofort über ${b.motion_max_lux} lx`
+    : `Aus nach ${b.motion_bright_off_seconds} s über ${b.motion_max_lux} lx`;
+}
+
+function renderBrightOffField(rid, b) {
+  return `<label class="field">Über dem Lux-Grenzwert ausschalten nach (Sekunden)
+    <input type="number" min="0" max="43200" step="1" value="${b.motion_bright_off_seconds ?? ""}"
+      placeholder="Leer = deaktiviert" data-rb="${escapeHtml(rid)}|motion_bright_off_seconds" />
+    <span class="item-meta">Nutzt denselben Sensor und Grenzwert. 0 = sofort.</span>
+  </label>`;
+}
+
 function globalDefaultsSummary(defaults, cat) {
   const d = { ...DEFAULT_BEHAVIOR, ...(defaults || {}) };
   const parts = [behaviorSummary(d)];
@@ -964,6 +982,7 @@ function globalDefaultsSummary(defaults, cat) {
     }
     if (d.motion_max_lux != null) {
       parts.push(`< ${d.motion_max_lux} lx`);
+      if (d.motion_bright_off_seconds != null) parts.push(brightOffSummary(d));
     }
   }
   return parts.join(" · ");
@@ -3197,6 +3216,7 @@ function renderLightDefaultsForm(d, cat, rooms = []) {
         <label class="field">Nur einschalten unter … Lux (leer = immer)
           <input type="number" min="0" step="1" value="${d.motion_max_lux ?? ""}" data-rb="default|motion_max_lux" />
         </label>
+        ${renderBrightOffField("default", d)}
       </div>
       ${
         !d.motion_lux_sensor && roomLuxSensors(rooms).length
@@ -3327,6 +3347,9 @@ export function renderSingleRoomModeBody(profile, room, cat, openSubPanels = nul
   const globalBrightParts = [
     defaults.motion_max_lux != null ? `nur unter ${defaults.motion_max_lux} lx` : "keine Lux-Grenze",
   ];
+  if (defaults.motion_max_lux != null && defaults.motion_bright_off_seconds != null) {
+    globalBrightParts.push(brightOffSummary(defaults));
+  }
   if (defaults.motion_only_when_dark) globalBrightParts.push("nur dunkel");
   const globalSwitchParts = [
     relay
@@ -3824,6 +3847,7 @@ export function renderSingleRoomModeBody(profile, room, cat, openSubPanels = nul
                     <label class="field">Nur einschalten unter … Lux (leer = immer)
                       <input type="number" min="0" step="1" value="${b.motion_max_lux ?? ""}" data-rb="${escapeHtml(room.id)}|motion_max_lux" />
                     </label>
+                    ${renderBrightOffField(room.id, b)}
                   </div>
                   ${
                     b.motion_max_lux != null && !effLuxSensor
@@ -4330,7 +4354,9 @@ function parseBehaviorValue(field, el) {
   if (field === "motion_time_from" || field === "motion_time_to" || field === "motion_lux_sensor") {
     return el.value || null;
   }
-  if (field === "motion_max_lux") return el.value === "" ? null : Number(el.value);
+  if (field === "motion_max_lux" || field === "motion_bright_off_seconds") {
+    return el.value === "" ? null : Number(el.value);
+  }
   return Number(el.value || 0);
 }
 

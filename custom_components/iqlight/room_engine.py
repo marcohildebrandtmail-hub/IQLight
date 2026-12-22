@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import math
 import time
 from collections.abc import Callable, Coroutine, Iterator
 from dataclasses import dataclass, field, replace
@@ -131,6 +132,10 @@ class RoomRuntimeState:
     # The light group motion switched on. A Zustandsvariante can split the room
     # differently while the light is on; the old group still has to go off again.
     motion_group: Room | None = field(default=None, repr=False)
+    # Motion sensor whose lux limit allowed the lights to switch on.
+    bright_off_motion_sensor: str | None = None
+    bright_off_rule: tuple[str, float, int] | None = None
+    bright_off_cancel: Callable[[], None] | None = field(default=None, repr=False)
     last_event: str = ""
     last_event_at: float | None = None
     off_cancel: Callable[[], None] | None = field(default=None, repr=False)
@@ -297,6 +302,7 @@ class RoomEngine:
             if set(group.lights) <= set(lights):
                 rs = self._control(group)
                 self._cancel_off(rs)
+                self._cancel_bright_off(rs, release=True)
                 rs.auto_on = False
                 rs.variant_applied = False
                 rs.dim_restore = None
@@ -479,6 +485,21 @@ class RoomEngine:
             rs.pause_cancel()
             rs.pause_cancel = None
 
+    @staticmethod
+    def _cancel_bright_off(rs: RoomRuntimeState, *, release: bool = False) -> None:
+        if rs.bright_off_cancel is not None:
+            rs.bright_off_cancel()
+        rs.bright_off_cancel = None
+        rs.bright_off_rule = None
+        if release:
+            rs.bright_off_motion_sensor = None
+
+    def _bright_off_lux_sensor(self, room: Room, mode: LightProfile) -> str | None:
+        behavior = mode.room_behavior(room.id)
+        if behavior.motion_bright_off_seconds is not None:
+            return behavior.motion_lux_sensor or room.lux_sensor
+        return None
+
     def rooms_for(self, entity_id: str) -> list[tuple[Room, str]]:
         """Rooms an entity belongs to, with its role there."""
         found: list[tuple[Room, str]] = []
@@ -491,6 +512,8 @@ class RoomEngine:
                 found.append((room, "switch"))
             if entity_id in room.windows:
                 found.append((room, "window"))
+            if entity_id == self._bright_off_lux_sensor(room, mode):
+                found.append((room, "lux"))
             settings = mode.rooms.get(raw_room.id)
             if settings is not None and any(
                 variant.enabled
@@ -509,6 +532,8 @@ class RoomEngine:
             out.update(room.motion_sensors)
             out.update(e for e in room.switches if not e.startswith(prefix))
             out.update(room.windows)
+            if lux_sensor := self._bright_off_lux_sensor(room, mode):
+                out.add(lux_sensor)
             settings = mode.rooms.get(room.id)
             if settings is not None:
                 for variant in settings.variants:
@@ -1018,6 +1043,13 @@ class RoomEngine:
             elif role == "switch":
                 if is_switch_press(entity_id, old, new):
                     await self.async_switch_pressed(room, entity_id)
+            elif role == "lux" and _state(old) != _state(new):
+                for group in (*room.control_groups(), *self._orphan_groups(room)):
+                    rs = self.states.get(self._scope(group))
+                    if rs is not None and rs.bright_off_motion_sensor is not None:
+                        if rs.bright_off_rule and not self._above_lux(new, rs.bright_off_rule[1]):
+                            self._cancel_bright_off(rs)
+                        self._refresh_bright_off(group, rs)
             elif role == "window":
                 old_s, new_s = _state(old), _state(new)
                 if new_s == "on" and old_s not in ("on", *_INVALID):
@@ -1260,6 +1292,9 @@ class RoomEngine:
             unrestricted=sensor not in room.motion_targets and len(ready) == len(groups),
             door_scene=door_scene,
         )
+        if not door:
+            for group in ready:
+                self._refresh_bright_off(group, self._control(group))
 
     async def _motion_light(
         self,
@@ -1415,11 +1450,13 @@ class RoomEngine:
             return False
 
         self._own_by_motion(room, (eff_off, eff_off_action, eff_off_scene))
+        rs.bright_off_motion_sensor = sensor if sensor in room.motion_sensors else None
         return True
 
     def _own_by_motion(self, group: Room, off_rule: tuple[float, str, str | None]) -> None:
         """Motion switches this group on now and off again by `off_rule`."""
         rs = self._control(group)
+        self._cancel_bright_off(rs, release=True)
         rs.auto_on = True
         rs.motion_group = group
         rs.scene_items = None
@@ -1458,20 +1495,82 @@ class RoomEngine:
         if only_dark and _state(self.hass.states.get("sun.sun")) == "above_horizon":
             return "noch hell / Tag"
 
+        lux_sensor, max_lux = self._motion_lux_limit(room, behavior, override)
+        if max_lux is not None and lux_sensor and self._above_lux(
+            self.hass.states.get(lux_sensor), max_lux
+        ):
+            return "hell genug"
+        return None
+
+    @staticmethod
+    def _motion_lux_limit(
+        room: Room, behavior: RoomBehavior, override: SensorOverride | None
+    ) -> tuple[str | None, float | None]:
         max_lux = (
             override.max_lux
             if (override is not None and override.max_lux is not None)
             else behavior.motion_max_lux
         )
-        lux_sensor = behavior.motion_lux_sensor or room.lux_sensor
-        if max_lux is not None and lux_sensor:
-            try:
-                lux = float(_state(self.hass.states.get(lux_sensor)) or "")
-            except ValueError:
-                return None
-            if lux > max_lux:
-                return "hell genug"
+        return behavior.motion_lux_sensor or room.lux_sensor, max_lux
+
+    @staticmethod
+    def _above_lux(state: Any, limit: float) -> bool:
+        try:
+            lux = float(_state(state) or "")
+        except ValueError:
+            return False
+        return math.isfinite(lux) and lux > limit
+
+    def _bright_off_rule(self, room: Room, rs: RoomRuntimeState) -> tuple[str, float, int] | None:
+        if (
+            not self.is_enabled(room.id)
+            or not rs.auto_on
+            or rs.bright_off_motion_sensor not in room.motion_sensors
+            or (rs.paused_until is not None and rs.paused_until > self._now())
+        ):
+            return None
+        mode = self._get_mode()
+        behavior = self._behavior(mode, room)
+        override = mode.room_settings(room.id).sensor_overrides.get(rs.bright_off_motion_sensor)
+        lux_sensor, max_lux = self._motion_lux_limit(room, behavior, override)
+        seconds = behavior.motion_bright_off_seconds
+        if (
+            behavior.motion_enabled and (override is None or override.enabled)
+            and lux_sensor and max_lux is not None and seconds is not None
+        ):
+            return lux_sensor, max_lux, seconds
         return None
+
+    def _refresh_bright_off(self, room: Room, rs: RoomRuntimeState) -> None:
+        rule = self._bright_off_rule(room, rs)
+        if rule is None or not self._above_lux(self.hass.states.get(rule[0]), rule[1]):
+            self._cancel_bright_off(rs)
+            return
+        if rs.bright_off_rule == rule:
+            return
+        self._cancel_bright_off(rs)
+        lux_sensor, max_lux, seconds = rule
+
+        async def _off_when_bright() -> None:
+            if rs.bright_off_cancel is not cancel:
+                return
+            rs.bright_off_cancel = None
+            rs.bright_off_rule = None
+            if (
+                self._bright_off_rule(room, rs) != rule
+                or not self._above_lux(self.hass.states.get(lux_sensor), max_lux)
+            ):
+                return
+            targets = self._own_lights(room)
+            self._take_over(room, switch_on=False)
+            self._supersede_mode_items(targets)
+            with self._action("motion", room, trigger=lux_sensor):
+                await self._lights(room, on=False, targets=targets)
+                self._note(room, f"Helligkeit {seconds} s über {max_lux:g} lx → Licht aus")
+
+        cancel = self._call_later(seconds, _off_when_bright)
+        rs.bright_off_cancel = cancel
+        rs.bright_off_rule = rule
 
     async def async_motion_cleared(self, room: Room, sensor: str | None = None) -> None:
         room = self._eff(room)
@@ -1545,6 +1644,7 @@ class RoomEngine:
                 )
                 return
             self._supersede_mode_items(own)
+            self._cancel_bright_off(rs, release=True)
             rs.dim_restore = None
             rs.bright_over = None
             rs.scene_items = None
@@ -1627,6 +1727,7 @@ class RoomEngine:
         """A switch decides about these lights now: motion's timer and rules end."""
         rs = self._control(group)
         self._cancel_off(rs)
+        self._cancel_bright_off(rs, release=True)
         rs.scene_items = None
         rs.dim_restore = None
         rs.bright_over = None
@@ -1991,6 +2092,7 @@ class RoomEngine:
             for group in room.control_groups():
                 rs = self._control(group)
                 self._cancel_off(rs)
+                self._cancel_bright_off(rs, release=True)
                 rs.auto_on = False
                 rs.variant_applied = False
                 rs.switch_on = False
@@ -2275,6 +2377,7 @@ class RoomEngine:
         groups = room.control_groups()
         for group in groups:
             rs = self._control(group)
+            self._cancel_bright_off(rs, release=True)
             if not self.lights_on(group):
                 # Whoever switched this light on last has no say any more.
                 self._take_over(group, switch_on=False)
@@ -2532,6 +2635,18 @@ class RoomEngine:
             self.delivery.mark_powered(entity_id)
         self.update_power()
 
+    def light_switched_off(self, entity_id: str) -> None:
+        """Stop watching lux when the motion lights have been turned off externally."""
+        for rs in self.states.values():
+            group = rs.motion_group
+            if rs.bright_off_motion_sensor is None or group is None:
+                continue
+            if (
+                any(self._light_entity(target) == entity_id for target in group.lights)
+                and not self.lights_on(group)
+            ):
+                self._cancel_bright_off(rs, release=True)
+
     def _cancel_power_off(self, power_switch: str) -> None:
         if (timer := self._power_off.pop(power_switch, None)) is not None:
             timer[0]()
@@ -2618,6 +2733,7 @@ class RoomEngine:
     def _pause_group(self, room: Room, minutes: float) -> None:
         rs = self._control(room)
         self._cancel_pause(rs)
+        self._cancel_bright_off(rs)
         rs.paused_until = self._now() + minutes * 60.0
 
         async def _resume() -> None:
@@ -2644,6 +2760,7 @@ class RoomEngine:
         self._adopt_group(room, self._get_mode())
         if rs.auto_on:
             rs.switch_on = False
+        self._refresh_bright_off(room, rs)
 
     def rules_changed(self) -> None:
         """The active mode's rules were edited: running motion timers follow at once.
@@ -2670,6 +2787,7 @@ class RoomEngine:
             rs.active_off_minutes = off_minutes
             rs.active_off_action = off_action
             rs.active_off_scene = off_scene
+            self._refresh_bright_off(room, rs)
             if rs.off_cancel is None or rs.dim_restore:
                 continue  # no timer, or already dimmed and about to go off
             if not behavior.motion_enabled or off_minutes <= 0 or off_action == "keep":
@@ -2688,6 +2806,7 @@ class RoomEngine:
         for rs in self.states.values():
             self._cancel_off(rs)
             self._cancel_pause(rs)
+            self._cancel_bright_off(rs)
 
     def reset_room(self, room_id: str) -> None:
         """Cancel one room's timers and forget its runtime light ownership flags."""
@@ -2697,6 +2816,7 @@ class RoomEngine:
             if rs is not None:
                 self._cancel_off(rs)
                 self._cancel_pause(rs)
+                self._cancel_bright_off(rs)
 
     def forget_room(self, room_id: str) -> None:
         """The room was deleted: also drop contacts still waiting for their delay."""
