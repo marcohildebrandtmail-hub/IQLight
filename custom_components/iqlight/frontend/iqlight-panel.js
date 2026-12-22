@@ -1,5 +1,5 @@
-/* IQLight 0.30.0 · native ES module sidebar panel · zero build step */
-import { DESIGN_CSS, LOGO, masterSwitch } from "./iqlight-design.js?v=0.30.0";
+/* IQLight 0.30.1 · native ES module sidebar panel · zero build step */
+import { DESIGN_CSS, LOGO, masterSwitch } from "./iqlight-design.js?v=0.30.1";
 import {
   PRESET_COLORS,
   PRESET_ICONS,
@@ -11,16 +11,16 @@ import {
   liveSubscription,
   percentToBrightness,
   profileStatsText,
-} from "./iqlight-utils.js?v=0.30.0";
-import { bindCombinedTab, renderCombinedTab } from "./iqlight-combined.js?v=0.30.0";
+} from "./iqlight-utils.js?v=0.30.1";
+import { bindCombinedTab, renderCombinedTab } from "./iqlight-combined.js?v=0.30.1";
 import {
   bindModeRooms,
   bindRoomsTab,
   renderModeRooms,
   renderRoomsTab,
   setDaylightContext,
-} from "./iqlight-rooms.js?v=0.30.0";
-import { bindDaylightTab, renderDaylightTab } from "./iqlight-daylight.js?v=0.30.0";
+} from "./iqlight-rooms.js?v=0.30.1";
+import { bindDaylightTab, renderDaylightTab } from "./iqlight-daylight.js?v=0.30.1";
 import {
   OVERVIEW_CSS,
   bindOverviewTab,
@@ -29,11 +29,11 @@ import {
   litRooms,
   renderOverviewTab,
   tickOverview,
-} from "./iqlight-overview.js?v=0.30.0";
-import { LOG_CSS, bindLogTab, renderLogTab, tickLog } from "./iqlight-log.js?v=0.30.0";
+} from "./iqlight-overview.js?v=0.30.1";
+import { LOG_CSS, bindLogTab, renderLogTab, tickLog } from "./iqlight-log.js?v=0.30.1";
 
-const FRONTEND_VERSION = "0.30.0";
-const PANEL_TAG = "iqlight-panel-0-30-0";
+const FRONTEND_VERSION = "0.30.1";
+const PANEL_TAG = "iqlight-panel-0-30-1";
 
 // Lamps report their new state a moment after the command (Hue up to a few seconds).
 const LIGHTS_SETTLE_MS = 5000;
@@ -959,6 +959,7 @@ details.room-box[open] > summary { margin-bottom: 10px; }
 .room-card.room-dragging { opacity: .35; outline: 2px dashed var(--iq-link); outline-offset: -2px; }
 .room-ghost { position: fixed; left: 0; top: 0; margin: 0; z-index: 50; pointer-events: none; opacity: .92; box-shadow: 0 18px 40px rgba(0,0,0,.28); transform-origin: 0 0; }
 .room-card .card-actions { justify-content: space-between; }
+.room-rule-sources b { color: var(--iq-link); }
 .empty-state {
   margin-top: 20px;
   padding: 30px 16px;
