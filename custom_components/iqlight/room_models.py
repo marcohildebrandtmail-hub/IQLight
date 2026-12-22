@@ -51,7 +51,7 @@ LUX_DOMAINS = ("sensor",)
 
 RELAY_SWITCH_ACTIONS = ("ignore", "toggle", "on", "off")
 SWITCH_ACTIONS = (
-    "ignore", "toggle", "instant", "bright", "on", "max_on", "max_toggle",
+    "ignore", "toggle", "instant", "bright", "bright_normal", "on", "max_on", "max_toggle",
     "off", "scene", "scene_on", "restore",
 )
 WINDOW_ACTIONS = ("normal", "block_motion", "lights_off", "lights_off_and_block", "light_on")
@@ -187,6 +187,8 @@ class Room:
     automations: dict[str, list[str]] = field(default_factory=dict)
     # Pure "Automatisierungsraum": only collects automations per mode, no devices.
     automation_room: bool = False
+    # Rules per Vorschalt-Schalter. A switch without an entry only comes on with the light.
+    power_rules: dict[str, PowerRule] = field(default_factory=dict)
 
     def automation_states(self, mode_id: str) -> dict[str, bool]:
         """Wanted on/off state of every linked automation while `mode_id` is active."""
@@ -265,6 +267,7 @@ class Room:
             "area_id": self.area_id,
             "lights": list(self.lights),
             "power_switches": list(self.power_switches),
+            "power_rules": {eid: rule.to_dict() for eid, rule in self.power_rules.items()},
             "switches": list(self.switches),
             "motion_sensors": list(self.motion_sensors),
             "motion_targets": {s: list(ids) for s, ids in self.motion_targets.items()},
@@ -327,6 +330,7 @@ class Room:
             area_id=area_id,
             lights=lights,
             power_switches=power_switches,
+            power_rules=_power_rules(raw.get("power_rules"), power_switches),
             switches=switches,
             motion_sensors=sensors,
             motion_targets=targets("motion_targets", sensors),
@@ -673,6 +677,76 @@ class VariantCondition:
         return cls(entity_id=eid, state=state or "on")
 
 
+def _conditions(raw: Any) -> list[VariantCondition]:
+    if not isinstance(raw, list):
+        return []
+    return [c for c in (VariantCondition.from_dict(x) for x in raw) if c]
+
+
+@dataclass
+class PowerRule:
+    """Rules of one Vorschalt-Schalter (relay or plug in front of lamps).
+
+    LED controllers need several seconds after power-on. Motion nearby can therefore
+    switch the power on early, without any light. It goes off again once the room has
+    been without light for a while.
+    """
+
+    # Motion in these rooms / of these sensors switches the power on.
+    warm_rooms: list[str] = field(default_factory=list)
+    warm_sensors: list[str] = field(default_factory=list)
+    # ... but not while the conditions hold and the time is within the window. Only one
+    # of the two set: that one alone decides. It never holds back power for real light.
+    block_match: str = "any"  # any (ODER) | all (UND)
+    block_conditions: list[VariantCondition] = field(default_factory=list)
+    block_from: str | None = None
+    block_to: str | None = None
+    off_minutes: float | None = None  # without light in the room; None = stays on
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "warm_rooms": list(self.warm_rooms),
+            "warm_sensors": list(self.warm_sensors),
+            "block_match": self.block_match,
+            "block_conditions": [c.to_dict() for c in self.block_conditions],
+            "block_from": self.block_from,
+            "block_to": self.block_to,
+            "off_minutes": self.off_minutes,
+        }
+
+    @classmethod
+    def from_dict(cls, raw: Any) -> PowerRule:
+        if not isinstance(raw, dict):
+            return cls()
+        rooms = raw.get("warm_rooms")
+        block_from = _optional_hhmm(raw.get("block_from"))
+        block_to = _optional_hhmm(raw.get("block_to"))
+        if not (block_from and block_to):
+            block_from = block_to = None
+        off_minutes = _optional_float(raw.get("off_minutes"), 0.0, 720.0)
+        return cls(
+            warm_rooms=(
+                list(dict.fromkeys(r.strip() for r in rooms if isinstance(r, str) and r.strip()))
+                if isinstance(rooms, list)
+                else []
+            ),
+            warm_sensors=_entity_list(raw.get("warm_sensors"), MOTION_DOMAINS),
+            block_match=_choice(raw.get("block_match"), ("any", "all"), "any"),
+            block_conditions=_conditions(raw.get("block_conditions")),
+            block_from=block_from,
+            block_to=block_to,
+            off_minutes=max(1.0, off_minutes) if off_minutes else None,
+        )
+
+
+def _power_rules(raw: Any, power_switches: list[str]) -> dict[str, PowerRule]:
+    """Rules of the room's Vorschalt-Schalter; those without any setting are dropped."""
+    if not isinstance(raw, dict):
+        return {}
+    rules = {eid: PowerRule.from_dict(raw[eid]) for eid in power_switches if eid in raw}
+    return {eid: rule for eid, rule in rules.items() if rule != PowerRule()}
+
+
 # "disabled": motion is ignored while the variant holds (e.g. helper "Melder aus").
 VARIANT_LIGHT_MODES = ("normal", "scene", "color", "disabled")
 
@@ -720,9 +794,6 @@ class RoomVariant:
     def from_dict(cls, raw: Any) -> RoomVariant | None:
         if not isinstance(raw, dict):
             return None
-        conditions = [
-            c for c in (VariantCondition.from_dict(x) for x in raw.get("conditions") or []) if c
-        ]
         rgb = raw.get("rgb_color")
         rgb_color = None
         if isinstance(rgb, (list, tuple)) and len(rgb) == 3:
@@ -737,7 +808,7 @@ class RoomVariant:
         return cls(
             name=str(raw.get("name") or "Variante").strip()[:60] or "Variante",
             match=_choice(raw.get("match"), ("any", "all"), "any"),
-            conditions=conditions,
+            conditions=_conditions(raw.get("conditions")),
             lights=_entity_list(raw.get("lights"), CONTROL_DOMAINS),
             light_mode=_choice(raw.get("light_mode"), VARIANT_LIGHT_MODES, "normal"),
             scene=_optional_entity(raw.get("scene"), ("scene",)),

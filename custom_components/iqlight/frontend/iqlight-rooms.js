@@ -1,4 +1,4 @@
-/* IQLight 0.31.2 · rooms tab and per-mode room rules · zero dependencies */
+/* IQLight 0.32.0 · rooms tab and per-mode room rules · zero dependencies */
 import {
   LIGHT_KIND_META,
   brightnessToPercent,
@@ -8,8 +8,8 @@ import {
   itemSwatchColor,
   percentToBrightness,
   roomKindMeta,
-} from "./iqlight-utils.js?v=0.31.2";
-import { formatCalibrationBadge } from "./iqlight-combined.js?v=0.31.2";
+} from "./iqlight-utils.js?v=0.32.0";
+import { formatCalibrationBadge } from "./iqlight-combined.js?v=0.32.0";
 
 const ROOM_CAL_KELVINS = [2700, 3500, 4000, 5000, 6500];
 
@@ -115,6 +115,7 @@ export const SWITCH_ACTIONS = [
   ["toggle", "Hell / Aus umschalten (Licht an = aus, Licht aus = hell)"],
   ["instant", "Hell / Aus sofort (wie umschalten, aber 0 Fade)"],
   ["bright", "Immer erst hell (nochmal drücken = aus)"],
+  ["bright_normal", "Hell / zurück auf normal (nochmal drücken = normales Licht)"],
   ["on", "Einschalten"],
   ["max_on", "Max Hell (100 %, 4.000 K)"],
   ["max_toggle", "Aus / Max Hell umschalten"],
@@ -123,6 +124,9 @@ export const SWITCH_ACTIONS = [
   ["scene_on", "Hue-Szene aktivieren"],
   ["restore", "Licht des Modus wiederherstellen"],
 ];
+
+// Actions that switch on with the button's own brightness and colour temperature.
+const BRIGHT_ACTIONS = ["bright", "bright_normal", "toggle", "instant"];
 
 export const WINDOW_ACTIONS = [
   ["normal", "Keine Auswirkung"],
@@ -205,7 +209,7 @@ export const ROOM_SLOTS = [
     key: "power_switches",
     label: "Vorschalt-Schalter (Strom vor Licht)",
     shortLabel: "Vorschalt",
-    hint: "Relais / Steckdosen vor Lampen oder LED-Controllern – werden beim Einschalten aktiviert, aber bei Licht-Aus nie abgeschaltet",
+    hint: "Relais / Steckdosen vor Lampen oder LED-Controllern – gehen vor dem Licht an und bleiben an, wenn du unten kein „Strom aus nach“ einstellst",
     icon: "mdi:power-plug-outline",
   },
   {
@@ -1146,6 +1150,7 @@ export function renderRoomsTab(panel) {
                     : ""
                 }
               ${s.partially_paused ? '<span class="badge badge-lock">Teilweise pausiert</span>' : ""}
+              ${renderPowerStatus(room, s, cat)}
               ${room.automation_room ? "" : roomKindSummaryBadges(room, cat)}
             </div>
             ${room.automation_room ? automationRoomSummary(room, cat, st.profiles || []) : `<div class="room-slots">
@@ -1428,17 +1433,264 @@ export function renderRoomAutomations(room, cat, panel = null) {
     </section>`;
 }
 
-/** Options for the automation picker, filtered by the search text. */
-export function automationOptionsHtml(automations, query = "") {
+/** Options for the automation or condition picker, filtered by the search text. */
+export function automationOptionsHtml(automations, query = "", label = "Automatisierung auswählen") {
   const q = String(query || "").trim().toLowerCase();
   const opts = (automations || []).filter(
     (a) => !q || `${a.entity_id} ${a.name || ""}`.toLowerCase().includes(q)
   );
-  const head = `<option value="">${opts.length ? "Automatisierung auswählen" : "Keine Treffer"}</option>`;
+  const head = `<option value="">${opts.length ? label : "Keine Treffer"}</option>`;
   return head + opts
     .slice(0, 300)
     .map((a) => `<option value="${escapeHtml(a.entity_id)}">${escapeHtml(a.name || a.entity_id)} (${escapeHtml(a.entity_id)})</option>`)
     .join("");
+}
+
+/* ------------------------------------------- Vorschalt-Schalter: power rules */
+
+const EMPTY_POWER_RULE = {
+  warm_rooms: [],
+  warm_sensors: [],
+  block_match: "any",
+  block_conditions: [],
+  block_from: null,
+  block_to: null,
+  off_minutes: null,
+};
+
+const CONDITION_STATES = [
+  ["on", "an"],
+  ["off", "aus"],
+  ["armed_night", "Alarm: Nacht scharf"],
+  ["armed_home", "Alarm: Zuhause scharf"],
+  ["armed_away", "Alarm: Abwesend scharf"],
+  ["disarmed", "Alarm: unscharf"],
+  ["home", "Person: zu Hause"],
+  ["not_home", "Person: unterwegs"],
+];
+
+function powerRule(room, eid) {
+  return { ...EMPTY_POWER_RULE, ...(room.power_rules?.[eid] || {}) };
+}
+
+/** One line per Vorschalt-Schalter, e.g. "Vorwärmen: Schlafzimmer · aus nach 15 min". */
+export function powerRuleSummary(rule, rooms, cat) {
+  const warm = [
+    ...(rule?.warm_rooms || []).map((id) => (rooms || []).find((r) => r.id === id)?.name),
+    ...(rule?.warm_sensors || []).map((eid) => nameOf(cat, eid)),
+  ].filter(Boolean);
+  return [
+    warm.length ? `Vorwärmen: ${warm.join(", ")}` : "kein Vorwärmen",
+    rule?.off_minutes ? `aus nach ${rule.off_minutes} min` : "bleibt an",
+  ].join(" · ");
+}
+
+/** Room card: is the power on, and until when? Only for switches with own rules. */
+export function renderPowerStatus(room, status, cat) {
+  const shown = (status?.power || []).filter((p) => room.power_rules?.[p.entity_id]);
+  return shown
+    .map((p) => {
+      const until =
+        p.on && p.off_at
+          ? ` bis ${new Date(p.off_at * 1000).toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" })}`
+          : "";
+      const name = shown.length > 1 ? `${nameOf(cat, p.entity_id)}: ` : "";
+      return `<span class="badge badge-info" title="Vorschalt-Schalter ${escapeHtml(nameOf(cat, p.entity_id))}${until ? ", Zeit läuft nur ohne Licht im Raum" : ""}">
+        <ha-icon icon="mdi:${p.on ? "power-plug-outline" : "power-plug-off-outline"}" style="--mdc-icon-size:14px;"></ha-icon>
+        ${escapeHtml(name)}Strom ${p.on ? "an" : "aus"}${until}</span>`;
+    })
+    .join("");
+}
+
+function powerPicker(ref, kind, query, optionsHtml, label) {
+  const attr = `${escapeHtml(ref)}|${kind}`;
+  return `<div class="device-picker" style="margin-top:8px;">
+      <label class="search">
+        <ha-icon icon="mdi:magnify"></ha-icon>
+        <input type="search" data-pw-search="${attr}" value="${escapeHtml(query)}" aria-label="${label} suchen" placeholder="Name oder Entität suchen" />
+      </label>
+      <select data-pw-sel="${attr}" aria-label="${label} auswählen">${optionsHtml}</select>
+      <button disabled type="button" class="btn btn-primary" data-pw-add="${attr}" aria-label="${label} hinzufügen"><ha-icon icon="mdi:plus"></ha-icon></button>
+    </div>`;
+}
+
+/** Options of the sensor ("sensor") or condition ("cond") picker of one rule. */
+function powerPickerOptions(kind, room, rule, cat, query) {
+  if (kind === "sensor") {
+    return buildSlotSelectOptionsHtml(cat, "motion_sensors", null, rule.warm_sensors, { query });
+  }
+  const used = new Set(rule.block_conditions.map((c) => c.entity_id));
+  const free = (cat.condition_entities || []).filter((e) => !used.has(e.entity_id));
+  return automationOptionsHtml(free, query, "Bedingung auswählen");
+}
+
+/** Vorwärmen, Sperre and „Strom aus“ of one Vorschalt-Schalter in the room editor. */
+export function renderPowerRule(panel, room, eid, cat) {
+  const rule = powerRule(room, eid);
+  const rooms = panel?._state?.rooms || [];
+  const ref = escapeHtml(eid);
+  const query = (kind) => panel?._powerQuery?.[`${eid}|${kind}`] || "";
+  const sources = rooms.filter(
+    (r) =>
+      r.id !== room.id &&
+      !r.automation_room &&
+      ((r.motion_sensors || []).length || rule.warm_rooms.includes(r.id))
+  );
+  const shared = rooms.filter((r) => r.id !== room.id && r.power_switches?.includes(eid));
+  const warms = rule.warm_rooms.length || rule.warm_sensors.length;
+  const entry = (label, title, attr) => `<div class="device-entry" title="${escapeHtml(title)}">
+      <span>${escapeHtml(label)}</span>
+      <button type="button" class="device-remove" aria-label="${escapeHtml(label)} entfernen" ${attr}><ha-icon icon="mdi:close"></ha-icon></button>
+    </div>`;
+  const conditions = rule.block_conditions
+    .map((c, i) => {
+      const known = (cat.condition_entities || []).find((e) => e.entity_id === c.entity_id);
+      return `<div class="power-cond">
+        ${entry(known?.name || c.entity_id, c.entity_id, `data-pw-cond-rm="${ref}|${i}"`)}
+        <label class="field">Zustand${known ? ` (gerade: ${escapeHtml(known.state)})` : ""}
+          <input type="text" list="iq-pw-states" value="${escapeHtml(c.state)}" data-pw-cond="${ref}|${i}" title="Mehrere mit Komma, z. B. armed_night, armed_away" />
+        </label>
+      </div>`;
+    })
+    .join("");
+  return `<details class="room-box power-rule" data-power-rule="${ref}" ${panel?._powerClosed?.has(eid) ? "" : "open"}>
+      <summary>
+        <ha-icon icon="mdi:power-plug-outline"></ha-icon>
+        <span><b>${escapeHtml(nameOf(cat, eid))}</b><br /><span class="item-meta" data-pw-summary="${ref}">${escapeHtml(powerRuleSummary(rule, rooms, cat))}</span></span>
+      </summary>
+      <div class="room-box-body">
+        <h4>Vorwärmen bei Bewegung in</h4>
+        <div class="item-meta">Schaltet nur den Strom ein, kein Licht. So ist die Lampe schon bereit, wenn jemand den Raum betritt.</div>
+        <div class="chips">
+          ${sources
+            .map(
+              (r) => `<button type="button" class="target-choice" data-pw-room="${ref}|${escapeHtml(r.id)}" aria-pressed="${rule.warm_rooms.includes(r.id)}">
+                <ha-icon icon="mdi:check"></ha-icon><ha-icon icon="mdi:plus"></ha-icon> ${escapeHtml(r.name)}
+              </button>`
+            )
+            .join("") || `<span class="item-meta">Noch kein anderer Raum mit Bewegungsmelder.</span>`}
+        </div>
+        <div class="item-meta" style="margin-top:8px;">Oder einzelne Melder:</div>
+        <div class="device-list">${rule.warm_sensors.map((id) => entry(nameOf(cat, id), id, `data-pw-sensor-rm="${ref}|${escapeHtml(id)}"`)).join("")}</div>
+        ${powerPicker(eid, "sensor", query("sensor"), powerPickerOptions("sensor", room, rule, cat, query("sensor")), "Melder")}
+        ${
+          warms || rule.block_conditions.length || rule.block_from || rule.block_to
+            ? `<h4>Nicht vorwärmen, wenn</h4>
+        ${
+          rule.block_conditions.length > 1
+            ? `<label class="field">Bedingungen
+                <select data-pw="${ref}|block_match">${options([["any", "eine trifft zu (ODER)"], ["all", "alle treffen zu (UND)"]], rule.block_match)}</select>
+              </label>`
+            : ""
+        }
+        ${conditions}
+        ${powerPicker(eid, "cond", query("cond"), powerPickerOptions("cond", room, rule, cat, query("cond")), "Bedingung")}
+        <div class="form-grid compact" style="margin-top:8px;">
+          <label class="field">Uhrzeit von <input type="time" value="${escapeHtml(rule.block_from || "")}" data-pw="${ref}|block_from" /></label>
+          <label class="field">bis <input type="time" value="${escapeHtml(rule.block_to || "")}" data-pw="${ref}|block_to" /></label>
+        </div>
+        <div class="item-meta" style="margin-top:4px;">Sind Bedingung und Uhrzeit eingetragen, müssen beide zutreffen. Bewegung oder ein Taster in diesem Raum schalten den Strom trotzdem ein.</div>`
+            : ""
+        }
+        <h4>Strom aus</h4>
+        <label class="field">Strom aus nach … Minuten ohne Licht im Raum (leer = bleibt an)
+          <input type="number" min="1" max="1440" step="1" placeholder="bleibt an" value="${rule.off_minutes ?? ""}" data-pw="${ref}|off_minutes" />
+        </label>
+        ${shared.length ? `<div class="item-meta" style="margin-top:4px;">Versorgt auch ${escapeHtml(shared.map((r) => `„${r.name}“`).join(", "))}: Der Strom bleibt an, solange dort Licht brennt.</div>` : ""}
+      </div>
+    </details>`;
+}
+
+/** What is wrong with the power rules, or "" if the room can be saved. */
+export function powerRuleError(room, cat) {
+  for (const eid of room.power_switches || []) {
+    const rule = powerRule(room, eid);
+    if (Boolean(rule.block_from) !== Boolean(rule.block_to)) {
+      return `${nameOf(cat, eid)}: Bitte bei „Nicht vorwärmen“ Beginn und Ende der Uhrzeit angeben`;
+    }
+    if (rule.block_conditions.some((c) => !String(c.state || "").trim())) {
+      return `${nameOf(cat, eid)}: Bitte bei jeder Bedingung einen Zustand angeben`;
+    }
+  }
+  return "";
+}
+
+function bindPowerRules(root, room, panel) {
+  const edit = (eid, change) => {
+    const rule = powerRule(room, eid);
+    room.power_rules = { ...(room.power_rules || {}), [eid]: { ...rule, ...change(rule) } };
+  };
+  const toggled = (list, id) => (list.includes(id) ? list.filter((x) => x !== id) : [...list, id]);
+  const on = (attr, event, handler) =>
+    root.querySelectorAll(`[${attr}]`).forEach((el) =>
+      el.addEventListener(event, () => handler(el, el.getAttribute(attr).split("|")))
+    );
+
+  root.querySelectorAll("[data-power-rule]").forEach((el) =>
+    el.addEventListener("toggle", () => {
+      panel._powerClosed = panel._powerClosed || new Set();
+      if (el.open) panel._powerClosed.delete(el.dataset.powerRule);
+      else panel._powerClosed.add(el.dataset.powerRule);
+    })
+  );
+  on("data-pw", "change", (el, [eid, field]) => {
+    const value = el.value.trim();
+    edit(eid, () => ({
+      [field]: field === "off_minutes" ? (Number(value) > 0 ? Number(value) : null) : value || null,
+    }));
+    const summary = root.querySelector(`[data-pw-summary="${CSS.escape(eid)}"]`);
+    if (summary) {
+      summary.textContent = powerRuleSummary(
+        powerRule(room, eid), panel._state?.rooms, panel._catalog || {}
+      );
+    }
+  });
+  on("data-pw-room", "click", (_el, [eid, id]) => {
+    edit(eid, (rule) => ({ warm_rooms: toggled(rule.warm_rooms, id) }));
+    panel._render();
+  });
+  on("data-pw-sensor-rm", "click", (_el, [eid, id]) => {
+    edit(eid, (rule) => ({ warm_sensors: rule.warm_sensors.filter((x) => x !== id) }));
+    panel._render();
+  });
+  on("data-pw-cond-rm", "click", (_el, [eid, index]) => {
+    edit(eid, (rule) => ({
+      block_conditions: rule.block_conditions.filter((_c, i) => i !== Number(index)),
+    }));
+    panel._render();
+  });
+  on("data-pw-cond", "change", (el, [eid, index]) =>
+    edit(eid, (rule) => ({
+      block_conditions: rule.block_conditions.map((c, i) =>
+        i === Number(index) ? { ...c, state: el.value.trim() } : c
+      ),
+    }))
+  );
+  const picker = (attr, key) => root.querySelector(`[${attr}="${CSS.escape(key)}"]`);
+  on("data-pw-search", "input", (el, [eid, kind]) => {
+    const key = `${eid}|${kind}`;
+    panel._powerQuery = { ...(panel._powerQuery || {}), [key]: el.value };
+    picker("data-pw-sel", key).innerHTML = powerPickerOptions(
+      kind, room, powerRule(room, eid), panel._catalog || {}, el.value
+    );
+    picker("data-pw-add", key).disabled = true;
+  });
+  on("data-pw-sel", "change", (el, [eid, kind]) => {
+    picker("data-pw-add", `${eid}|${kind}`).disabled = !el.value;
+  });
+  on("data-pw-add", "click", (_el, [eid, kind]) => {
+    const key = `${eid}|${kind}`;
+    const id = picker("data-pw-sel", key)?.value;
+    if (!id) return;
+    panel._powerQuery = { ...(panel._powerQuery || {}), [key]: "" };
+    const state = id.startsWith("alarm_control_panel.") ? "armed_night" : id.startsWith("person.") ? "home" : "on";
+    edit(eid, (rule) =>
+      kind === "sensor"
+        ? { warm_sensors: [...rule.warm_sensors, id] }
+        : { block_conditions: [...rule.block_conditions, { entity_id: id, state }] }
+    );
+    panel._render();
+  });
 }
 
 function targetCount(selected, count, total) {
@@ -1679,7 +1931,10 @@ function renderRoomEditor(panel) {
                       </div>
                     </div>
                   </details>`
-                : ""
+                : slot.key === "power_switches"
+                  ? `<datalist id="iq-pw-states">${CONDITION_STATES.map(([k, label]) => `<option value="${k}">${label}</option>`).join("")}</datalist>
+                    ${selected.map((eid) => renderPowerRule(panel, room, eid, cat)).join("")}`
+                  : ""
             }
           </div>`;
         }).join("")}
@@ -2350,6 +2605,7 @@ export function bindRoomsTab(panel) {
   const room = panel._editRoom;
   if (!room) return;
   bindTargets(r, room, panel);
+  bindPowerRules(r, room, panel);
   r.getElementById("room-automation-room")?.addEventListener("change", (e) => {
     room.automation_room = e.target.checked;
     if (room.automation_room && (!room.icon || room.icon === "mdi:sofa-outline")) room.icon = "mdi:robot";
@@ -2480,6 +2736,11 @@ export function bindRoomsTab(panel) {
   const saveRoom = async () => {
     if (!String(room.name || "").trim()) {
       panel._showToast("Bitte einen Raumnamen eingeben", true);
+      return;
+    }
+    const powerError = powerRuleError(room, panel._catalog);
+    if (powerError) {
+      panel._showToast(powerError, true);
       return;
     }
     const res = await call({ type: "iqlight/room/save", room }, `Raum „${room.name}“ gespeichert`);
@@ -2967,7 +3228,7 @@ function renderLightDefaultsForm(d, cat, rooms = []) {
           <select data-rb="default|switch_action">${options(SWITCH_ACTIONS, d.switch_action)}</select>
         </label>
         ${
-          ["bright", "toggle", "instant"].includes(d.switch_action)
+          BRIGHT_ACTIONS.includes(d.switch_action)
             ? `<label class="field">Helligkeit beim Einschalten (%)
                 <input type="number" min="1" max="100" step="1" value="${d.switch_brightness_pct}" data-rb="default|switch_brightness_pct" />
               </label>
@@ -3072,7 +3333,7 @@ export function renderSingleRoomModeBody(profile, room, cat, openSubPanels = nul
       ? RELAY_SWITCH_ACTIONS.find(([k]) => k === defaults.switch_action)?.[1] || switchActionShort(defaults.switch_action)
       : switchActionShort(defaults.switch_action),
   ];
-  if (!relay && ["bright", "toggle", "instant"].includes(defaults.switch_action)) {
+  if (!relay && BRIGHT_ACTIONS.includes(defaults.switch_action)) {
     globalSwitchParts.push(`${defaults.switch_brightness_pct} %`);
     if (defaults.switch_kelvin) globalSwitchParts.push(kelvinLabel(defaults.switch_kelvin));
   }
@@ -3207,6 +3468,7 @@ export function renderSingleRoomModeBody(profile, room, cat, openSubPanels = nul
       ["toggle", "Hell / Aus umschalten"],
       ["instant", "Hell / Aus sofort (0 Fade)"],
       ["bright", "Immer erst hell (nochmal = aus)"],
+      ["bright_normal", "Hell / zurück auf normal"],
       ["on", "Einschalten"],
       ["off", "Licht ausschalten"],
       ["max_on", "Max Hell (100 %, 4.000 K)"],
@@ -3226,7 +3488,7 @@ export function renderSingleRoomModeBody(profile, room, cat, openSubPanels = nul
           ? `<span class="badge badge-info">→ ${selected.map((id) => escapeHtml(nameOf(cat, id))).join(", ")}${relayOnly ? " · Relais" : ""}</span>`
           : `<span class="badge badge-lock">Keine Leuchte</span>`)
       : `<span class="badge badge-info">→ Alle im Raum${relayOnly ? " · Relais" : ""}</span>`;
-    const hasBrightness = !relayOnly && !wledOnly && ["bright", "toggle", "instant"].includes(effAction);
+    const hasBrightness = !relayOnly && !wledOnly && BRIGHT_ACTIONS.includes(effAction);
     const wledFields = wled.map((target) => {
       const field = `${escapeHtml(room.id)}|${escapeHtml(eid)}|`;
       const rule = ov.wled_actions?.[target] || {};
@@ -3625,7 +3887,7 @@ export function renderSingleRoomModeBody(profile, room, cat, openSubPanels = nul
                                      <select data-rb="${escapeHtml(room.id)}|switch_action">${options(relay ? [...RELAY_SWITCH_ACTIONS, ...SWITCH_ACTIONS.filter(([k]) => k === b.switch_action && !RELAY_SWITCH_ACTIONS.some(([r]) => r === k))] : SWITCH_ACTIONS, b.switch_action)}</select>
                                    </label>
                                    ${
-                                     !relay && ["bright", "toggle", "instant"].includes(b.switch_action)
+                                     !relay && BRIGHT_ACTIONS.includes(b.switch_action)
                                        ? `<label class="field">Helligkeit beim Einschalten (%)
                                            <input type="number" min="1" max="100" step="1" value="${b.switch_brightness_pct}" data-rb="${escapeHtml(room.id)}|switch_brightness_pct" />
                                          </label>
@@ -3659,7 +3921,7 @@ export function renderSingleRoomModeBody(profile, room, cat, openSubPanels = nul
                         <select data-rb="${escapeHtml(room.id)}|switch_action">${options(relay ? [...RELAY_SWITCH_ACTIONS, ...SWITCH_ACTIONS.filter(([k]) => k === b.switch_action && !RELAY_SWITCH_ACTIONS.some(([r]) => r === k))] : SWITCH_ACTIONS, b.switch_action)}</select>
                       </label>
                       ${
-                        !relay && ["bright", "toggle", "instant"].includes(b.switch_action)
+                        !relay && BRIGHT_ACTIONS.includes(b.switch_action)
                           ? `<label class="field">Helligkeit beim Einschalten (%)
                               <input type="number" min="1" max="100" step="1" value="${b.switch_brightness_pct}" data-rb="${escapeHtml(room.id)}|switch_brightness_pct" />
                             </label>

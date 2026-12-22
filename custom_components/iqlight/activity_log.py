@@ -29,7 +29,9 @@ SAVE_DELAY_SECONDS = 30.0
 # Only a safety net against a runaway sensor filling the memory.
 MAX_ENTRIES = 30000
 
-SOURCES = ("motion", "switch", "window", "mode", "daylight", "manual", "system", "external")
+SOURCES = (
+    "motion", "switch", "window", "mode", "daylight", "power", "manual", "system", "external",
+)
 
 _current: ContextVar[Action | None] = ContextVar("iqlight_action", default=None)
 

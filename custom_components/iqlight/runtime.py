@@ -486,6 +486,7 @@ class IQLightRuntime:
             self._room_unsub = None
         self._clear_device_triggers()
         self._refresh_light_listener()
+        self.rooms.update_power()
         if not self.rooms.any_enabled():
             return
         tracked = self.rooms.tracked_entities()
@@ -519,9 +520,10 @@ class IQLightRuntime:
             self._light_publish = None
 
     def _refresh_light_listener(self) -> None:
-        """Keep the live view current for lights switched without IQLight (app, voice)."""
+        """Notice every light and Vorschalt-Schalter going on or off, also without IQLight
+        (app, voice): for the live view and to cut the power of dark rooms."""
         self._clear_light_listener()
-        tracked = self.rooms.tracked_lights()
+        tracked = sorted({*self.rooms.tracked_lights(), *self.rooms.tracked_power_switches()})
         if not tracked:
             return
 
@@ -535,7 +537,10 @@ class IQLightRuntime:
             old, new = event.data.get("old_state"), event.data.get("new_state")
             if getattr(old, "state", None) == getattr(new, "state", None):
                 return  # only brightness or colour changed
-            if not self.stopped and self._light_publish is None:
+            if self.stopped:
+                return
+            self.rooms.power_state_changed(event.data.get("entity_id", ""), old, new)
+            if self._light_publish is None:
                 self._light_publish = self.hass.loop.call_later(LIGHT_PUBLISH_DELAY, _publish)
 
         self._light_unsub = async_track_state_change_event(self.hass, tracked, _on_light_change)
@@ -775,6 +780,7 @@ class IQLightRuntime:
         result = await self.delivery.deliver_items(
             PROFILE_SCOPE,
             profile_items,
+            power_switches=self.rooms.power_switches_for(profile_items),
             transition=use_transition,
         )
         result.errors.extend(blocker_errors)
@@ -815,7 +821,10 @@ class IQLightRuntime:
                 ):
                     if items:
                         await self.delivery.deliver_items(
-                            PROFILE_SCOPE, items, transition=transition
+                            PROFILE_SCOPE,
+                            items,
+                            power_switches=self.rooms.power_switches_for(items),
+                            transition=transition,
                         )
                     await self.rooms.async_apply_mode_lights(profile, transition)
         except asyncio.CancelledError:
@@ -867,6 +876,7 @@ class IQLightRuntime:
         result = await self.delivery.deliver_items(
             PROFILE_SCOPE,
             undo.items,
+            power_switches=self.rooms.power_switches_for(undo.items),
             transition=self.config.settings.default_transition,
         )
         result.errors.extend(blocker_errors)
@@ -1123,6 +1133,7 @@ class IQLightRuntime:
             raw_room = {
                 "motion_targets": previous.motion_targets,
                 "switch_targets": previous.switch_targets,
+                "power_rules": {e: r.to_dict() for e, r in previous.power_rules.items()},
                 "automations": previous.automations,
                 "automation_room": previous.automation_room,
                 **raw_room,
@@ -1134,6 +1145,8 @@ class IQLightRuntime:
             for key in ("lights", "switches", "motion_sensors", "motion_targets", "switch_targets")
         ):
             self.rooms.reset_room(rid)
+        if previous and previous.power_rules != room.power_rules:
+            self.rooms.restart_power(previous)
         self.config.rooms[room.id] = room
         if self.rooms.is_enabled(room.id):
             if motion_owned and not self.rooms.motion_owned(room.id):
@@ -1172,6 +1185,9 @@ class IQLightRuntime:
         ]
         for profile in self.config.profiles.values():
             profile.rooms.pop(room_id, None)
+        for room in self.config.rooms.values():
+            for rule in room.power_rules.values():
+                rule.warm_rooms = [r for r in rule.warm_rooms if r != room_id]
         await self.store.async_save(config=self.config)
         self._refresh_room_listener()
         self.publish()

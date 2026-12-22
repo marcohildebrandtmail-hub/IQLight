@@ -1,5 +1,5 @@
-/* IQLight 0.31.2 · native ES module sidebar panel · zero build step */
-import { DESIGN_CSS, LOGO, masterSwitch } from "./iqlight-design.js?v=0.31.2";
+/* IQLight 0.32.0 · native ES module sidebar panel · zero build step */
+import { DESIGN_CSS, LOGO, masterSwitch } from "./iqlight-design.js?v=0.32.0";
 import {
   PRESET_COLORS,
   PRESET_ICONS,
@@ -11,16 +11,16 @@ import {
   liveSubscription,
   percentToBrightness,
   profileStatsText,
-} from "./iqlight-utils.js?v=0.31.2";
-import { bindCombinedTab, renderCombinedTab } from "./iqlight-combined.js?v=0.31.2";
+} from "./iqlight-utils.js?v=0.32.0";
+import { bindCombinedTab, renderCombinedTab } from "./iqlight-combined.js?v=0.32.0";
 import {
   bindModeRooms,
   bindRoomsTab,
   renderModeRooms,
   renderRoomsTab,
   setDaylightContext,
-} from "./iqlight-rooms.js?v=0.31.2";
-import { bindDaylightTab, renderDaylightTab } from "./iqlight-daylight.js?v=0.31.2";
+} from "./iqlight-rooms.js?v=0.32.0";
+import { bindDaylightTab, renderDaylightTab } from "./iqlight-daylight.js?v=0.32.0";
 import {
   OVERVIEW_CSS,
   bindOverviewTab,
@@ -29,11 +29,11 @@ import {
   litRooms,
   renderOverviewTab,
   tickOverview,
-} from "./iqlight-overview.js?v=0.31.2";
-import { LOG_CSS, bindLogTab, renderLogTab, tickLog } from "./iqlight-log.js?v=0.31.2";
+} from "./iqlight-overview.js?v=0.32.0";
+import { LOG_CSS, bindLogTab, renderLogTab, tickLog } from "./iqlight-log.js?v=0.32.0";
 
-const FRONTEND_VERSION = "0.31.2";
-const PANEL_TAG = "iqlight-panel-0-31-2";
+const FRONTEND_VERSION = "0.32.0";
+const PANEL_TAG = "iqlight-panel-0-32-0";
 
 // Lamps report their new state a moment after the command (Hue up to a few seconds).
 const LIGHTS_SETTLE_MS = 5000;
@@ -724,6 +724,18 @@ details.room-box > summary {
 details.room-box > summary::-webkit-details-marker { display: none; }
 details.room-box[open] > summary { margin-bottom: 10px; }
 .room-box-body { padding-top: 4px; }
+.room-editor-slots:has(.power-rule) { align-items: start; }
+.power-rule { margin: 8px 0 0; }
+.power-rule h4 { margin: 18px 0 6px; font-size: 14px; color: var(--iq-link); }
+.power-rule h4:first-child { margin-top: 0; }
+.power-rule .chips { margin-top: 8px; }
+.power-cond {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 170px), 1fr));
+  align-items: end;
+  gap: 8px;
+  margin-top: 8px;
+}
 .form-grid.compact { margin-top: 8px; }
 .pill-icon.sm { width: 28px; height: 28px; border-radius: 8px; }
 .room-mode-box { background: rgba(128,128,128,0.04); }

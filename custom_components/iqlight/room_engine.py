@@ -9,7 +9,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
-from collections.abc import Callable, Coroutine
+from collections.abc import Callable, Coroutine, Iterator
 from dataclasses import dataclass, field, replace
 from typing import Any
 
@@ -17,7 +17,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.util.color import color_temperature_to_rgb
 
 from .activity_log import ActivityLog, async_switch, current_action
-from .combined_lights import calibrate_profile_item
+from .combined_lights import calibrate_profile_item, uncalibrate_profile_item
 from .const import NORMAL_PROFILE_ID
 from .daylight import DayMoment, moment_light_values
 from .delivery import PROFILE_SCOPE, SmartDelivery, is_available, needs_verify
@@ -25,12 +25,14 @@ from .device_triggers import DEVICE_TRIGGER_DOMAIN
 from .models import Configuration, ExecutionResult, LightProfile, ProfileItem
 from .room_models import (
     ModeRoomSettings,
+    PowerRule,
     Room,
     RoomBehavior,
     RoomVariant,
     SensorOverride,
     VariantCondition,
 )
+from .snapshot import _state_to_item
 from .wled_devices import WLED_DEVICE_PREFIX, device_light, device_preset, expand_targets
 
 _LOGGER = logging.getLogger(__name__)
@@ -122,6 +124,10 @@ class RoomRuntimeState:
     scene_settled_at: float = 0.0
     # Hue-like warning before "no motion → off": brightness of each light before dimming.
     dim_restore: dict[str, int] | None = None
+    # „Hell / zurück auf normal“ made the light bright: whose light it was before
+    # ("mode" or "other") and what the lamps showed, for the second press.
+    bright_over: str | None = None
+    bright_before: list[ProfileItem] = field(default_factory=list)
     # The light group motion switched on. A Zustandsvariante can split the room
     # differently while the light is on; the old group still has to go off again.
     motion_group: Room | None = field(default=None, repr=False)
@@ -167,6 +173,8 @@ class RoomEngine:
         self.states: dict[str, RoomRuntimeState] = {}
         # Contacts opened but still within their delay: (room id, entity) -> cancel.
         self._window_pending: dict[tuple[str, str], Callable[[], None]] = {}
+        # Running "Strom aus" timers: Vorschalt-Schalter -> (cancel, unix time).
+        self._power_off: dict[str, tuple[Callable[[], None], float]] = {}
 
     # ------------------------------------------------------------------ helpers
     def _default_call_later(
@@ -209,6 +217,19 @@ class RoomEngine:
         wanted = {w.strip().lower() for w in cond.state.split(",") if w.strip()}
         return str(current).lower() in wanted
 
+    def _conditions_hold(
+        self,
+        conditions: list[VariantCondition],
+        match: str,
+        state_overrides: dict[str, str | None] | None = None,
+    ) -> bool:
+        results = [self._condition_holds(c, state_overrides) for c in conditions]
+        return all(results) if match == "all" else any(results)
+
+    def _in_time_window(self, t_from: str, t_to: str) -> bool:
+        cur = self._now_hm()
+        return (t_from <= cur <= t_to) if t_from <= t_to else (cur >= t_from or cur <= t_to)
+
     def active_variant(
         self,
         room: Room,
@@ -221,10 +242,11 @@ class RoomEngine:
         if settings is None:
             return None
         for variant in settings.variants:
-            if not variant.enabled or not variant.conditions:
-                continue
-            results = [self._condition_holds(c, state_overrides) for c in variant.conditions]
-            if all(results) if variant.match == "all" else any(results):
+            if (
+                variant.enabled
+                and variant.conditions
+                and self._conditions_hold(variant.conditions, variant.match, state_overrides)
+            ):
                 return variant
         return None
 
@@ -482,7 +504,13 @@ class RoomEngine:
                 for variant in settings.variants:
                     if variant.enabled and variant.apply_immediately:
                         out.update(c.entity_id for c in variant.conditions)
+            for rule in room.power_rules.values():
+                out.update(self._warm_sensors(rule))
         return sorted(out)
+
+    def tracked_power_switches(self) -> list[str]:
+        rooms = self._get_config().rooms.values()
+        return sorted({eid for room in rooms for eid in room.power_switches})
 
     def tracked_lights(self) -> list[str]:
         """Every light a room card shows, incl. the light behind a WLED device."""
@@ -605,7 +633,11 @@ class RoomEngine:
                 onoff_lights.append(eid)
             else:
                 online_lights.setdefault((target_pct, target_kelvin), []).append(eid)
-            if power_switched_on or needs_verify(st):
+            if power_switched_on:
+                waiting, check = self.delivery.after_power_on(item, set(lights))
+                offline_items.extend(waiting)
+                verify_items.extend(check)
+            elif needs_verify(st):
                 verify_items.append(item)
 
         for eid in switches:
@@ -954,6 +986,15 @@ class RoomEngine:
 
     # -------------------------------------------------------------------- events
     async def async_handle_state_change(self, entity_id: str, old: Any, new: Any) -> None:
+        if _state(new) == "on" and _state(old) != "on" and self._warmed_by(entity_id):
+            # At the same time: neither the power nor the light at the sensor waits.
+            await asyncio.gather(
+                self._prewarm(entity_id), self._room_event(entity_id, old, new)
+            )
+        else:
+            await self._room_event(entity_id, old, new)
+
+    async def _room_event(self, entity_id: str, old: Any, new: Any) -> None:
         for room, role in self.rooms_for(entity_id):
             if not self.is_enabled(room.id):
                 continue
@@ -1000,14 +1041,8 @@ class RoomEngine:
             if not behavior.motion_enabled or self.blocking_windows_open(raw_room, mode):
                 return
             if after.motion_time_from and after.motion_time_to:
-                cur = self._now_hm()
                 t_from, t_to = after.motion_time_from, after.motion_time_to
-                in_window = (
-                    (t_from <= cur <= t_to)
-                    if t_from <= t_to
-                    else (cur >= t_from or cur <= t_to)
-                )
-                if not in_window:
+                if not self._in_time_window(t_from, t_to):
                     self._note(
                         raw_room,
                         f"Zustand „{after.name}“ ignoriert (außerhalb Zeitfenster {t_from}–{t_to})",
@@ -1034,6 +1069,7 @@ class RoomEngine:
                     rs.motion_group = group
                     rs.scene_items = None
                     rs.dim_restore = None
+                    rs.bright_over = None
                     rs.switch_on = False
                     rs.mode_on = False
                     eff_off, eff_off_action, eff_off_scene = self._motion_off_rule(
@@ -1162,6 +1198,7 @@ class RoomEngine:
                     rs.variant_applied = False
                     rs.motion_group = group
                     rs.dim_restore = None
+                    rs.bright_over = None
                     eff_off, eff_off_action, eff_off_scene = self._motion_off_rule(
                         group, mode, None
                     )
@@ -1204,18 +1241,40 @@ class RoomEngine:
         if not ready:
             return
         self._supersede_mode_items([eid for group in ready for eid in group.lights])
+        await self._motion_light(
+            room,
+            ready,
+            sensor,
+            source="Tür/Fenster auf" if door else "Bewegung",
+            unrestricted=sensor not in room.motion_targets and len(ready) == len(groups),
+            door_scene=door_scene,
+        )
+
+    async def _motion_light(
+        self,
+        room: Room,
+        ready: list[Room],
+        sensor: str,
+        *,
+        source: str,
+        unrestricted: bool,
+        door_scene: str | None = None,
+        plain: list[ProfileItem] | None = None,
+    ) -> None:
+        """Switch on what motion at `sensor` gives in these groups right now.
+
+        `plain`: use these values where the rules only say "Licht an".
+        """
         mode = self._get_mode()
         settings = mode.room_settings(room.id)
         override = settings.sensor_overrides.get(sensor)
         scene = (override.scene if override else None) or settings.motion_scene
-        source = "Tür/Fenster auf" if door else "Bewegung"
         variant = self.active_variant(room, mode)
         if variant is not None:
             source = f"{source} ({variant.name})"
             if variant.apply_immediately:
                 for group in ready:
                     self._control(group).variant_applied = True
-        unrestricted = sensor not in room.motion_targets and len(ready) == len(groups)
         if variant is not None and variant.light_mode == "scene" and variant.scene:
             door_scene = door_scene or variant.scene
         if variant is not None and variant.light_mode == "color" and not door_scene:
@@ -1237,7 +1296,11 @@ class RoomEngine:
             return
         self._note(room, f"{source} → Licht an")
         for group in ready:
-            await self._lights(group, on=True)
+            items = [i for i in plain or [] if self._belongs_to(group, i.entity_id)]
+            if items:
+                await self._restore_items(group, items)
+            else:
+                await self._lights(group, on=True)
 
     async def _variant_color(
         self, room: Room, groups: list[Room], variant: RoomVariant, source: str
@@ -1337,16 +1400,20 @@ class RoomEngine:
             self._note(room, f"Bewegung ignoriert ({reason})")
             return False
 
+        self._own_by_motion(room, (eff_off, eff_off_action, eff_off_scene))
+        return True
+
+    def _own_by_motion(self, group: Room, off_rule: tuple[float, str, str | None]) -> None:
+        """Motion switches this group on now and off again by `off_rule`."""
+        rs = self._control(group)
         rs.auto_on = True
-        rs.motion_group = room
+        rs.motion_group = group
         rs.scene_items = None
         rs.dim_restore = None
+        rs.bright_over = None
         rs.switch_on = False
         rs.mode_on = False
-        rs.active_off_minutes = eff_off
-        rs.active_off_action = eff_off_action
-        rs.active_off_scene = eff_off_scene
-        return True
+        rs.active_off_minutes, rs.active_off_action, rs.active_off_scene = off_rule
 
     def _motion_off_rule(
         self, room: Room, mode: LightProfile, override: SensorOverride | None
@@ -1381,13 +1448,8 @@ class RoomEngine:
         t_from, t_to = behavior.motion_time_from, behavior.motion_time_to
         if variant is not None and variant.motion_time_from and variant.motion_time_to:
             t_from, t_to = variant.motion_time_from, variant.motion_time_to
-        if t_from and t_to:
-            cur = self._now_hm()
-            in_window = (
-                (t_from <= cur <= t_to) if t_from <= t_to else (cur >= t_from or cur <= t_to)
-            )
-            if not in_window:
-                return f"außerhalb Zeitfenster {t_from}–{t_to}"
+        if t_from and t_to and not self._in_time_window(t_from, t_to):
+            return f"außerhalb Zeitfenster {t_from}–{t_to}"
 
         max_lux = (
             override.max_lux
@@ -1477,6 +1539,7 @@ class RoomEngine:
                 return
             self._supersede_mode_items(own)
             rs.dim_restore = None
+            rs.bright_over = None
             rs.scene_items = None
             rs.auto_on = False
             rs.variant_applied = False
@@ -1559,6 +1622,7 @@ class RoomEngine:
         self._cancel_off(rs)
         rs.scene_items = None
         rs.dim_restore = None
+        rs.bright_over = None
         rs.auto_on = False
         rs.variant_applied = False
         rs.switch_on = switch_on
@@ -1665,6 +1729,15 @@ class RoomEngine:
             self._note(room, "Lichtschalter ohne zugewiesene Leuchten")
             return
 
+        before: dict[str, tuple[str, list[ProfileItem]]] = {}
+        if action == "bright_normal":
+            if any(self._control(g).bright_over and self.lights_on(g) for g in groups):
+                await self._back_to_normal(room, groups, switch)
+                return
+            for group in groups:
+                over = "mode" if self._control(group).mode_on else "other"
+                before[self._scope(group)] = (over, self._shown_items(group))
+
         relay_action = sw_ov.relay_action if sw_ov and action != "restore" else None
         targets = list(dict.fromkeys(eid for group in groups for eid in group.lights))
         wled = {eid for eid in targets if eid.startswith(WLED_DEVICE_PREFIX)}
@@ -1684,7 +1757,7 @@ class RoomEngine:
             and (toggle or self._control(group).switch_on)
             for group in groups
         )
-        if action in ("on", "max_on", "scene_on"):
+        if action in ("on", "max_on", "scene_on", "bright_normal"):
             turn_off = False
         if action in ("max_on", "max_toggle"):
             bri_pct, sw_kelvin = 100, 4000
@@ -1706,6 +1779,9 @@ class RoomEngine:
                 switch_on=not turn_off and action != "restore",
                 mode_on=action == "restore" and settings.on_activate in ("scene", "items"),
             )
+            if (shown := before.get(self._scope(group))) is not None:
+                rs = self._control(group)
+                rs.bright_over, rs.bright_before = shown
         self._release_orphans(room, targets)
         self._supersede_mode_items(targets)
 
@@ -1782,6 +1858,101 @@ class RoomEngine:
             for group in groups:
                 if group.motion_sensors or not group.has_targets:
                     self._pause_group(group, pause_min)
+
+    def _belongs_to(self, group: Room, entity_id: str) -> bool:
+        return any(self._light_entity(target) == entity_id for target in group.lights)
+
+    def _shown_items(self, group: Room) -> list[ProfileItem]:
+        """What the lamps of `group` show right now; empty if they are all off."""
+        if not self.lights_on(group):
+            return []
+        calibrations = self._get_config().light_calibrations
+        items = []
+        for target in group.lights:
+            eid = self._light_entity(target)
+            st = self.hass.states.get(eid) if eid else None
+            if st is None or not eid.startswith(("light.", "switch.")):
+                continue
+            item = _state_to_item(st)
+            if item is not None:
+                items.append(uncalibrate_profile_item(item, calibrations.get(eid)))
+        return items
+
+    async def _restore_items(self, group: Room, items: list[ProfileItem]) -> None:
+        await self.delivery.deliver_items(
+            self._prepare_delivery(group, grouped=True),
+            items,
+            power_switches=group.power_switches,
+            cancel_existing=False,
+        )
+
+    def _motion_sensor_for(self, group: Room, mode: LightProfile) -> str | None:
+        """The sensor whose rules apply to this group now, None if motion is off here."""
+        if not self._behavior(mode, group).motion_enabled:
+            return None
+        variant = self.active_variant(group, mode)
+        if variant is not None and variant.light_mode == "disabled":
+            return None
+        overrides = mode.room_settings(group.id).sensor_overrides
+        return self._active_motion_sensor(group, mode) or next(
+            (s for s in group.motion_sensors if (o := overrides.get(s)) is None or o.enabled),
+            None,
+        )
+
+    async def _back_to_normal(self, room: Room, groups: list[Room], switch: str) -> None:
+        """Second press on „Hell / zurück auf normal“: the light as if nobody had pressed.
+
+        Where motion controls the light it gets it back, including the off timer.
+        Otherwise the light of the mode returns, or what the lamps showed before.
+        """
+        mode = self._get_mode()
+        settings = mode.room_settings(room.id)
+        self._release_orphans(room, [eid for group in groups for eid in group.lights])
+        self._supersede_mode_items([eid for group in groups for eid in group.lights])
+        whole_room = switch not in room.switch_targets
+        by_sensor: dict[str, list[Room]] = {}
+        by_mode: list[Room] = []
+        shown: list[ProfileItem] = []
+        for group in groups:
+            rs = self._control(group)
+            over, before = rs.bright_over, rs.bright_before
+            self._take_over(group, switch_on=False)
+            self._cancel_pause(rs)
+            rs.paused_until = None
+            sensor = self._motion_sensor_for(group, mode)
+            if self._has_mode_light(settings) and (over == "mode" or sensor is None):
+                rs.mode_on = settings.on_activate in ("scene", "items")
+                by_mode.append(group)
+            elif sensor is not None:
+                self._own_by_motion(
+                    group,
+                    self._motion_off_rule(group, mode, settings.sensor_overrides.get(sensor)),
+                )
+                by_sensor.setdefault(sensor, []).append(group)
+                shown.extend(before)
+            elif before:
+                rs.switch_on = True
+                await self._restore_items(group, before)
+                self._note(room, "Lichtschalter → wie vorher")
+            else:
+                await self._lights(group, on=False)
+                self._note(room, "Lichtschalter → aus")
+        for target in [room] if whole_room and len(by_mode) == len(groups) else by_mode:
+            done, _res = await self._apply_mode_light(
+                target, settings, 1.0, grouped=not whole_room
+            )
+            self._note(room, f"Lichtschalter → {done or 'nichts hinterlegt'} ({mode.name})")
+        for sensor, ready in by_sensor.items():
+            await self._motion_light(
+                room,
+                ready,
+                sensor,
+                source="Lichtschalter, zurück auf normal",
+                unrestricted=whole_room and len(ready) == len(room.control_groups()),
+                plain=shown,
+            )
+            for group in ready:
+                self._motion_cleared(group)
 
     async def async_window_opened(self, room: Room, window: str) -> None:
         room = self._eff(room)
@@ -2253,6 +2424,181 @@ class RoomEngine:
                 room, [room], moment, settings, unrestricted=True, source="Test"
             )
 
+    # --------------------------------------------------------- Vorschalt-Schalter
+    def _power_rules(self) -> Iterator[tuple[Room, str, PowerRule]]:
+        """Rules of all rooms IQLight controls right now."""
+        for room in self._get_config().ordered_rooms():
+            if self.is_enabled(room.id):
+                for eid, rule in room.power_rules.items():
+                    yield room, eid, rule
+
+    def _warm_sensors(self, rule: PowerRule) -> set[str]:
+        rooms = self._get_config().rooms
+        out = set(rule.warm_sensors)
+        for room_id in rule.warm_rooms:
+            if room_id in rooms:
+                out.update(rooms[room_id].motion_sensors)
+        return out
+
+    def _warm_blocked(self, rule: PowerRule) -> bool:
+        """„Nicht vorwärmen, wenn“: conditions and time window, as far as they are set."""
+        has_window = bool(rule.block_from and rule.block_to)
+        if not rule.block_conditions and not has_window:
+            return False
+        if has_window and not self._in_time_window(rule.block_from, rule.block_to):
+            return False
+        return not rule.block_conditions or self._conditions_hold(
+            rule.block_conditions, rule.block_match
+        )
+
+    def _warmed_by(self, sensor: str) -> list[tuple[Room, str]]:
+        """Vorschalt-Schalter that motion at `sensor` switches on now, with their room."""
+        return [
+            (room, eid)
+            for room, eid, rule in self._power_rules()
+            if sensor in self._warm_sensors(rule) and not self._warm_blocked(rule)
+        ]
+
+    async def _prewarm(self, sensor: str) -> None:
+        """Vorwärmen: only the power comes on, so the lamps react at once later."""
+        switches: dict[str, tuple[Room, list[str]]] = {}
+        for room, eid in self._warmed_by(sensor):
+            self._cancel_power_off(eid)  # someone is close: the time starts again
+            if _state(self.hass.states.get(eid)) not in ("on", *_INVALID):
+                switches.setdefault(room.id, (room, []))[1].append(eid)
+        for room, off in switches.values():
+            with self._action("power", room, trigger=sensor):
+                self._note(room, "Vorwärmen → Strom an")
+                await self.delivery.turn_on_power_switches(off)
+                # Some controllers light up as soon as they get power: those go off again,
+                # except where light is wanted by now.
+                waiting = self._waiting_lamps(room)
+                lamps = dict.fromkeys(self._light_entity(target) for target in room.lights)
+                self.delivery.queue_room_items(
+                    room.id,
+                    [
+                        ProfileItem(entity_id=eid, state="off")
+                        for eid in lamps
+                        if eid
+                        and eid not in waiting
+                        and eid.startswith(("light.", "switch."))
+                        and _state(self.hass.states.get(eid)) == "unavailable"
+                    ],
+                )
+        self.update_power()
+
+    def _rooms_behind(self, power_switch: str) -> list[Room]:
+        return [
+            room
+            for room in self._get_config().rooms.values()
+            if power_switch in room.power_switches
+        ]
+
+    def power_switches_for(self, items: list[ProfileItem]) -> list[str]:
+        """Vorschalt-Schalter in front of the lamps that `items` switch on."""
+        entities: set[str] = set()
+        for item in items:
+            if item.domain == "scene":
+                entities |= self._scene_members(item.entity_id)
+            elif item.state != "off":
+                entities.add(item.entity_id)
+        return list(
+            dict.fromkeys(
+                eid
+                for room in self._get_config().ordered_rooms()
+                if room.power_switches
+                and self.is_enabled(room.id)
+                and entities.intersection(expand_targets(self.hass, room.lights))
+                for eid in room.power_switches
+            )
+        )
+
+    def power_state_changed(self, entity_id: str, old: Any, new: Any) -> None:
+        """A lamp or a Vorschalt-Schalter went on or off, no matter who did it."""
+        if (
+            _state(new) == "on"
+            and _state(old) not in ("on", *_INVALID)
+            and self._rooms_behind(entity_id)
+        ):
+            self.delivery.mark_powered(entity_id)
+        self.update_power()
+
+    def _cancel_power_off(self, power_switch: str) -> None:
+        if (timer := self._power_off.pop(power_switch, None)) is not None:
+            timer[0]()
+
+    def restart_power(self, room: Room) -> None:
+        """The room's power rules were edited: its timers start again with the new time."""
+        for eid in room.power_switches:
+            self._cancel_power_off(eid)
+
+    def update_power(self) -> None:
+        """Start or stop the "Strom aus" timers after anything about light or power changed.
+
+        A switch can supply several rooms: it stays on while any of them has light.
+        """
+        minutes: dict[str, float] = {}
+        for _room, eid, rule in self._power_rules():
+            if (
+                rule.off_minutes
+                and self._is_on(eid)
+                and not any(self.lights_on(r) for r in self._rooms_behind(eid))
+            ):
+                minutes[eid] = max(minutes.get(eid, 0.0), rule.off_minutes)
+        for eid in [e for e in self._power_off if e not in minutes]:
+            self._cancel_power_off(eid)
+        for eid, wait in minutes.items():
+            if eid not in self._power_off:
+                self._start_power_off(eid, wait)
+
+    def _start_power_off(self, power_switch: str, minutes: float) -> None:
+        async def _due() -> None:
+            self._power_off.pop(power_switch, None)
+            await self._power_off_due(power_switch, minutes)
+            # Still on (needed, or the switch did not react): the time starts again.
+            self.update_power()
+
+        self._power_off[power_switch] = (
+            self._call_later(minutes * 60.0, _due),
+            self._now() + minutes * 60.0,
+        )
+
+    async def _power_off_due(self, power_switch: str, minutes: float) -> None:
+        rooms = self._rooms_behind(power_switch)
+        rules = [(r, rule) for r, eid, rule in self._power_rules() if eid == power_switch]
+        room = next((r for r, rule in rules if rule.off_minutes), None)
+        if room is None or not self._is_on(power_switch):
+            return
+        if any(self.lights_on(r) or self._waiting_lamps(r) for r in rooms):
+            return
+        if any(
+            self._is_on(sensor) and not self._warm_blocked(rule)
+            for _room, rule in rules
+            for sensor in self._warm_sensors(rule)
+        ):
+            return  # still someone nearby
+        with self._action("power", room):
+            self._note(room, f"{minutes:g} min ohne Licht → Strom aus")
+            await self.delivery.turn_off_power_switch(power_switch)
+
+    def _waiting_lamps(self, room: Room) -> set[str]:
+        """Lamps of the room that get a command as soon as they are reachable."""
+        lamps = set(expand_targets(self.hass, room.lights))
+        waiting = lamps.intersection(self.delivery.pending_for_scope(PROFILE_SCOPE))
+        for scope in self._room_scopes(room.id):
+            waiting.update(self.delivery.pending_for_scope(scope))
+        return waiting
+
+    def _power_status(self, room: Room) -> list[dict[str, Any]]:
+        return [
+            {
+                "entity_id": eid,
+                "on": self._is_on(eid),
+                "off_at": self._power_off[eid][1] if eid in self._power_off else None,
+            }
+            for eid in room.power_switches
+        ]
+
     # ------------------------------------------------------------- pause/resume
     def pause(self, room: Room, minutes: float) -> None:
         room = self._eff(room)
@@ -2327,6 +2673,8 @@ class RoomEngine:
         for cancel in self._window_pending.values():
             cancel()
         self._window_pending.clear()
+        for eid in list(self._power_off):
+            self._cancel_power_off(eid)
         self.delivery.stop()
         for rs in self.states.values():
             self._cancel_off(rs)
@@ -2404,6 +2752,7 @@ class RoomEngine:
             }),
             "last_event": rs.last_event,
             "last_event_at": rs.last_event_at,
+            "power": self._power_status(room),
             "groups": [self._group_status(room, g, mode) for g in room.control_groups()],
         }
 
