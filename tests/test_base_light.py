@@ -563,6 +563,156 @@ class LikeOffTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(o.lights(), OFF)
 
 
+class GlobalTests(unittest.IsolatedAsyncioTestCase):
+    """The Grundlicht in the Globale Vorgaben of a mode, for every room on "Global"."""
+
+    KITCHEN = "light.kueche"
+    RELAY = "light.keller"
+
+    def _house(self, base: dict | None = None, *, hour: int = 16) -> Outside:
+        o = Outside({"enabled": False}, hour=hour)
+        o.mode.rooms.clear()
+        for rid, lamps in (("kueche", [self.KITCHEN, "switch.regal"]), ("keller", [self.RELAY])):
+            o.cfg.rooms[rid] = room_models.Room.from_dict(
+                {"id": rid, "name": rid, "lights": lamps}
+            )
+        for lamp in (FRONT, DOOR, self.KITCHEN):
+            o.hass.states.set(lamp, "off", supported_color_modes=["color_temp"])
+        o.hass.states.set(self.RELAY, "off", supported_color_modes=["onoff"])
+        o.hass.states.set("switch.regal", "off")
+        self._set_global(o, base)
+        return o
+
+    @staticmethod
+    def _set_global(o: Outside, base: dict | None = None) -> None:
+        o.mode.base_light = room_models.BaseLight.global_from_dict(
+            {"enabled": True, "light": {"brightness_pct": 20}, **(base or {})}
+        )
+
+    @staticmethod
+    def _own(o: Outside, rid: str, base: dict) -> None:
+        o.mode.rooms[rid] = room_models.ModeRoomSettings.from_dict(
+            {"use_global_base_light": False, "base_light": base}, o.mode.room_defaults
+        )
+
+    def _on(self, o: Outside) -> set[str]:
+        lamps = (FRONT, DOOR, self.KITCHEN, self.RELAY, "switch.regal")
+        return {lamp for lamp in lamps if o.hass.states.get(lamp).state == "on"}
+
+    async def test_every_room_except_relays(self) -> None:
+        o = self._house()
+        await o.until(18)
+        self.assertEqual(self._on(o), {FRONT, DOOR, self.KITCHEN})
+        self.assertEqual(o.lights(), PCT20)
+        self.assertIsNone(o.engine.room_status(o.cfg.rooms["keller"])["base"])
+        await o.until(9)
+        self.assertEqual(self._on(o), set())
+
+    async def test_nothing_is_sent_again_and_again(self) -> None:
+        o = self._house()
+        await o.until(18)
+        calls = o.switched()
+        await o.until(23)
+        self.assertEqual(o.switched(), calls)
+
+    async def test_own_settings_win(self) -> None:
+        o = self._house()
+        self._own(o, "vorne", {"enabled": True, "light": {"brightness_pct": 40}})
+        self._own(o, "kueche", {"enabled": False})
+        await o.until(18)
+        self.assertEqual(o.lights(), (102, 102))
+        self.assertEqual(self._on(o), {FRONT, DOOR})
+
+    async def test_from_own_to_global_and_back(self) -> None:
+        o = self._house()
+        own = {"enabled": True, "light": {"brightness_pct": 40}, "lights": [DOOR]}
+        self._own(o, "vorne", own)
+        await o.until(18)
+        self.assertEqual(o.lights(), (0, 102))
+        o.mode.rooms["vorne"].use_global_base_light = True  # the own values stay stored
+        await o.engine.base.async_tick()
+        self.assertEqual(o.lights(), PCT20)
+        o.mode.rooms["vorne"].use_global_base_light = False
+        await o.engine.base.async_tick()
+        self.assertEqual(o.lights(), (0, 102))
+
+    async def test_changed_and_switched_off_globally(self) -> None:
+        o = self._house()
+        await o.until(18)
+        self._set_global(o, {"light": {"brightness_pct": 40}})
+        await o.engine.base.async_tick()
+        self.assertEqual(o.lights(), (102, 102))
+        self._set_global(o, {"enabled": False})
+        await o.engine.base.async_tick()
+        self.assertEqual(self._on(o), set())
+
+    async def test_motion_and_switch_as_always(self) -> None:
+        o = self._house()
+        o.mode.room_defaults.switch_action = "toggle"
+        await o.until(18)
+        await o.pulse(PERSON)
+        self.assertTrue(o.status()["lights_on"])
+        await o.minutes(3)
+        self.assertEqual(o.lights(), PCT20)
+        await o.change(SWITCH, "t1")
+        self.assertTrue(o.status()["lights_on"])
+        await o.minutes(1)
+        await o.change(SWITCH, "t2")
+        self.assertEqual(self._on(o), {self.KITCHEN})
+
+    async def test_a_mode_with_its_own_start_light_goes_first(self) -> None:
+        o = self._house()
+        o.mode.room_defaults.activate_action = "light"
+        await o.until(18)
+        self.assertEqual(self._on(o), set())
+
+    async def test_a_lamp_that_turns_up_late(self) -> None:
+        o = self._house()
+        del o.hass.states._map[DOOR]
+        await o.until(18)
+        self.assertEqual(o.light(FRONT), 51)
+        o.hass.states.set(DOOR, "off", supported_color_modes=["color_temp"])
+        await o.minutes(1)
+        self.assertEqual(o.lights(), PCT20)
+
+    def test_saved_with_the_mode(self) -> None:
+        raw = {
+            "enabled": True,
+            "always": True,
+            "light": {"mode": "scene", "scenes": [DIM], "brightness_pct": 5},
+            "lights": [FRONT],
+            "own": {DOOR: {"brightness_pct": 5}},
+            "motion": {"mode": "light", "brightness_pct": 50},
+            "conditions": [{"entity_id": HOME, "state": "on"}],
+            "wake_sensors": [STAIRS],
+            "stay_off": True,
+        }
+        mode = models.LightProfile.from_dict({"name": "Abend", "base_light": raw})
+        self.assertEqual(models.LightProfile.from_dict(mode.to_dict()), mode)
+        base = mode.room_settings("irgendein_raum").base_light
+        self.assertEqual((base.light.mode, base.light.brightness_pct), ("light", 5))
+        self.assertTrue(base.enabled and base.always and base.stay_off and base.conditions)
+        # Nothing that belongs to a single room.
+        self.assertFalse(base.lights or base.own or base.wake_sensors or base.light.scenes)
+        self.assertEqual(base.motion.mode, "rule")
+
+    def test_a_room_from_the_version_before_keeps_its_own(self) -> None:
+        load = room_models.ModeRoomSettings.from_dict
+        self.assertFalse(load({"base_light": {"enabled": True}}).use_global_base_light)
+        self.assertTrue(load({"base_light": {"enabled": False}}).use_global_base_light)
+        self.assertTrue(load({}).use_global_base_light)
+        self.assertFalse(load({"use_global_base_light": False}).use_global_base_light)
+
+    def test_copied_with_the_global_defaults(self) -> None:
+        source = models.LightProfile.from_dict({"name": "A", "base_light": {"enabled": True}})
+        target = models.LightProfile.from_dict({"name": "B"})
+        for rooms in (None, ["x"]):
+            copy = models.copy_mode_rules(source, target, rooms, include_defaults=True)
+            self.assertTrue(copy.base_light.enabled)
+            copy = models.copy_mode_rules(source, target, rooms)
+            self.assertFalse(copy.base_light.enabled)
+
+
 class ConditionTests(unittest.IsolatedAsyncioTestCase):
     async def test_only_while_someone_is_home(self) -> None:
         o = Outside({"conditions": [{"entity_id": HOME, "state": "on"}]})

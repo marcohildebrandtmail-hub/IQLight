@@ -1,4 +1,4 @@
-/* IQLight 0.36.0 · rooms tab and per-mode room rules · zero dependencies */
+/* IQLight 0.37.0 · rooms tab and per-mode room rules · zero dependencies */
 import {
   LIGHT_KIND_META,
   brightnessToPercent,
@@ -8,18 +8,23 @@ import {
   itemSwatchColor,
   percentToBrightness,
   roomKindMeta,
-} from "./iqlight-utils.js?v=0.36.0";
-import { formatCalibrationBadge } from "./iqlight-combined.js?v=0.36.0";
-import { bindCardDrag } from "./iqlight-sort.js?v=0.36.0";
+} from "./iqlight-utils.js?v=0.37.0";
+import { formatCalibrationBadge } from "./iqlight-combined.js?v=0.37.0";
+import { bindCardDrag } from "./iqlight-sort.js?v=0.37.0";
 import {
   EMPTY_BASE_LIGHT,
   activeBaseLight,
+  baseLight,
   baseMotionLight,
+  baseSummary,
   bindBaseLight,
   choiceSummary,
+  ownBaseLight,
   renderBaseLight,
   renderBaseStatus,
-} from "./iqlight-base.js?v=0.36.0";
+  renderGlobalBaseLight,
+  usesGlobalBase,
+} from "./iqlight-base.js?v=0.37.0";
 
 const ROOM_CAL_KELVINS = [2700, 3500, 4000, 5000, 6500];
 
@@ -680,6 +685,7 @@ export function emptyRoomSettings(defaults) {
     use_global_switch: true,
     use_global_window: true,
     use_global_activate: true,
+    use_global_base_light: true,
     behavior: { ...DEFAULT_BEHAVIOR, ...(defaults || {}) },
     on_activate: "keep",
     activate_scene: null,
@@ -1058,9 +1064,11 @@ function renderBrightOffField(rid, b) {
   </label>`;
 }
 
-function globalDefaultsSummary(defaults, cat) {
+function globalDefaultsSummary(defaults, cat, profile) {
   const d = { ...DEFAULT_BEHAVIOR, ...(defaults || {}) };
   const parts = [`Start: ${activateSummary(d.activate_action, d)}`, behaviorSummary(d)];
+  const base = baseLight(profile);
+  if (base.enabled) parts.push(`Grundlicht: ${baseSummary(base, cat)}`);
   if (d.motion_enabled) {
     if (d.motion_lux_sensor) {
       parts.push(`Sensor: ${nameOf(cat, d.motion_lux_sensor)}`);
@@ -1121,7 +1129,7 @@ function renderRoomsGlobalCard(panel) {
               <button type="button" class="btn" id="btn-rg-close">Schließen</button>
             </div>
             <div id="rg-form" style="margin-top:8px;">
-              ${renderGlobalDefaultsForm(defaults, cat, st.rooms || [], GLOBAL_TAB, roomsWithOwnActivate(prof, st.rooms))}
+              ${renderGlobalDefaultsForm(defaults, cat, st.rooms || [], GLOBAL_TAB, roomsWithOwnActivate(prof, st.rooms), globalBaseCard(panel, panel._roomsGlobalDraft))}
             </div>
             <div class="drawer-footer">
               <button type="button" class="btn btn-primary" data-rg-save="1"><ha-icon icon="mdi:content-save"></ha-icon> Globale Vorgaben speichern</button>
@@ -1129,7 +1137,7 @@ function renderRoomsGlobalCard(panel) {
               <button type="button" class="btn" data-rg-close="1">Schließen</button>
             </div>`
           : `<div class="global-hint" style="margin-top:10px;margin-bottom:0;">
-              <span><b>${escapeHtml(prof.name)}:</b> ${escapeHtml(globalDefaultsSummary(defaults, cat))}</span>
+              <span><b>${escapeHtml(prof.name)}:</b> ${escapeHtml(globalDefaultsSummary(defaults, cat, prof))}</span>
             </div>`
       }
     </div>`;
@@ -2395,6 +2403,7 @@ export function bindRoomsTab(panel) {
     const current = (panel._state.profiles || []).find((x) => x.id === draft.id) || draft;
     const merged = JSON.parse(JSON.stringify(current));
     merged.room_defaults = { ...DEFAULT_BEHAVIOR, ...(draft.room_defaults || {}) };
+    merged.base_light = draft.base_light;
     const res = await call(
       { type: "iqlight/profile/save", profile: merged },
       `Globale Vorgaben für „${merged.name}“ gespeichert`
@@ -2404,9 +2413,11 @@ export function bindRoomsTab(panel) {
       panel._roomsGlobalDraft = JSON.parse(JSON.stringify(res.profile));
       if (panel._roomRulesDraft?.id === res.profile.id) {
         panel._roomRulesDraft.room_defaults = JSON.parse(JSON.stringify(res.profile.room_defaults));
+        panel._roomRulesDraft.base_light = baseLight(res.profile);
       }
       if (panel._editProfile?.id === res.profile.id && !panel._editProfileDirty) {
         panel._editProfile.room_defaults = JSON.parse(JSON.stringify(res.profile.room_defaults));
+        panel._editProfile.base_light = baseLight(res.profile);
       }
       panel._render();
     }
@@ -2457,6 +2468,14 @@ export function bindRoomsTab(panel) {
       el.addEventListener("change", () =>
         applyGlobalField(rerenderOnChange.has(el.dataset.rb.split("|")[1]) || el.tagName === "SELECT")
       );
+    });
+    bindSubPanels(rgForm, panel);
+    bindBaseLight(rgForm, panel, {
+      settingsFor: () => panel._roomsGlobalDraft,
+      markDirty: () => {
+        panel._roomsGlobalDirty = true;
+        showDirtyBadges(r, "rg");
+      },
     });
   }
 
@@ -3046,7 +3065,7 @@ function renderMotionTimeWindow(room, rs, defaults, gMotion) {
     }</div>`;
 }
 
-function renderSegToggle(roomId, field, isGlobal) {
+export function renderSegToggle(roomId, field, isGlobal) {
   return `<div class="seg-toggle" role="group">
     <button type="button" class="seg-btn ${isGlobal ? "active" : ""}" data-mrcat="${escapeHtml(roomId)}|${field}|1">Global</button>
     <button type="button" class="seg-btn ${!isGlobal ? "active" : ""}" data-mrcat="${escapeHtml(roomId)}|${field}|0">Eigene</button>
@@ -3126,12 +3145,20 @@ function renderGlobalActivateCard(defaults, ownRooms) {
     </div>`;
 }
 
-export function renderGlobalDefaultsForm(d, cat, rooms = [], tab = GLOBAL_TAB, ownActivateRooms = []) {
+function globalBaseCard(panel, profile) {
+  return renderGlobalBaseLight(profile, panel._state?.rooms, panel._catalog || {}, panel._openSubPanels, {
+    sun: DAYLIGHT.status,
+    queries: panel._baseQuery,
+  });
+}
+
+/** `baseCard`: HTML of the global Grundlicht, it only dims lamps and is not shown for relays. */
+export function renderGlobalDefaultsForm(d, cat, rooms = [], tab = GLOBAL_TAB, ownActivateRooms = [], baseCard = "") {
   const tabs = `<div class="seg-toggle" role="tablist" style="margin:14px 0 10px;display:inline-flex;">
       <button type="button" class="seg-btn ${tab === "relays" ? "" : "active"}" role="tab" aria-selected="${tab !== "relays"}" data-gd-tab="lights"><ha-icon icon="mdi:lightbulb-outline" style="--mdc-icon-size:16px;"></ha-icon> Lichter</button>
       <button type="button" class="seg-btn ${tab === "relays" ? "active" : ""}" role="tab" aria-selected="${tab === "relays"}" data-gd-tab="relays"><ha-icon icon="mdi:electric-switch" style="--mdc-icon-size:16px;"></ha-icon> Relais / Schalter</button>
     </div>`;
-  return renderGlobalActivateCard(d, ownActivateRooms) + tabs + (tab === "relays" ? renderRelayDefaultsForm(d) : renderLightDefaultsForm(d, cat, rooms));
+  return renderGlobalActivateCard(d, ownActivateRooms) + tabs + (tab === "relays" ? renderRelayDefaultsForm(d) : baseCard + renderLightDefaultsForm(d, cat, rooms));
 }
 
 function renderRelayDefaultsForm(d) {
@@ -3342,7 +3369,7 @@ export function renderSingleRoomModeBody(profile, room, cat, openSubPanels = nul
         : effOffAction === "restore"
           ? "Modus-Licht"
           : "Lichter aus";
-  const base = effOffAction === "keep" ? null : activeBaseLight(defaults, rs);
+  const base = effOffAction === "keep" ? null : activeBaseLight(profile, rs, relay);
   const flowOff = !base ? offText : base.always ? "Grundlicht" : `Grundlicht (sonst ${offText})`;
   const powerList = room.power_switches || [];
   const motionSensors = room.motion_sensors || [];
@@ -3744,7 +3771,7 @@ export function renderSingleRoomModeBody(profile, room, cat, openSubPanels = nul
           : ""
       }
     </div>
-    ${renderBaseLight(room, rs, defaults, cat, openSubPanels, { sun: DAYLIGHT.status, queries })}
+    ${renderBaseLight(room, rs, profile, cat, openSubPanels, { sun: DAYLIGHT.status, queries })}
 
     ${
       motionSensors.length === 0
@@ -4060,7 +4087,7 @@ export function renderModeRooms(panel) {
     <div class="section" id="global-defaults">
       <h2>Globale Vorgaben für „${escapeHtml(p.name)}“</h2>
       <div class="item-meta" style="margin-bottom:10px;">Gelten für alle Räume, bei denen die jeweilige Kategorie auf „Global“ steht.</div>
-      ${renderGlobalDefaultsForm(defaults, cat, rooms, GLOBAL_TAB, roomsWithOwnActivate(p, rooms))}
+      ${renderGlobalDefaultsForm(defaults, cat, rooms, GLOBAL_TAB, roomsWithOwnActivate(p, rooms), globalBaseCard(panel, p))}
     </div>
     <div class="section">
       <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-bottom:12px;">
@@ -4079,7 +4106,8 @@ export function renderModeRooms(panel) {
             !categoryFlag(rs, "use_global_brightness") ||
             !categoryFlag(rs, "use_global_switch") ||
             !categoryFlag(rs, "use_global_window") ||
-            !categoryFlag(rs, "use_global_activate");
+            !categoryFlag(rs, "use_global_activate") ||
+            !usesGlobalBase(rs);
           const open = panel._openModeRooms.has(room.id);
           const color = room.color || "#3b82f6";
           const start = effectiveActivate(defaults, rs);
@@ -4093,7 +4121,7 @@ export function renderModeRooms(panel) {
                 <span class="badge ${b.motion_enabled ? "badge-open" : "badge-lock"}">${b.motion_enabled ? "Bewegung an" : "Bewegung aus"}</span>
                 <span class="badge ${b.switch_action === "ignore" ? "badge-lock" : "badge-info"}">${escapeHtml(switchActionShort(b.switch_action))}</span>
                 ${b.window_action !== "normal" ? `<span class="badge badge-lock">${escapeHtml(windowActionLabel(b.window_action))}</span>` : ""}
-                ${activeBaseLight(defaults, rs) ? `<span class="badge badge-info">Grundlicht</span>` : ""}
+                ${activeBaseLight(p, rs, roomOnlyRelays(room, cat)) ? `<span class="badge badge-info">Grundlicht</span>` : ""}
                 ${hasOwn ? `<span class="badge badge-info">eigene Regeln</span>` : ""}
               </span>
               <span class="item-meta" style="width:100%;">Start: ${escapeHtml(activateSummary(start.action, roomOnlyRelays(room, cat) ? null : start) + startScene)} · ${escapeHtml(behaviorSummary(b))}</span>
@@ -4421,6 +4449,21 @@ export function hexToRgb(hex) {
   return m ? [parseInt(m[1], 16), parseInt(m[2], 16), parseInt(m[3], 16)] : null;
 }
 
+function bindSubPanels(root, panel) {
+  root.querySelectorAll("[data-subpanel]").forEach((el) =>
+    el.addEventListener("click", () => {
+      panel._openSubPanels = panel._openSubPanels || new Set();
+      const key = el.dataset.subpanel;
+      const defOpen = el.dataset.defaultOpen === "1";
+      const currentlyOpen = isSubPanelOpen(panel._openSubPanels, key, defOpen);
+      panel._openSubPanels.delete(`${key}:open`);
+      panel._openSubPanels.delete(`${key}:closed`);
+      panel._openSubPanels.add(`${key}:${currentlyOpen ? "closed" : "open"}`);
+      panel._render();
+    })
+  );
+}
+
 function bindSingleRoomModeEvents(panel, p, { onDirty = null, root = null } = {}) {
   const r = root || panel.shadowRoot;
   if (!p || !r) return;
@@ -4477,6 +4520,7 @@ function bindSingleRoomModeEvents(panel, p, { onDirty = null, root = null } = {}
     for (const flag of Object.keys(CATEGORY_FIELDS)) {
       if (typeof rs[flag] !== "boolean") rs[flag] = categoryFlag(rs, flag);
     }
+    rs.use_global_base_light = usesGlobalBase(rs);
   };
   const updateMotionFlow = (scope, value) => {
     const flowEl = r.querySelector(`[data-motion-flow-for="${scope}"]`);
@@ -4487,7 +4531,11 @@ function bindSingleRoomModeEvents(panel, p, { onDirty = null, root = null } = {}
     flowEl.innerHTML = buildMotionFlowHtml(flowOn, offAction, Number(value || 0), flowOff);
   };
 
-  bindBaseLight(r, panel, { settingsFor, markDirty });
+  bindBaseLight(r, panel, {
+    settingsFor: (scope) => (scope === "default" ? p : settingsFor(scope)),
+    markDirty,
+    profile: p,
+  });
   bindAdoptLux(r.querySelector("#global-defaults"));
   r.querySelectorAll("[data-gd-tab]").forEach((el) =>
     el.addEventListener("click", () => {
@@ -4550,6 +4598,17 @@ function bindSingleRoomModeEvents(panel, p, { onDirty = null, root = null } = {}
       const key = OVERRIDE_KEYS[field];
       const useGlobal = val === "1";
       ensureOwnFlags(rs);
+      if (field === "use_global_base_light") {
+        // The room's own Grundlicht is a set of its own and simply stays stored.
+        if (!useGlobal && usesGlobalBase(rs)) {
+          const room = (panel._state?.rooms || []).find((x) => x.id === rid);
+          rs.base_light = ownBaseLight(p, rs, room, panel._catalog);
+        }
+        rs.use_global_base_light = useGlobal;
+        markDirty();
+        panel._render();
+        return;
+      }
       rs.behavior = { ...p.room_defaults, ...(rs.behavior || {}) };
       rs.parked = rs.parked || {};
       if (useGlobal && rs[field] === false) {
@@ -4604,18 +4663,7 @@ function bindSingleRoomModeEvents(panel, p, { onDirty = null, root = null } = {}
       panel._render();
     })
   );
-  r.querySelectorAll("[data-subpanel]").forEach((el) =>
-    el.addEventListener("click", () => {
-      panel._openSubPanels = panel._openSubPanels || new Set();
-      const key = el.dataset.subpanel;
-      const defOpen = el.dataset.defaultOpen === "1";
-      const currentlyOpen = isSubPanelOpen(panel._openSubPanels, key, defOpen);
-      panel._openSubPanels.delete(`${key}:open`);
-      panel._openSubPanels.delete(`${key}:closed`);
-      panel._openSubPanels.add(`${key}:${currentlyOpen ? "closed" : "open"}`);
-      panel._render();
-    })
-  );
+  bindSubPanels(r, panel);
   r.querySelectorAll("[data-mrt]").forEach((el) =>
     el.addEventListener("click", () => {
       const [rid, key, source, target] = el.dataset.mrt.split("|");

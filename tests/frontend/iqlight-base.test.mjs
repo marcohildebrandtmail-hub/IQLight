@@ -6,16 +6,22 @@ import {
   baseLight,
   baseMotionLight,
   basePickerOptions,
+  baseSummary,
   choiceSummary,
   dayPointText,
+  ownBaseLight,
   renderBaseLight,
   renderBaseStatus,
+  renderGlobalBaseLight,
+  roomsWithOwnBase,
   setBaseField,
   todayText,
+  usesGlobalBase,
 } from "../../custom_components/iqlight/frontend/iqlight-base.js";
 import {
   effectiveRoomBehavior,
   emptyRoomSettings,
+  renderGlobalDefaultsForm,
   renderSingleRoomModeBody,
 } from "../../custom_components/iqlight/frontend/iqlight-rooms.js";
 import { baseRooms, litRooms, renderOverviewTab } from "../../custom_components/iqlight/frontend/iqlight-overview.js";
@@ -40,7 +46,10 @@ const ROOM = {
   id: "vorne", name: "Vorne", lights: ["light.tuer", "light.wand"], motion_sensors: ["binary_sensor.treppe"],
   switches: [], windows: [], power_switches: [],
 };
-const withBase = (base = {}) => ({ ...emptyRoomSettings(), base_light: { enabled: true, ...base } });
+const withBase = (base = {}) => ({
+  ...emptyRoomSettings(), use_global_base_light: false, base_light: { enabled: true, ...base },
+});
+const EVENING = { name: "Abend <1>", base_light: { enabled: true, light: { brightness_pct: 5, kelvin: 2200 } } };
 const render = (rs, opts, room = ROOM) => renderBaseLight(room, rs, {}, catalog, null, opts);
 
 test("the Grundlicht starts as full warm white at 1 % from sunset to sunrise", () => {
@@ -72,6 +81,9 @@ test("a light the mode sets itself goes before the Grundlicht", () => {
   assert.equal(activeBaseLight({}, rs), null);
   assert.match(render(rs), /Inaktiv/);
   assert.match(render(rs), /setzt beim Start schon ein eigenes Licht/);
+  // The same with the light the mode's global default sets.
+  const mode = { ...EVENING, room_defaults: { activate_action: "light" } };
+  assert.equal(activeBaseLight(mode, emptyRoomSettings()), null);
 });
 
 test("motion follows its normal rule unless the Grundlicht has a light for it", () => {
@@ -84,7 +96,7 @@ test("motion follows its normal rule unless the Grundlicht has a light for it", 
 });
 
 test("card: closed while unused, all settings when used", () => {
-  const off = render(emptyRoomSettings());
+  const off = render(withBase({ enabled: false }));
   assert.match(off, /Grundlicht nutzen/);
   assert.doesNotMatch(off, /brightness_pct/);
 
@@ -109,6 +121,64 @@ test("card: own look of a lamp and conditions open their sections", () => {
   assert.match(html, /1 abweichend/);
   assert.match(html, /value="10" data-bl="vorne\|own\|light\.wand\|brightness_pct"/);
   assert.match(html, /Zustand \(gerade: on\)/);
+});
+
+test("card on Global: shows the value of the mode, nothing to edit", () => {
+  const card = (rs, profile = EVENING, room = ROOM) => renderBaseLight(room, rs, profile, catalog);
+  const html = card(emptyRoomSettings());
+  assert.match(html, /Global<\/b> \(„Abend &lt;1&gt;“\): 5 %, Warmweiß 2200 K · Sonnenuntergang bis Sonnenaufgang/);
+  assert.match(html, /seg-btn active" data-mrcat="vorne\|use_global_base_light\|1"/);
+  assert.match(html, /data-bl-test="vorne\|light"/);
+  assert.doesNotMatch(html, /data-bl="/);
+  assert.match(card(emptyRoomSettings(), { name: "Leer" }), /\(„Leer“\): Aus/);
+
+  const relays = card(emptyRoomSettings(), EVENING, { ...ROOM, lights: ["light.relais"] });
+  assert.match(relays, /Inaktiv/);
+  assert.match(relays, /Relais bleiben aus/);
+  assert.doesNotMatch(relays, /data-bl-test/);
+});
+
+test("Global or Eigene: older data, rooms that do not follow", () => {
+  assert.equal(usesGlobalBase(undefined), true);
+  assert.equal(usesGlobalBase({ base_light: { enabled: true } }), false); // from v0.36.0
+  assert.equal(usesGlobalBase({ use_global_base_light: true, base_light: { enabled: true } }), true);
+  const profile = { ...EVENING, rooms: { vorne: withBase({ enabled: false }), flur: emptyRoomSettings() } };
+  const rooms = [ROOM, { ...ROOM, id: "flur" }, { ...ROOM, id: "bad" }];
+  assert.deepEqual(roomsWithOwnBase(profile, rooms).map((r) => r.id), ["vorne"]);
+  assert.equal(activeBaseLight(profile, profile.rooms.vorne), null);
+  assert.equal(activeBaseLight(profile, profile.rooms.flur).light.brightness_pct, 5);
+});
+
+test("Eigene starts with the global values, later with the room's own ones", () => {
+  const start = (rs, room = ROOM) => ownBaseLight(EVENING, rs, room, catalog);
+  assert.deepEqual([start(emptyRoomSettings()).enabled, start(emptyRoomSettings()).light.brightness_pct], [true, 5]);
+  assert.equal(start({ base_light: { enabled: false, light: { brightness_pct: 9 } } }).light.brightness_pct, 9);
+  // Relays were off with the global one and stay off.
+  assert.equal(start(emptyRoomSettings(), { ...ROOM, lights: ["light.relais"] }).enabled, false);
+  assert.deepEqual(start(emptyRoomSettings(), { ...ROOM, lights: ["light.tuer", "light.relais"] }).lights, ["light.tuer"]);
+});
+
+test("Globale Vorgaben: the card has no room settings and is not shown for relays", () => {
+  const profile = {
+    ...EVENING,
+    base_light: { ...EVENING.base_light, stay_off: true, conditions: [{ entity_id: "person.a", state: "home" }] },
+    rooms: { vorne: withBase() },
+  };
+  const html = renderGlobalBaseLight(profile, [ROOM], catalog, null, { sun: { sunrise: "08:24", sunset: "16:12" } });
+  assert.match(html, /value="5" data-bl="default\|light\|brightness_pct"/);
+  assert.match(html, /data-kelvin-set="default\|light\|kelvin\|2200"/);
+  assert.match(html, /Heute 16:12 bis 08:24 Uhr/);
+  assert.match(html, /data-bl-cond="default\|conditions\|0"/);
+  assert.match(html, /folgt dieser Vorgabe nicht: Vorne/);
+  assert.doesNotMatch(html, /Bei Bewegung<|data-bl-own|data-bl-lamp|wake_sensors|data-bl-test/);
+  assert.equal(baseSummary(baseLight(profile), catalog), "5 %, Warmweiß 2200 K · Sonnenuntergang bis Sonnenaufgang · 1 Bedingung");
+
+  const off = renderGlobalBaseLight({ name: "X" }, [], catalog);
+  assert.match(off, /Aus/);
+  assert.doesNotMatch(off, /brightness_pct/);
+
+  assert.match(renderGlobalDefaultsForm({}, {}, [], "lights", [], off), /Grundlicht \(Global\)/);
+  assert.doesNotMatch(renderGlobalDefaultsForm({}, {}, [], "relays", [], off), /Grundlicht/);
 });
 
 test("card: relays have no brightness, rooms without lamps no card", () => {

@@ -10,6 +10,7 @@ light has been on again (or until the next evening, `BaseLight.stay_off`).
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable
+from copy import deepcopy
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any
@@ -96,6 +97,18 @@ class BaseLightControl:
         settings = (mode or self.engine._get_mode()).room_settings(room_id)
         return settings.base_light if settings.has_base_light else None
 
+    def _usable(self, room: Room, mode: LightProfile | None = None) -> BaseLight | None:
+        """Like `config`, but the global default needs a lamp in the room it can dim."""
+        cfg = self.config(room.id, mode)
+        if cfg is not None and cfg.dim_only and not self.targets(room, cfg):
+            return None
+        return cfg
+
+    def _dimmable(self, target: str) -> bool:
+        entity = self.engine._light_entity(target)
+        known = entity is not None and self.engine.hass.states.get(entity) is not None
+        return known and not self.engine._is_relay(target)
+
     def _window(self, cfg: BaseLight) -> tuple[bool | None, str]:
         """(inside the time window, day it began); None while the sun times are unknown."""
         if cfg.always:
@@ -160,6 +173,8 @@ class BaseLightControl:
             for scene in cfg.light.scenes:
                 covered |= self.engine._scene_members(scene)
             return [t for t in lamps if self.engine._light_entity(t) in covered] or lamps
+        if cfg.dim_only:
+            return [t for t in lamps if self._dimmable(t)]
         return [t for t in lamps if not cfg.lights or t in cfg.lights]
 
     # ------------------------------------------------------------------- lamps
@@ -293,7 +308,7 @@ class BaseLightControl:
     def begin(self, room: Room, mode: LightProfile) -> None:
         """A mode was activated: mark the lamps, `async_send` switches them afterwards."""
         self.forget(room.id)
-        if (cfg := self.config(room.id, mode)) is None:
+        if (cfg := self._usable(room, mode)) is None:
             return
         due = self._rule(cfg)
         if due.state == DUE:
@@ -303,14 +318,14 @@ class BaseLightControl:
 
     def adopt(self, room: Room, mode: LightProfile) -> None:
         """The lamps were restored (undo): leave them as they are, if they had it tonight."""
-        cfg = self.config(room.id, mode)
+        cfg = self._usable(room, mode)
         if cfg is not None and (due := self._rule(cfg)).state == DUE:
             self._start(room, cfg, due.key)
 
     def _new_run(self, room: Room, cfg: BaseLight, key: str) -> BaseRun:
         run = BaseRun(
             key=key,
-            config=BaseLight.from_dict(cfg.to_dict()),
+            config=deepcopy(cfg),
             targets=self.targets(room, cfg),
             lamps={},
             sent_at=self.engine._now(),
@@ -406,7 +421,7 @@ class BaseLightControl:
                 await self._tick(room)
 
     async def _tick(self, room: Room) -> None:
-        cfg = self.config(room.id)
+        cfg = self._usable(room)
         run = self.runs.get(room.id)
         if cfg is None:
             if run is not None:
@@ -425,7 +440,8 @@ class BaseLightControl:
         elif run is None or run.key != due.key:
             self._start(room, cfg, due.key)
             await self.async_send(room, "Grundlicht an")
-        elif run.config != cfg:
+        elif run.config != cfg or (cfg.dim_only and run.targets != self.targets(room, cfg)):
+            # Also when a lamp turned up late and only now shows what it can do.
             await self._update(room, run, cfg)
         elif run.paused:
             run.paused = False
@@ -459,7 +475,7 @@ class BaseLightControl:
         """The rules were edited while the base light is on."""
         self._drop_dark(room, run)
         old, before = run.config, run.targets
-        run.config = BaseLight.from_dict(cfg.to_dict())
+        run.config = deepcopy(cfg)
         run.targets = self.targets(room, cfg)
         gone = [t for t in before if t not in run.targets]
         dark = self._in(run, gone, ON)
@@ -494,7 +510,7 @@ class BaseLightControl:
     # ------------------------------------------------------------------- status
     def status(self, room: Room) -> dict[str, Any] | None:
         """For the panel: what the base light of this room does right now and until when."""
-        cfg = self.config(room.id)
+        cfg = self._usable(room)
         if cfg is None:
             return None
         run = self.runs.get(room.id)

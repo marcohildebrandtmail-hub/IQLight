@@ -1,4 +1,4 @@
-/* IQLight 0.36.0 · pure frontend utilities · zero dependencies */
+/* IQLight 0.37.0 · pure frontend utilities · zero dependencies */
 
 export const PRESET_ICONS = [
   "mdi:lightbulb-group",
@@ -178,7 +178,8 @@ export function countConfiguredRooms(profile) {
       rs.use_global_brightness === false ||
       rs.use_global_switch === false ||
       rs.use_global_window === false ||
-      rs.use_global_activate === false;
+      rs.use_global_activate === false ||
+      rs.use_global_base_light === false;
     const hasOverrides =
       Object.keys(rs.sensor_overrides || {}).length > 0 ||
       Object.keys(rs.switch_overrides || {}).length > 0 ||

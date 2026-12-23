@@ -968,6 +968,8 @@ class BaseLight:
     stay_off: bool = False
     # Motion here brings it back right away (e.g. in the morning on the stairs).
     wake_sensors: list[str] = field(default_factory=list)
+    # The mode's global default (never stored): a relay would be fully on, so it stays off.
+    dim_only: bool = False
 
     def look(self, lamp: str) -> LightChoice:
         return self.own.get(lamp, self.light)
@@ -1014,6 +1016,23 @@ class BaseLight:
             wake_sensors=_entity_list(raw.get("wake_sensors"), MOTION_DOMAINS),
         )
 
+    @classmethod
+    def global_from_dict(cls, raw: Any) -> BaseLight:
+        """The mode's default for every room: nothing in it belongs to a single room."""
+        base = cls.from_dict(raw)
+        return replace(
+            cls(),
+            enabled=base.enabled,
+            always=base.always,
+            start=base.start,
+            end=base.end,
+            light=replace(base.light, mode="light", scenes=[]),
+            conditions=base.conditions,
+            pause_conditions=base.pause_conditions,
+            stay_off=base.stay_off,
+            dim_only=True,
+        )
+
 
 @dataclass
 class ModeRoomSettings:
@@ -1027,6 +1046,8 @@ class ModeRoomSettings:
     # Not part of `use_defaults`: a room that already had its own start light before
     # this existed keeps it, every other room follows the mode.
     use_global_activate: bool | None = None
+    # Not part of `use_defaults` either: the Grundlicht of the mode or the room's own one.
+    use_global_base_light: bool | None = None
     behavior: RoomBehavior = field(default_factory=RoomBehavior)
     on_activate: str = "keep"
     activate_scene: str | None = None
@@ -1054,7 +1075,8 @@ class ModeRoomSettings:
     # lights or ALL_TARGETS. Inputs not listed follow the room's assignment.
     motion_targets: dict[str, list[str] | str] = field(default_factory=dict)
     switch_targets: dict[str, list[str] | str] = field(default_factory=dict)
-    # Grundlicht: dimmed light without motion. Room level, there is no global default.
+    # Grundlicht: dimmed light without motion. The room's own one, it stays stored while the
+    # room follows the mode (`use_global_base_light`).
     base_light: BaseLight = field(default_factory=BaseLight)
 
     @property
@@ -1080,6 +1102,8 @@ class ModeRoomSettings:
             self.use_global_window = self.use_defaults
         if self.use_global_activate is None:
             self.use_global_activate = self.on_activate == "keep"
+        if self.use_global_base_light is None:
+            self.use_global_base_light = not self.base_light.enabled
         self.use_defaults = bool(
             self.use_global_motion
             and self.use_global_brightness
@@ -1110,6 +1134,7 @@ class ModeRoomSettings:
             "use_global_switch": bool(self.use_global_switch),
             "use_global_window": bool(self.use_global_window),
             "use_global_activate": bool(self.use_global_activate),
+            "use_global_base_light": bool(self.use_global_base_light),
             "behavior": self.behavior.to_dict(),
             "on_activate": self.on_activate,
             "activate_scene": self.activate_scene,
@@ -1260,6 +1285,10 @@ class ModeRoomSettings:
             use_global_switch=use_global_switch,
             use_global_window=use_global_window,
             use_global_activate=use_global_activate,
+            # Missing before v0.37.0: a room that uses its own Grundlicht keeps it.
+            use_global_base_light=(
+                bool(raw["use_global_base_light"]) if "use_global_base_light" in raw else None
+            ),
             behavior=behavior,
             on_activate=on_activate,
             activate_scene=_optional_entity(raw.get("activate_scene"), ("scene",)),
