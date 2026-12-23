@@ -1,5 +1,5 @@
-/* IQLight 0.40.1 · native ES module sidebar panel · zero build step */
-import { DESIGN_CSS, LOGO, masterSwitch } from "./iqlight-design.js?v=0.40.1";
+/* IQLight 0.41.0 · native ES module sidebar panel · zero build step */
+import { DESIGN_CSS, LOGO, masterSwitch } from "./iqlight-design.js?v=0.41.0";
 import {
   PRESET_COLORS,
   PRESET_ICONS,
@@ -10,8 +10,8 @@ import {
   liveSubscription,
   percentToBrightness,
   profileStatsText,
-} from "./iqlight-utils.js?v=0.40.1";
-import { bindCombinedTab, renderCombinedTab } from "./iqlight-combined.js?v=0.40.1";
+} from "./iqlight-utils.js?v=0.41.0";
+import { bindCombinedTab, renderCombinedTab } from "./iqlight-combined.js?v=0.41.0";
 import {
   bindModeRooms,
   bindRoomsTab,
@@ -19,9 +19,9 @@ import {
   renderModeRooms,
   renderRoomsTab,
   setDaylightContext,
-} from "./iqlight-rooms.js?v=0.40.1";
-import { bindCardDrag } from "./iqlight-sort.js?v=0.40.1";
-import { bindDaylightTab, renderDaylightTab } from "./iqlight-daylight.js?v=0.40.1";
+} from "./iqlight-rooms.js?v=0.41.0";
+import { bindCardDrag } from "./iqlight-sort.js?v=0.41.0";
+import { bindDaylightTab, renderDaylightTab } from "./iqlight-daylight.js?v=0.41.0";
 import {
   OVERVIEW_CSS,
   bindOverviewTab,
@@ -30,11 +30,11 @@ import {
   litRooms,
   renderOverviewTab,
   tickOverview,
-} from "./iqlight-overview.js?v=0.40.1";
-import { LOG_CSS, bindLogTab, renderLogTab, tickLog } from "./iqlight-log.js?v=0.40.1";
+} from "./iqlight-overview.js?v=0.41.0";
+import { LOG_CSS, bindLogTab, renderLogTab, tickLog } from "./iqlight-log.js?v=0.41.0";
 
-const FRONTEND_VERSION = "0.40.1";
-const PANEL_TAG = "iqlight-panel-0-40-1";
+const FRONTEND_VERSION = "0.41.0";
+const PANEL_TAG = "iqlight-panel-0-41-0";
 
 // Lamps report their new state a moment after the command (Hue up to a few seconds).
 const LIGHTS_SETTLE_MS = 5000;
@@ -688,6 +688,34 @@ input[type="color"] {
   flex: 0 0 34px;
   height: 34px;
 }
+.device-level {
+  border: 1px solid var(--iq-line);
+  background: var(--iq-surface);
+  color: var(--iq-muted);
+  margin-left: auto;
+  border-radius: 999px;
+  padding: 3px 10px 3px 7px;
+  min-height: 32px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex: none;
+  font-size: 12px;
+  font-weight: 600;
+  --mdc-icon-size: 16px;
+}
+.device-level:hover, .device-level.own { color: var(--iq-link); border-color: currentColor; }
+.device-level + .device-remove { margin-left: 0; }
+.lamp-match { margin: 0; }
+.lamp-match > summary > ha-icon:first-child { color: var(--iq-link); }
+.lamp-match-arrow { margin-left: auto; color: var(--iq-muted); }
+.lamp-match[open] .lamp-match-arrow { transform: rotate(180deg); }
+.lamp-match .room-box-body { display: grid; gap: 10px; }
+.lamp-match .cal-slider-row { grid-template-columns: 66px 1fr 54px; }
+.lamp-match-test { display: grid; gap: 8px; font-size: 13px; }
+.lamp-match-test .item-meta:empty { display: none; }
+.lamp-match .btn[hidden], .lamp-match .card-actions:not(:has(.btn:not([hidden]))) { display: none; }
+.cal-name { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: 13px; font-weight: 600; }
 .device-remove:hover { color: var(--iq-danger); background: var(--iq-surface); }
 .device-group .filter-row { margin: auto 0 0; gap: 6px; }
 .device-group .chip { font-size: 12px; min-height: 31px; padding: 4px 10px; }

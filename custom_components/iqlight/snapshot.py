@@ -556,6 +556,7 @@ def build_catalog(
             "kind": "wled_device",
             "platform": "wled",
             "state": state.state if state else "unavailable",
+            "light_entity_id": light,
             "preset_entity_id": preset,
             "options": list(preset_state.attributes.get("options") or []) if preset_state else [],
         })

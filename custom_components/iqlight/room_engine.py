@@ -47,6 +47,8 @@ _INVALID = ("unavailable", "unknown", None)
 SWITCH_DEBOUNCE_SECONDS = 1.5
 OFF_SOON_SECONDS = 5.0  # what the button in the overview shortens the off timer to
 NORMAL_WHITE_KELVIN = 2700
+# While lamps are compared with a test light, the Tagesverlauf leaves the room alone.
+TEST_LIGHT_SECONDS = 120.0
 # A light called by the scene „Natürliches Licht“ counts as set differently by someone
 # else beyond these limits (0..255). Wide enough for rounding in lamps and bridges.
 SCENE_BRIGHTNESS_LIMIT = 26
@@ -196,6 +198,8 @@ class RoomEngine:
         self._power_off: dict[str, tuple[Callable[[], None], float]] = {}
         # Counts the commands per room and light group, see `_command_token`.
         self._commands: dict[str, int] = {}
+        # Room -> last step of a comparison with the test light, see `hold_test_light`.
+        self._tested_at: dict[str, float] = {}
         self.base = BaseLightControl(self, get_day or (lambda: None), started_at=now())
         self.quiet = QuietLocks(self)
 
@@ -728,7 +732,7 @@ class RoomEngine:
             pct = 100 if brightness_pct is None and eid in dimmed else brightness_pct
             target_pct = None if onoff else pct
             target_kelvin = kelvin if not modes or "color_temp" in modes else None
-            if not kelvin and dimmed.get(eid) and self._supports_kelvin(eid):
+            if not kelvin and dimmed.get(eid) and self.supports_kelvin(eid):
                 target_kelvin = self._white_now()
             item = ProfileItem(
                 entity_id=eid,
@@ -1047,6 +1051,47 @@ class RoomEngine:
             if desc:
                 self._note(room, f"Vorschau: {desc}")
         return res
+
+    def hold_test_light(self, room: Room, lights: list[str]) -> None:
+        """These lamps show a test light now: nothing that is still on its way changes it.
+
+        The Tagesverlauf waits TEST_LIGHT_SECONDS after the last step of the comparison.
+        Then it takes lamps that motion switched on back to the normal light.
+        """
+        self._tested_at[room.id] = self._now()
+        self._supersede_mode_items(lights)
+        for scope in self._room_scopes(room.id):
+            self.delivery.cancel_items(scope, lights)
+        for group in self._eff(room).control_groups():
+            self._control(group).daylight_sent = None
+
+    async def async_test_light(
+        self, room: Room, brightness_pct: int, kelvin: int
+    ) -> ExecutionResult:
+        """All lamps of the room at the same brightness and white, to compare them.
+
+        Lamps behind a Vorschalt-Schalter follow as soon as they have power.
+        """
+        lights = [
+            t for t in room.lights if (self._light_entity(t) or "").startswith("light.")
+        ]
+        items = self._uniform_items(lights, brightness_pct, kelvin=kelvin)
+        for item in items:
+            if item.color_temp_kelvin is not None:
+                attrs = getattr(self.hass.states.get(item.entity_id), "attributes", None) or {}
+                lo = attrs.get("min_color_temp_kelvin") or 0
+                hi = attrs.get("max_color_temp_kelvin") or kelvin
+                item.color_temp_kelvin = max(lo, min(hi, kelvin))
+        self.base.yield_to(room.id, lights)
+        self._cancel_room_delivery(room.id)
+        self.hold_test_light(room, lights)
+        return await self.delivery.deliver_items(
+            room.id,
+            items,
+            power_switches=room.power_switches,
+            transition=0.0,
+            cancel_existing=False,
+        )
 
     async def async_preview_base(
         self, room: Room, settings: ModeRoomSettings, part: str
@@ -1563,7 +1608,7 @@ class RoomEngine:
             return
         self._note(room, f"{source} → Licht an")
         for group in ready:
-            items = [i for i in plain or [] if self._belongs_to(group, i.entity_id)]
+            items = [i for i in plain or [] if self.has_light(group, i.entity_id)]
             if items:
                 await self._restore_items(group, items)
             else:
@@ -1597,7 +1642,7 @@ class RoomEngine:
                         state="on",
                         brightness=brightness,
                         color_temp_kelvin=(
-                            kelvin if kelvin and self._supports_kelvin(eid) else None
+                            kelvin if kelvin and self.supports_kelvin(eid) else None
                         ),
                         rgb_color=list(rgb) if rgb else None,
                     )
@@ -2318,7 +2363,7 @@ class RoomEngine:
             else:
                 self.quiet.release(group.id, group.lights)
 
-    def _belongs_to(self, group: Room, entity_id: str) -> bool:
+    def has_light(self, group: Room, entity_id: str) -> bool:
         return any(self._light_entity(target) == entity_id for target in group.lights)
 
     def _shown_items(self, group: Room) -> list[ProfileItem]:
@@ -2768,7 +2813,7 @@ class RoomEngine:
                     out.add(eid)
         return self._expanded_light_set(sorted(out))
 
-    def _supports_kelvin(self, entity_id: str) -> bool:
+    def supports_kelvin(self, entity_id: str) -> bool:
         st = self.hass.states.get(entity_id)
         attrs = getattr(st, "attributes", None) or {}
         if "iqlight_combined_id" in attrs or entity_id.startswith("light.iqlight_"):
@@ -2825,7 +2870,7 @@ class RoomEngine:
                         entity_id=eid,
                         state="on",
                         brightness=bri,
-                        color_temp_kelvin=kelvin if self._supports_kelvin(eid) else None,
+                        color_temp_kelvin=kelvin if self.supports_kelvin(eid) else None,
                     )
                 )
             elif domain == "switch":
@@ -3034,6 +3079,9 @@ class RoomEngine:
         fade = plan.transition_seconds if transition is None else transition
         mode = self._get_mode()
         for raw_room in self._get_config().ordered_rooms():
+            tested_at = self._tested_at.get(raw_room.id)
+            if tested_at is not None and self._now() - tested_at < TEST_LIGHT_SECONDS:
+                continue
             room = self._eff(raw_room, mode)
             variant = self.active_variant(room, mode)
             behavior = self._behavior(mode, room)
