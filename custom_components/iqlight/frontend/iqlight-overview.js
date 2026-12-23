@@ -1,5 +1,5 @@
-/* IQLight 0.38.2 · live overview tab (rooms with lights on, running timers) */
-import { brightnessToPercent, escapeHtml, formatOffDelay, formatTimestamp } from "./iqlight-utils.js?v=0.38.2";
+/* IQLight 0.39.0 · live overview tab (rooms with lights on, running timers) */
+import { brightnessToPercent, escapeHtml, formatOffDelay, formatTimestamp } from "./iqlight-utils.js?v=0.39.0";
 
 const SOURCE = {
   motion: { label: "Per Bewegungsmelder an", icon: "mdi:motion-sensor" },
@@ -158,7 +158,9 @@ function groupHtml(group, ctx) {
   } else if (group.source === "contact") {
     lines.push('<ha-icon icon="mdi:timer-off-outline"></ha-icon> Kein Aus-Timer, geht beim Schließen aus');
   }
-  if (group.paused_until) {
+  if (group.quiet_minutes != null) {
+    lines.push(`<ha-icon icon="mdi:motion-sensor-off"></ha-icon> Nach „Licht aus“ gesperrt, ${group.paused_until ? `frei in ${countdown(group.paused_until, nowSec)} ohne Bewegung` : `bis ${group.quiet_minutes} min niemand gesehen wurde`}`);
+  } else if (group.paused_until) {
     lines.push(`<ha-icon icon="mdi:motion-sensor-off"></ha-icon> Bewegungsmelder gesperrt noch ${countdown(group.paused_until, nowSec)} · bis ${clock(group.paused_until)}`);
   }
   if (group.daylight) {

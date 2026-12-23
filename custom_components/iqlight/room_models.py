@@ -9,7 +9,7 @@ Every mode (profile) decides per room what happens:
 * when the mode is activated (keep, all off, all on, scene, fixed light items),
 * whether motion sensors switch the light (and which scene, per sensor if wanted),
 * what a wall switch does (nothing, toggle, bright, scene, restore the mode scene)
-  and for how long motion is paused afterwards,
+  and for how long motion is paused afterwards (after "off": until nobody was seen),
 * what an open window does (nothing, block motion, turn lights off or on).
 
 A mode has *room defaults*; a room inside a mode either uses them or has its own rules.
@@ -386,7 +386,9 @@ class RoomBehavior:
     motion_dim_seconds: float = 30.0
     switch_action: str = "bright"
     switch_brightness_pct: int = 100
-    switch_pause_minutes: float = 10.0  # motion paused after a switch press
+    switch_pause_minutes: float = 10.0  # motion paused after a press that gives light
+    # After a press that switches off: motion waits until nobody was seen for this long.
+    switch_quiet_minutes: float = 10.0
     switch_kelvin: int | None = None  # colour temperature on switch-on (None = unchanged)
     window_action: str = "normal"
     window_delay_seconds: float = 0.0  # react only after the contact stayed open this long
@@ -419,6 +421,7 @@ class RoomBehavior:
             "switch_action": self.switch_action,
             "switch_brightness_pct": self.switch_brightness_pct,
             "switch_pause_minutes": self.switch_pause_minutes,
+            "switch_quiet_minutes": self.switch_quiet_minutes,
             "switch_kelvin": self.switch_kelvin,
             "window_action": self.window_action,
             "window_delay_seconds": self.window_delay_seconds,
@@ -515,6 +518,16 @@ class RoomBehavior:
                 0.0,
                 720.0,
             ),
+            # Missing before v0.39.0: one time was used for both.
+            switch_quiet_minutes=_float(
+                raw.get(
+                    "switch_quiet_minutes",
+                    raw.get("switch_pause_minutes", base.switch_quiet_minutes),
+                ),
+                base.switch_quiet_minutes,
+                0.0,
+                720.0,
+            ),
             switch_kelvin=kelvin,
             window_action=_choice(raw.get("window_action"), WINDOW_ACTIONS, base.window_action),
             window_delay_seconds=_float(
@@ -564,6 +577,7 @@ SWITCH_CATEGORY_FIELDS = (
     "switch_action",
     "switch_brightness_pct",
     "switch_pause_minutes",
+    "switch_quiet_minutes",
     "switch_kelvin",
 )
 ACTIVATE_LIGHT_FIELDS = ("activate_brightness_pct", "activate_kelvin", "activate_rgb")
@@ -629,6 +643,7 @@ class SwitchOverride:
     wled_actions: dict[str, dict[str, str]] = field(default_factory=dict)
     brightness_pct: int | None = None
     pause_minutes: float | None = None
+    quiet_minutes: float | None = None  # see RoomBehavior.switch_quiet_minutes
     kelvin: int | None = None  # own colour temperature for this switch (None = like room)
 
     def is_active(self) -> bool:
@@ -640,6 +655,7 @@ class SwitchOverride:
             or self.scene
             or self.brightness_pct is not None
             or self.pause_minutes is not None
+            or self.quiet_minutes is not None
             or self.kelvin is not None
         )
 
@@ -652,6 +668,7 @@ class SwitchOverride:
             "wled_actions": {target: dict(action) for target, action in self.wled_actions.items()},
             "brightness_pct": self.brightness_pct,
             "pause_minutes": self.pause_minutes,
+            "quiet_minutes": self.quiet_minutes,
             "kelvin": self.kelvin,
         }
 
@@ -679,6 +696,9 @@ class SwitchOverride:
             scene=_optional_entity(raw.get("scene"), ("scene",)),
             brightness_pct=_optional_int(raw.get("brightness_pct"), 1, 100),
             pause_minutes=_optional_float(raw.get("pause_minutes"), 0.0, 720.0),
+            quiet_minutes=_optional_float(
+                raw.get("quiet_minutes", raw.get("pause_minutes")), 0.0, 720.0
+            ),
             kelvin=_optional_int(raw.get("kelvin"), 1500, 10000),
         )
 
@@ -1206,7 +1226,7 @@ class ModeRoomSettings:
             for key in PARKED_KEYS:
                 val = raw_parked.get(key)
                 if isinstance(val, dict) and val:
-                    parked[key] = val
+                    parked[key] = _with_quiet(val) if key == "use_global_switch" else val
         items = raw.get("items")
         legacy_default = bool(raw.get("use_defaults", True))
         use_global_motion = (
@@ -1331,6 +1351,15 @@ class ModeRoomSettings:
                 }[k]
             },
         )
+
+
+def _with_quiet(parked: dict[str, Any]) -> dict[str, Any]:
+    """Own switch rules parked before v0.39.0: one time was used for both, see RoomBehavior."""
+    behavior = parked.get("behavior")
+    if not isinstance(behavior, dict) or "switch_pause_minutes" not in behavior:
+        return parked
+    quiet = behavior.get("switch_quiet_minutes", behavior["switch_pause_minutes"])
+    return {**parked, "behavior": {**behavior, "switch_quiet_minutes": quiet}}
 
 
 def _room_automations(raw: Any) -> dict[str, list[str]]:
