@@ -499,7 +499,7 @@ class BaseLightControl:
             if (
                 mine
                 and not self.engine.lights_on(group)
-                and not self.engine.is_paused(self.engine._scope(group))
+                and not self.engine.group_paused(group)
             ):
                 lamps += mine
         if lamps:

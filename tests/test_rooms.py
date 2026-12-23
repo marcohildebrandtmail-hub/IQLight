@@ -1218,7 +1218,7 @@ class EngineTests(unittest.TestCase):
             switch_overrides={
                 "event.t1": room_models.SwitchOverride(enabled=False),
                 "event.t2": room_models.SwitchOverride(action="bright", pause_minutes=5),
-                "event.t3": room_models.SwitchOverride(action="off", pause_minutes=15),
+                "event.t3": room_models.SwitchOverride(action="off", quiet_minutes=15),
             }
         )
         h = Harness(cfg)
@@ -1236,7 +1236,7 @@ class EngineTests(unittest.TestCase):
             self.assertEqual(h.hass.states.get("light.kueche").state, "off")
             self.assertTrue(h.engine.is_paused(room.id))
             self.assertAlmostEqual(
-                h.engine.states[room.id].paused_until, h.clock.now() + 15 * 60
+                h.engine.room_status(room)["paused_until"], h.clock.now() + 15 * 60
             )
 
         run(go())

@@ -64,6 +64,10 @@ test("switch pause shows motion lock countdown; empty state", () => {
   const html = renderOverviewTab({ _state: st, _hass: HASS });
   assert.match(html, /Per Lichtschalter an/);
   assert.match(html, /Bewegungsmelder gesperrt noch/);
+  st.room_status.kueche.groups[0].quiet_minutes = 5;
+  assert.match(renderOverviewTab({ _state: st, _hass: HASS }), /Nach „Licht aus“ gesperrt, frei in <b class="ov-countdown"/);
+  st.room_status.kueche.groups[0].paused_until = null;
+  assert.match(renderOverviewTab({ _state: st, _hass: HASS }), /bis 5 min niemand gesehen wurde/);
   st.room_status.kueche.groups[0].lights_on = [];
   assert.match(renderOverviewTab({ _state: st, _hass: HASS }), /keinem Raum Licht an/);
 });

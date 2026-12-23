@@ -4,6 +4,16 @@ Lokale Home-Assistant-Integration für **Lichtprofile, Live-Snapshots und Automa
 
 > **Wichtig:** IQLight greift nach der Installation **nicht** in bestehende Home-Assistant-Automatisierungen ein. Alles läuft vollständig lokal und opt-in.
 
+## „Licht aus“ wartet, bis niemand mehr da ist (v0.39.0)
+
+Schaltest du das Licht am Lichtschalter **aus**, sind die Bewegungsmelder nicht mehr nur eine feste Zeit gesperrt. Sie schalten erst wieder, wenn sie **X Minuten am Stück niemanden gesehen haben**. Jede Bewegung startet die Zeit neu. Wer im Raum bleibt, behält es also dunkel, und wer später wieder hereinkommt, bekommt Licht.
+
+- Nach **„Licht an“** bleibt es bei der festen Pause. Beide Zeiten stellst du getrennt ein: **Räume → Modus-Regeln → Lichtschalter / Taster**, je Raum oder je Schalter, und in den Globalen Vorgaben. `0` schaltet die Sperre ab.
+- Nach dem Update gilt für „Licht aus“ dieselbe Minutenzahl, die bisher als Pause eingestellt war.
+- Es zählen die Melder, die diese Lampen schalten und im Modus nicht abgeschaltet sind. Verliert ein Melder die Verbindung, läuft die Zeit weiter, damit der Raum nicht für immer gesperrt bleibt.
+- Die Raumkarte zeigt „Nach „Aus“ gesperrt, noch Bewegung“ oder die Uhrzeit, ab der die Melder wieder schalten. **Fortsetzen** hebt die Sperre sofort auf, ebenso ein Moduswechsel oder ein Neustart von Home Assistant.
+- Der Schalter **Alle Leuchten** und Apps sperren weiterhin nichts.
+
 ## Großes Bild in der Übersicht (v0.38.2)
 
 Das große Banner mit dem Bild steht jetzt auf dem Reiter **Übersicht**. **Modi** hat wie alle anderen Reiter das flache Banner.
@@ -267,7 +277,7 @@ Im Tab **Räume** bekommt jeder Raum einen eigenen farbig markierten Kasten mit:
 
 - **Beim Aktivieren des Modus:** global für alle Räume oder je Raum eigen: nichts ändern, Licht aus, Licht an (Helligkeit, Weißton oder Farbe), je Raum zusätzlich Szene aktivieren oder eine feste Lichtstimmung (Helligkeit, RGB-Farbe, Kelvin + W/N/K-Schnelltasten, Effekte, WLED-Presets & Szenen – mit **Live-Test** und 1-Klick-Übernahme des aktuellen Raumlichts)
 - **Bewegungsmeldern:** an/aus, Szene bei Bewegung, Aktion bei **keiner** Bewegung (aus, Szene B, Modus-Licht wiederherstellen oder an lassen) nach X Minuten, **nur bei Dunkelheit** (`sun.sun`), **Zeitfenster** (auch über Mitternacht), nur unter X Lux – und **jeder einzelne Melder** abschaltbar oder mit eigener Szene, Aus-Aktion/-Szene, Nachlaufzeit, Lux-Grenze und Dunkelheitsregel
-- **Lichtschalter:** nichts tun (gesperrt), an/aus, hell (nochmal = aus), aus, Szene (nochmal = aus) oder Modus-Licht wiederherstellen; danach Bewegungsmelder X Minuten pausieren – **jeder Schalter einzeln** sperr- und konfigurierbar (mit eigenem Debounce pro Taste und korrekter Filterung von Release-/Repeat-Events)
+- **Lichtschalter:** nichts tun (gesperrt), an/aus, hell (nochmal = aus), aus, Szene (nochmal = aus) oder Modus-Licht wiederherstellen; nach „Licht an“ Bewegungsmelder X Minuten pausieren, nach „Licht aus“ sperren, bis X Minuten niemand gesehen wurde – **jeder Schalter einzeln** sperr- und konfigurierbar (mit eigenem Debounce pro Taste und korrekter Filterung von Release-/Repeat-Events)
 - **Fenster / Türen offen:** keine Auswirkung, Bewegungsmelder ignorieren, Licht aus, **Licht aus & Bewegung sperren** oder Licht an (solange offen oder für eine feste Zeit) – auch **jedes Fenster einzeln** einstellbar
 - Jeder Modus hat **Standardregeln für alle Räume**, einzelne Räume können **eigene Regeln** bekommen; bestehende Modi lassen sich mit **„Duplizieren“** schnell als Vorlage nutzen
 

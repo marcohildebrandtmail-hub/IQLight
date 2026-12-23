@@ -14,6 +14,7 @@ import {
   hasActiveWindowOverride,
   mergeRoomRules,
   parseDeviceTriggerInput,
+  pausedLabel,
   powerRuleError,
   powerRuleSummary,
   renderPowerRule,
@@ -128,7 +129,7 @@ test("filterSlotOptions filters by query, kind and area", () => {
 test("behaviorSummary describes the rules in German", () => {
   assert.equal(
     behaviorSummary({ motion_enabled: true, motion_off_minutes: 5, switch_action: "bright", switch_pause_minutes: 10 }),
-    "Bewegung an (aus nach 5 min) · Schalter: Immer erst hell · Pause 10 min"
+    "Bewegung an (aus nach 5 min) · Schalter: Immer erst hell · Pause 10 min · nach „Aus“ 10 min ohne Bewegung"
   );
   assert.equal(
     behaviorSummary({ motion_enabled: false, switch_action: "ignore", window_action: "lights_off" }),
@@ -142,7 +143,8 @@ test("behaviorSummary describes the rules in German", () => {
       motion_time_from: "22:00",
       motion_time_to: "06:00",
       switch_action: "off",
-      switch_pause_minutes: 0,
+      switch_pause_minutes: 10,
+      switch_quiet_minutes: 0,
       window_action: "lights_off_and_block",
     }),
     "Bewegung an (aus nach 3 min, nur dunkel, 22:00–06:00) · Schalter: Licht ausschalten · Fenster: Licht aus & Bewegung sperren"
@@ -411,7 +413,7 @@ test("renderGlobalDefaultsForm hides switch pause minutes when motion is disable
     { motion_enabled: false, switch_action: "bright", switch_pause_minutes: 10 },
     { lux: [] }
   );
-  assert.doesNotMatch(offHtml, /Bewegungsmelder danach pausieren/);
+  assert.doesNotMatch(offHtml, /Bewegungsmelder pausieren/);
   assert.doesNotMatch(offHtml, /sun\.sun/);
   assert.doesNotMatch(offHtml, /Sonnenuntergang bis Sonnenaufgang/);
 
@@ -419,7 +421,7 @@ test("renderGlobalDefaultsForm hides switch pause minutes when motion is disable
     { motion_enabled: true, switch_action: "bright", switch_pause_minutes: 10, motion_max_lux: 500 },
     { lux: [] }
   );
-  assert.match(onHtml, /Bewegungsmelder danach pausieren/);
+  assert.match(onHtml, /Bewegungsmelder pausieren/);
   assert.match(onHtml, /Kein Sensor gewählt, weder hier noch in den Räumen/);
 });
 
@@ -974,7 +976,8 @@ test("Mehrere Schalter unter Eigene: jede Taste einzeln sichtbar mit Ziel-Leucht
   assert.match(html, /→ Wohnzimmer TV Decke/);
   assert.match(html, /→ Gebamsel TV · Relais/);
   assert.match(html, /→ Alle im Raum/);
-  assert.match(html, /Pause nach Druck \(Min\.\)/);
+  assert.match(html, /data-mrsw="tv\|event\.left\|pause_minutes"/);
+  assert.match(html, /placeholder="Standard \(10\)" data-mrsw="tv\|event\.left\|quiet_minutes"/);
   assert.match(html, /value="toggle"\s*>Hell \/ Aus umschalten/);
   assert.match(html, /value="restore"\s*>Modus-Licht wiederherstellen/);
   assert.match(html, /data-subpanel="switch-default:tv"/);
@@ -1167,4 +1170,48 @@ test("Modus-Karte: sagt, was die globale Vorgabe beim Start wirklich erreicht", 
   assert.equal(globalStartText(mode, master), "Alle Lichter an (40 %)");
   assert.equal(globalStartText({ id: "x", room_defaults: { activate_action: "keep" } }, master), "");
   assert.equal(globalStartText({ id: "x" }, master), "");
+});
+
+/* ------------------------------------------------- Sperre nach „Licht aus“ (v0.39.0) */
+
+test("Nach „Licht aus“: eigene Zeit, nur wo der Schalter ausschalten kann", () => {
+  const room = {
+    id: "bad", name: "Bad", lights: ["light.bad"], switches: ["event.t"], motion_sensors: ["binary_sensor.b"], windows: [],
+  };
+  const cat = { lights: [{ entity_id: "light.bad", name: "Bad" }], buttons: [{ entity_id: "event.t", name: "Taste" }] };
+  const html = (action, override) =>
+    renderSingleRoomModeBody(
+      {
+        id: "normal", name: "N", room_defaults: {},
+        rooms: {
+          bad: {
+            ...emptyRoomSettings(),
+            use_global_switch: false,
+            behavior: { ...emptyRoomSettings().behavior, switch_action: action, switch_pause_minutes: 20, switch_quiet_minutes: 3 },
+            switch_overrides: override ? { "event.t": { enabled: true, ...override } } : {},
+          },
+        },
+      },
+      room, cat, new Set()
+    );
+  const toggle = html("toggle");
+  assert.match(toggle, /value="20" data-rb="bad\|switch_pause_minutes"/);
+  assert.match(toggle, /value="3" data-rb="bad\|switch_quiet_minutes"/);
+  assert.match(toggle, /Jede Bewegung startet die Zeit neu/);
+  assert.doesNotMatch(html("off"), /switch_pause_minutes/);
+  assert.match(html("off"), /switch_quiet_minutes/);
+  assert.match(html("on"), /switch_pause_minutes/);
+  assert.doesNotMatch(html("on"), /switch_quiet_minutes/);
+  assert.doesNotMatch(html("ignore"), /switch_(pause|quiet)_minutes/);
+  // The single switch follows its own action.
+  assert.doesNotMatch(html("toggle", { action: "on" }), /event\.t\|quiet_minutes/);
+  assert.match(html("on", { action: "off", quiet_minutes: 45 }), /value="45" placeholder="Standard \(3\)" data-mrsw="bad\|event\.t\|quiet_minutes"/);
+  assert.match(html("on", { relay_action: "off" }), /event\.t\|quiet_minutes/);
+  assert.equal(hasActiveSwitchOverride({ enabled: true, quiet_minutes: 0 }), true);
+});
+
+test("Raumkarte sagt, worauf die Sperre wartet", () => {
+  assert.equal(pausedLabel({ quiet_minutes: 5, paused_until: null }), "Nach „Aus“ gesperrt, noch Bewegung");
+  assert.match(pausedLabel({ quiet_minutes: 5, paused_until: 1000 }), /^Nach „Aus“ gesperrt bis \d\d:\d\d$/);
+  assert.match(pausedLabel({ quiet_minutes: null, paused_until: 1000 }), /^Pausiert bis \d\d:\d\d$/);
 });

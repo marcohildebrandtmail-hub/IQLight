@@ -1,4 +1,4 @@
-/* IQLight 0.38.2 · rooms tab and per-mode room rules · zero dependencies */
+/* IQLight 0.39.0 · rooms tab and per-mode room rules · zero dependencies */
 import {
   LIGHT_KIND_META,
   brightnessToPercent,
@@ -8,9 +8,9 @@ import {
   itemSwatchColor,
   percentToBrightness,
   roomKindMeta,
-} from "./iqlight-utils.js?v=0.38.2";
-import { formatCalibrationBadge } from "./iqlight-combined.js?v=0.38.2";
-import { bindCardDrag } from "./iqlight-sort.js?v=0.38.2";
+} from "./iqlight-utils.js?v=0.39.0";
+import { formatCalibrationBadge } from "./iqlight-combined.js?v=0.39.0";
+import { bindCardDrag } from "./iqlight-sort.js?v=0.39.0";
 import {
   EMPTY_BASE_LIGHT,
   activeBaseLight,
@@ -24,7 +24,7 @@ import {
   renderBaseStatus,
   renderGlobalBaseLight,
   usesGlobalBase,
-} from "./iqlight-base.js?v=0.38.2";
+} from "./iqlight-base.js?v=0.39.0";
 
 const ROOM_CAL_KELVINS = [2700, 3500, 4000, 5000, 6500];
 
@@ -142,6 +142,46 @@ export const SWITCH_ACTIONS = [
 
 // Actions that switch on with the button's own brightness and colour temperature.
 const BRIGHT_ACTIONS = ["bright", "bright_normal", "toggle", "instant"];
+// Actions whose press can switch the light off.
+const OFF_ACTIONS = ["toggle", "instant", "bright", "max_toggle", "off", "scene"];
+
+/** What motion does after a press, for the summaries: [] if there is nothing to say. */
+function switchPauseParts(b) {
+  if (!b.motion_enabled || b.switch_action === "ignore") return [];
+  const parts = [];
+  if (b.switch_action !== "off" && b.switch_pause_minutes > 0) {
+    parts.push(`Pause ${b.switch_pause_minutes} min`);
+  }
+  if (OFF_ACTIONS.includes(b.switch_action) && b.switch_quiet_minutes > 0) {
+    parts.push(`nach „Aus“ ${b.switch_quiet_minutes} min ohne Bewegung`);
+  }
+  return parts;
+}
+
+const QUIET_HINT = `<span class="item-meta">Jede Bewegung startet die Zeit neu. 0 = keine Sperre.</span>`;
+
+/** How long motion waits after a press: a fixed time after "on", after "off" until nobody
+ *  was seen. `attrs(field)`: attributes of the input incl. its value. */
+function renderSwitchPauseFields(action, attrs, { on = action !== "off", off = OFF_ACTIONS.includes(action) } = {}) {
+  const input = (field) => `<input type="number" min="0" max="720" step="1" ${attrs(field)} />`;
+  return `${
+    on ? `<label class="field">Nach „Licht an“: Bewegungsmelder pausieren (Minuten)${input("pause_minutes")}</label>` : ""
+  }${
+    off
+      ? `<label class="field">Nach „Licht aus“: gesperrt, bis so viele Minuten niemand gesehen wurde${input("quiet_minutes")}${QUIET_HINT}</label>`
+      : ""
+  }`;
+}
+
+/** The same for the rules of a room or the mode ("default"). */
+function renderRoomSwitchPause(scope, b, show) {
+  if (!b.motion_enabled || b.switch_action === "ignore") return "";
+  return renderSwitchPauseFields(
+    b.switch_action,
+    (field) => `value="${b[`switch_${field}`]}" data-rb="${escapeHtml(scope)}|switch_${field}"`,
+    show
+  );
+}
 
 export const WINDOW_ACTIONS = [
   ["normal", "Keine Auswirkung"],
@@ -300,6 +340,7 @@ export const DEFAULT_BEHAVIOR = {
   switch_action: "bright",
   switch_brightness_pct: 100,
   switch_pause_minutes: 10,
+  switch_quiet_minutes: 10,
   switch_kelvin: null,
   window_action: "normal",
   window_delay_seconds: 0,
@@ -350,7 +391,7 @@ const CATEGORY_FIELDS = {
   use_global_brightness: [
     "motion_lux_sensor", "motion_max_lux", "motion_bright_off_seconds", "motion_only_when_dark",
   ],
-  use_global_switch: ["switch_action", "switch_brightness_pct", "switch_pause_minutes", "switch_kelvin"],
+  use_global_switch: ["switch_action", "switch_brightness_pct", "switch_pause_minutes", "switch_quiet_minutes", "switch_kelvin"],
   use_global_window: ["window_action", "window_delay_seconds"],
   // Plus the room's own `on_activate`, see effectiveActivate().
   use_global_activate: ["activate_brightness_pct", "activate_kelvin", "activate_rgb"],
@@ -470,6 +511,7 @@ export function effectiveRoomBehavior(defaults, rs) {
     switch_action: gSwitch ? d.switch_action : b.switch_action,
     switch_brightness_pct: gSwitch ? d.switch_brightness_pct : b.switch_brightness_pct,
     switch_pause_minutes: gSwitch ? d.switch_pause_minutes : b.switch_pause_minutes,
+    switch_quiet_minutes: gSwitch ? d.switch_quiet_minutes : b.switch_quiet_minutes,
     switch_kelvin: gSwitch ? d.switch_kelvin : b.switch_kelvin,
     window_action: gWindow ? d.window_action : b.window_action,
     window_delay_seconds: Number((gWindow ? d.window_delay_seconds : b.window_delay_seconds) || 0),
@@ -483,6 +525,15 @@ export const ROOM_STATUS = {
   window: { label: "Fenster offen", cls: "badge-lock", icon: "mdi:window-open-variant" },
   manual: { label: "Modus-Licht", cls: "badge-info", icon: "mdi:palette-outline" },
 };
+
+/** "Pausiert bis 18:42"; after "Licht aus" the end is open while somebody is seen. */
+export function pausedLabel(s) {
+  const until = s.paused_until
+    ? ` bis ${new Date(s.paused_until * 1000).toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" })}`
+    : "";
+  if (s.quiet_minutes == null) return `Pausiert${until}`;
+  return `Nach „Aus“ gesperrt${until || ", noch Bewegung"}`;
+}
 
 const LABEL_CSS = "font-size:12px;font-weight:700;margin-bottom:6px;display:flex;align-items:center;gap:6px;flex-wrap:wrap;";
 
@@ -851,9 +902,7 @@ export function behaviorSummary(behavior) {
   }
   const sw = SWITCH_ACTIONS.find(([k]) => k === b.switch_action);
   parts.push(`Schalter: ${sw ? sw[1].split(" (")[0] : b.switch_action}`);
-  if (b.motion_enabled && b.switch_action !== "ignore" && b.switch_pause_minutes > 0) {
-    parts.push(`Pause ${b.switch_pause_minutes} min`);
-  }
+  parts.push(...switchPauseParts(b));
   if (b.window_action !== "normal") {
     const w = WINDOW_ACTIONS.find(([k]) => k === b.window_action);
     parts.push(`Fenster: ${w ? w[1] : b.window_action}`);
@@ -1045,6 +1094,7 @@ export function hasActiveSwitchOverride(ov) {
       ov.scene ||
       ov.brightness_pct != null ||
       ov.pause_minutes != null ||
+      ov.quiet_minutes != null ||
       ov.kelvin != null
   );
 }
@@ -1236,10 +1286,6 @@ export function renderRoomsTab(panel) {
           const s = status[room.id] || {};
           const meta = ROOM_STATUS[s.status] || ROOM_STATUS.motion;
           const color = room.color || "#3b82f6";
-          const pausedText =
-            s.status === "paused" && s.paused_until
-              ? ` bis ${new Date(s.paused_until * 1000).toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" })}`
-              : "";
           const hideDisabledBadge = st.enabled === false && !s.room_switch && s.status === "disabled";
           return `
           <div class="card room-card" data-room-card="${escapeHtml(room.id)}" style="--accent:${escapeHtml(color)};">
@@ -1277,7 +1323,7 @@ export function renderRoomsTab(panel) {
                       : `<span class="badge badge-lock"><ha-icon icon="mdi:robot-off" style="--mdc-icon-size:14px;"></ha-icon> Automatisierungen schalten aus</span>`
                     : hideDisabledBadge
                     ? ""
-                    : `<span class="badge ${meta.cls}"><ha-icon icon="${meta.icon}" style="--mdc-icon-size:14px;"></ha-icon> ${meta.label}${pausedText}</span>`
+                    : `<span class="badge ${meta.cls}"><ha-icon icon="${meta.icon}" style="--mdc-icon-size:14px;"></ha-icon> ${escapeHtml(s.status === "paused" ? pausedLabel(s) : meta.label)}</span>`
                 }
                 ${
                   (s.pending_entities || []).length
@@ -3327,13 +3373,7 @@ function renderLightDefaultsForm(d, cat, rooms = []) {
               ${renderKelvinField("default", d.switch_kelvin)}`
             : ""
         }
-        ${
-          d.motion_enabled && d.switch_action !== "ignore"
-            ? `<label class="field">Bewegungsmelder danach pausieren (Minuten)
-                <input type="number" min="0" max="720" step="1" value="${d.switch_pause_minutes}" data-rb="default|switch_pause_minutes" />
-              </label>`
-            : ""
-        }
+        ${renderRoomSwitchPause("default", d, { on: true, off: true })}
       </div>
     </div>
 
@@ -3439,9 +3479,7 @@ export function renderSingleRoomModeBody(profile, room, cat, openSubPanels = nul
     globalSwitchParts.push(`${defaults.switch_brightness_pct} %`);
     if (defaults.switch_kelvin) globalSwitchParts.push(kelvinLabel(defaults.switch_kelvin));
   }
-  if (defaults.motion_enabled && defaults.switch_action !== "ignore" && defaults.switch_pause_minutes > 0) {
-    globalSwitchParts.push(`Pause ${defaults.switch_pause_minutes} min`);
-  }
+  globalSwitchParts.push(...switchPauseParts(defaults));
 
   // Motion sensor overrides
   const activeMotionOvs = motionSensors.filter((eid) =>
@@ -3554,6 +3592,7 @@ export function renderSingleRoomModeBody(profile, room, cat, openSubPanels = nul
       scene: null,
       brightness_pct: null,
       pause_minutes: null,
+      quiet_minutes: null,
     };
     const effAction = ov.action || b.switch_action;
     const { selected } = modeTargetSelection(room, rs, "switch_targets", eid);
@@ -3660,9 +3699,13 @@ export function renderSingleRoomModeBody(profile, room, cat, openSubPanels = nul
                 }
                 ${
                   b.motion_enabled && effAction !== "ignore"
-                    ? `<label class="field">Pause nach Druck (Min.)
-                        <input type="number" min="0" max="720" step="1" value="${ov.pause_minutes ?? ""}" placeholder="Standard (${b.switch_pause_minutes})" data-mrsw="${escapeHtml(room.id)}|${escapeHtml(eid)}|pause_minutes" />
-                      </label>`
+                    ? renderSwitchPauseFields(
+                        effAction,
+                        (field) =>
+                          `value="${ov[field] ?? ""}" placeholder="Standard (${b[`switch_${field}`]})" data-mrsw="${escapeHtml(room.id)}|${escapeHtml(eid)}|${field}"`,
+                        // Relays and WLED lamps with their own action can end up either way.
+                        ov.relay_action || Object.keys(ov.wled_actions || {}).length ? { on: true, off: true } : {}
+                      )
                     : ""
                 }
                 ${wledFields}
@@ -3984,7 +4027,7 @@ export function renderSingleRoomModeBody(profile, room, cat, openSubPanels = nul
                      ${(() => {
                        const defKey = `switch-default:${room.id}`;
                        const defOpen = isSubPanelOpen(openSubPanels, defKey, false);
-                       const defSummary = `${switchActionShort(b.switch_action)}${b.motion_enabled && b.switch_action !== "ignore" ? ` · ${b.switch_pause_minutes} min Pause` : ""}`;
+                       const defSummary = [switchActionShort(b.switch_action), ...switchPauseParts(b)].join(" · ");
                        return `<div style="margin-top:10px;">
                          <button type="button" class="subpanel-toggle" data-subpanel="${escapeHtml(defKey)}" data-default-open="0">
                            <span>Raum-Standard für Tasten ohne eigene Auswahl (${escapeHtml(defSummary)})</span>
@@ -4005,13 +4048,7 @@ export function renderSingleRoomModeBody(profile, room, cat, openSubPanels = nul
                                          ${renderKelvinField(room.id, b.switch_kelvin)}`
                                        : ""
                                    }
-                                   ${
-                                     b.motion_enabled && b.switch_action !== "ignore"
-                                       ? `<label class="field">Bewegungsmelder danach pausieren (Minuten)
-                                           <input type="number" min="0" max="720" step="1" value="${b.switch_pause_minutes}" data-rb="${escapeHtml(room.id)}|switch_pause_minutes" />
-                                         </label>`
-                                       : ""
-                                   }
+                                   ${renderRoomSwitchPause(room.id, b)}
                                  </div>
                                  ${
                                    ["scene", "scene_on"].includes(b.switch_action)
@@ -4039,13 +4076,7 @@ export function renderSingleRoomModeBody(profile, room, cat, openSubPanels = nul
                             ${renderKelvinField(room.id, b.switch_kelvin)}`
                           : ""
                       }
-                      ${
-                        b.motion_enabled && b.switch_action !== "ignore"
-                          ? `<label class="field">Bewegungsmelder danach pausieren (Minuten)
-                              <input type="number" min="0" max="720" step="1" value="${b.switch_pause_minutes}" data-rb="${escapeHtml(room.id)}|switch_pause_minutes" />
-                            </label>`
-                          : ""
-                      }
+                      ${renderRoomSwitchPause(room.id, b)}
                     </div>
                     ${
                       ["scene", "scene_on"].includes(b.switch_action)
@@ -4880,6 +4911,7 @@ function bindSingleRoomModeEvents(panel, p, { onDirty = null, root = null } = {}
         scene: null,
         brightness_pct: null,
         pause_minutes: null,
+        quiet_minutes: null,
       };
       if (field === "enabled") {
         ov.enabled = el.checked;
@@ -4907,7 +4939,7 @@ function bindSingleRoomModeEvents(panel, p, { onDirty = null, root = null } = {}
         ov.scene = el.value || null;
         rs.switch_overrides[eid] = ov;
         markDirty();
-      } else if (field === "brightness_pct" || field === "pause_minutes") {
+      } else if (["brightness_pct", "pause_minutes", "quiet_minutes"].includes(field)) {
         ov[field] = el.value === "" ? null : Number(el.value);
         rs.switch_overrides[eid] = ov;
         markDirty();

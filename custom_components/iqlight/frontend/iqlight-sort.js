@@ -1,4 +1,4 @@
-/* IQLight 0.38.2 · sort room and mode cards by dragging their icon · zero dependencies */
+/* IQLight 0.39.0 · sort room and mode cards by dragging their icon · zero dependencies */
 
 /**
  * Drag a card by its icon (.card-drag, mouse and touch) and save the new order.
