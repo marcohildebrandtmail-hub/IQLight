@@ -1,5 +1,5 @@
-/* IQLight 0.40.0 · live overview tab (rooms with lights on, running timers) */
-import { brightnessToPercent, escapeHtml, formatOffDelay, formatTimestamp } from "./iqlight-utils.js?v=0.40.0";
+/* IQLight 0.40.1 · live overview tab (rooms with lights on, running timers) */
+import { brightnessToPercent, escapeHtml, formatOffDelay, formatTimestamp } from "./iqlight-utils.js?v=0.40.1";
 
 const SOURCE = {
   motion: { label: "Per Bewegungsmelder an", icon: "mdi:motion-sensor" },
@@ -82,22 +82,43 @@ function lightDetail(stateObj) {
   return { text: parts.join(" · "), swatch };
 }
 
+/** The lit groups of a room. Lamps on the Grundlicht are a group of their own, also when
+ *  something else has switched on another lamp of the same group. */
+function litGroups(status) {
+  return (status.groups || []).flatMap((group) => {
+    const on = group.lights_on || [];
+    const base = on.filter((id) => (group.base_lights || []).includes(id));
+    const rest = on.filter((id) => !base.includes(id));
+    if (!base.length) return on.length ? [group] : [];
+    if (!rest.length) return [{ ...group, source: "base", can_shorten: false, daylight: null }];
+    return [
+      {
+        ...group,
+        lights: group.lights.filter((id) => !base.includes(id)),
+        lights_on: rest,
+        source: group.source === "base" ? "other" : group.source,
+      },
+      { lights: base, lights_on: base, source: "base" },
+    ];
+  });
+}
+
 function roomsWith(state, test) {
   const status = state?.room_status || {};
   return (state?.rooms || [])
     .map((room) => ({ room, s: status[room.id] || {} }))
-    .filter(({ s }) => test((s.groups || []).filter((g) => (g.lights_on || []).length)));
+    .filter(({ s }) => litGroups(s).some(test));
 }
 
 /** Rooms with at least one light on, as shown in the overview (pure, testable).
  *  The Grundlicht counts as off, those rooms are listed by `baseRooms`. */
 export function litRooms(state) {
-  return roomsWith(state, (lit) => lit.some((g) => g.source !== "base"));
+  return roomsWith(state, (group) => group.source !== "base");
 }
 
-/** Rooms where only the Grundlicht is on. */
+/** All rooms where the Grundlicht is on, also those with other light besides it. */
 export function baseRooms(state) {
-  return roomsWith(state, (lit) => lit.length > 0 && lit.every((g) => g.source === "base"));
+  return roomsWith(state, (group) => group.source === "base");
 }
 
 function baseRoomsHtml(rooms) {
@@ -106,7 +127,7 @@ function baseRoomsHtml(rooms) {
     const until = s.base?.until ? ` <span class="item-meta">bis ${escapeHtml(s.base.until)}</span>` : "";
     return `<span class="badge badge-info">${escapeHtml(room.name)}${until}</span>`;
   });
-  return `<section class="section ov-base"><ha-icon icon="mdi:weather-night"></ha-icon> <b>Nur Grundlicht an:</b> ${names.join(" ")}</section>`;
+  return `<section class="section ov-base"><ha-icon icon="mdi:weather-night"></ha-icon> <b>Grundlicht an:</b> ${names.join(" ")}</section>`;
 }
 
 /** How many lights of all rooms exist and are on; a light in two rooms counts once. */
@@ -200,14 +221,14 @@ export function renderOverviewTab(panel) {
   if (!lit.length) {
     return `${base}<section class="section ov-empty">
       <ha-icon icon="mdi:lightbulb-off-outline"></ha-icon>
-      <div><b>Gerade ist in keinem Raum Licht an.</b>
+      <div><b>${base ? "Sonst ist gerade" : "Gerade ist"} in keinem Raum Licht an.</b>
       <div class="item-meta">Sobald ein Licht angeht, erscheint der Raum hier mit Auslöser und Timer.</div></div>
     </section>`;
   }
 
   return `${base}<div class="grid ov-grid">
     ${lit.map(({ room, s }) => {
-      const groups = (s.groups || []).filter((g) => (g.lights_on || []).length);
+      const groups = litGroups(s);
       const multi = groups.length > 1;
       const controlled = enabled || s.room_switch;
       return `<div class="card room-card ov-card" style="--accent:${escapeHtml(room.color || "#3b82f6")};">

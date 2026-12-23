@@ -561,6 +561,24 @@ class LikeOffTests(unittest.IsolatedAsyncioTestCase):
         await o.until(9)  # neither midnight nor sunrise bring it back
         self.assertEqual(o.lights(), OFF)
 
+    async def test_status_names_the_lamps_on_the_grundlicht(self) -> None:
+        def groups(o: Outside) -> list[tuple[str, list[str], list[str]]]:
+            return [(g["source"], g["lights_on"], g["base_lights"]) for g in o.status()["groups"]]
+
+        # Two light groups: motion has one of them, the other one stays on the Grundlicht.
+        o = Outside()
+        await o.until(18)
+        self.assertEqual(
+            groups(o), [("base", [FRONT], [FRONT]), ("base", [DOOR], [DOOR])]
+        )
+        await o.change(SIDE, "on")
+        self.assertEqual(groups(o), [("motion", [FRONT], []), ("base", [DOOR], [DOOR])])
+        # One light group, and something else switches on a lamp without Grundlicht.
+        o = Outside({"lights": [DOOR]}, room={"motion_targets": {}})
+        await o.until(18)
+        await o.change(FRONT, "on")
+        self.assertEqual(groups(o), [("base", [FRONT, DOOR], [DOOR])])
+
     async def test_a_relay_counts_as_on(self) -> None:
         """It cannot get any brighter, so the first press switches it off."""
         o = self._room()

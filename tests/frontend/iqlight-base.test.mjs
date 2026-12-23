@@ -242,7 +242,9 @@ test("the mode rules show that the lights go back to the Grundlicht", () => {
 });
 
 test("overview: a room with only the Grundlicht is one line, not a card", () => {
-  const group = (source, more) => ({ lights: ["light.tuer"], lights_on: ["light.tuer"], source, ...more });
+  const group = (source, more) => ({
+    lights: ["light.tuer"], lights_on: ["light.tuer"], base_lights: source === "base" ? ["light.tuer"] : [], source, ...more,
+  });
   const state = {
     enabled: true, active_profile_name: "Natürliches Licht", rooms: [ROOM, { ...ROOM, id: "flur", name: "Flur" }],
     room_status: {
@@ -253,7 +255,49 @@ test("overview: a room with only the Grundlicht is one line, not a card", () => 
   assert.deepEqual(litRooms(state).map((x) => x.room.id), ["flur"]);
   assert.deepEqual(baseRooms(state).map((x) => x.room.id), ["vorne"]);
   const html = renderOverviewTab({ _state: state, _hass: { states: {} }, _catalog: catalog });
-  assert.match(html, /Nur Grundlicht an:.*Vorne.*bis 08:24/s);
+  assert.match(html, /<b>Grundlicht an:<\/b>.*Vorne.*bis 08:24/s);
   assert.match(html, /Zurück auf Grundlicht in/);
   assert.doesNotMatch(html, /> Aus in/);
+});
+
+const overviewOf = (groups) => {
+  const state = {
+    enabled: true, active_profile_name: "Natürliches Licht", rooms: [{ ...ROOM, id: "flur", name: "Flur EG" }],
+    room_status: { flur: { groups, base: { state: "on", until: "08:24" } } },
+  };
+  const html = renderOverviewTab({ _state: state, _hass: { states: {} }, _catalog: catalog });
+  const cut = html.indexOf('<div class="grid ov-grid">');
+  return { state, line: cut < 0 ? html : html.slice(0, cut), cards: cut < 0 ? "" : html.slice(cut) };
+};
+
+test("overview: the Grundlicht line also names rooms with other light besides it", () => {
+  const { state, line, cards } = overviewOf([
+    { lights: ["light.tuer"], lights_on: ["light.tuer"], base_lights: ["light.tuer"], source: "base" },
+    { lights: ["light.relais"], lights_on: ["light.relais"], base_lights: [], source: "other" },
+  ]);
+  assert.deepEqual(baseRooms(state).map((x) => x.room.id), ["flur"]);
+  assert.deepEqual(litRooms(state).map((x) => x.room.id), ["flur"]);
+  assert.match(line, /Grundlicht an:.*Flur EG.*bis 08:24/s);
+  assert.match(cards, /Grundlicht.*Haustür.*Von außen eingeschaltet.*Relais/s);
+});
+
+test("overview: other light in the same light group is not hidden behind the Grundlicht", () => {
+  const { line, cards } = overviewOf([{
+    lights: ["light.tuer", "light.wand", "light.relais"], lights_on: ["light.tuer", "light.relais"],
+    base_lights: ["light.tuer"], source: "base",
+  }]);
+  assert.match(line, /Grundlicht an:.*Flur EG/s);
+  assert.match(cards, /Von außen eingeschaltet.*Relais.*1 weitere aus.*Grundlicht.*Haustür/s);
+});
+
+test("overview: Grundlicht next to a relay with a motion timer", () => {
+  const timer = { off_at: Date.now() / 1000 + 60, off_minutes: 2, off_action: "base", can_shorten: true, source: "motion" };
+  const lamps = { lights: ["light.tuer", "light.relais"], base_lights: ["light.tuer"], ...timer };
+  const both = overviewOf([{ ...lamps, lights_on: ["light.tuer", "light.relais"] }]);
+  assert.match(both.line, /Flur EG/);
+  assert.match(both.cards, /Per Bewegungsmelder an.*data-light="light.relais".*Relais.*Grundlicht.*Haustür/s);
+  // Only the Grundlicht is left: no card and no timer any more.
+  const left = overviewOf([{ ...lamps, lights_on: ["light.tuer"] }]);
+  assert.match(left.line, /Flur EG.*Sonst ist gerade in keinem Raum Licht an/s);
+  assert.equal(left.cards, "");
 });

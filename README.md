@@ -61,7 +61,7 @@ Räume können jetzt ein **Grundlicht** haben, zum Beispiel volles Warmweiß bei
 - **Lichtschalter:** Bei Grundlicht macht der erste Druck hell, der nächste schaltet ganz aus, auch das Grundlicht. Es kommt zurück, sobald das nächste Mal Licht an war, zum Beispiel durch Bewegung. Mit **Erst am nächsten Abend wieder einschalten** bleibt es bis dahin aus. Bei Relais schaltet schon der erste Druck aus.
 - **Erweitert:** Bedingungen („nur, wenn jemand zu Hause ist“), eine Pause („solange ein Partylicht läuft“), ein eigenes Licht bei Bewegung und Melder, die das Grundlicht sofort zurückholen.
 - Setzt ein Modus beim Start schon ein eigenes Licht im Raum, bleibt das Grundlicht dort aus.
-- Die Übersicht nennt Räume, in denen nur das Grundlicht an ist, in einer eigenen Zeile. Im Protokoll steht als Auslöser „Grundlicht“.
+- Die Übersicht nennt oben alle Räume, in denen das Grundlicht an ist. Ist dort noch anderes Licht an, hat der Raum darunter zusätzlich seine Karte (v0.40.1). Im Protokoll steht als Auslöser „Grundlicht“.
 
 ## Modus in Automatisierungen auswählen (v0.35.0)
 
