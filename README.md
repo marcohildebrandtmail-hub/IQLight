@@ -4,6 +4,14 @@ Lokale Home-Assistant-Integration für **Lichtprofile, Live-Snapshots und Automa
 
 > **Wichtig:** IQLight greift nach der Installation **nicht** in bestehende Home-Assistant-Automatisierungen ein. Alles läuft vollständig lokal und opt-in.
 
+## Licht in 5 Sekunden aus (v0.40.0)
+
+In der **Übersicht** steht neben „Per Bewegungsmelder an“ ein kleiner Knopf mit durchgestrichenem Bewegungsmelder. Ein Tipp verkürzt den laufenden Timer auf **5 Sekunden**, danach geht das Licht aus oder zurück auf das Grundlicht.
+
+- Das gilt nur für dieses eine Mal, die eingestellte Zeit bleibt. Bei neuer Bewegung, auch während der 5 Sekunden, bleibt das Licht an und die normale Zeit gilt wieder.
+- Sieht der Melder beim Tippen noch jemanden, beginnen die 5 Sekunden, sobald er niemanden mehr sieht.
+- Das Abdunkeln vor dem Ausschalten entfällt dabei. Hat ein Raum mehrere Lichtgruppen, wirkt der Knopf nur auf seine eigene.
+
 ## „Licht aus“ wartet, bis niemand mehr da ist (v0.39.0)
 
 Schaltest du das Licht am Lichtschalter **aus**, sind die Bewegungsmelder nicht mehr nur eine feste Zeit gesperrt. Sie schalten erst wieder, wenn sie **X Minuten am Stück niemanden gesehen haben**. Jede Bewegung startet die Zeit neu. Wer im Raum bleibt, behält es also dunkel, und wer später wieder hereinkommt, bekommt Licht.

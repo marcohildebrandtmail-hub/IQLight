@@ -56,7 +56,7 @@ from .models import (
     entity_domain,
     slugify_id,
 )
-from .room_engine import RoomEngine
+from .room_engine import OFF_SOON_SECONDS, RoomEngine
 from .room_models import ModeRoomSettings, Room, new_room_id
 from .snapshot import _resolve_area_id, affected_entities, capture_live_items
 from .store import IQLightStore, make_base_store, make_log_store
@@ -1268,6 +1268,12 @@ class IQLightRuntime:
         room = self.get_room(room_id)
         self._log_room(room, "manual", "Bewegungsmelder wieder freigegeben")
         await self.rooms.async_resume(room)
+
+    def shorten_off_timer(self, room_id: str, light: str) -> None:
+        """The light goes off in a few seconds; the rules keep their normal time."""
+        room = self.get_room(room_id)
+        if self.rooms.shorten_off(room, light):
+            self._log_room(room, "manual", f"Timer auf {OFF_SOON_SECONDS:g} s verkürzt")
 
     async def preview_room_mode(
         self,

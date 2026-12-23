@@ -303,6 +303,18 @@ class EveningTests(unittest.IsolatedAsyncioTestCase):
         await o.minutes(3)
         self.assertEqual([c[0] for c in o.hass.services.calls[calls:]], ["scene", "scene"])
 
+    async def test_timer_shortened_by_hand_goes_back_to_it(self) -> None:
+        o = Outside()
+        await o.until(17)
+        self.assertFalse(any(g["can_shorten"] for g in o.status()["groups"]))
+        await o.pulse(PERSON)
+        self.assertEqual(o.lights(), BRIGHT)
+        for lamp in (FRONT, DOOR):
+            o.engine.shorten_off(o.room, lamp)
+        await o.clock.advance(5)
+        self.assertEqual(o.lights(), PCT20)
+        self.assertEqual(o.sources(), ["base", "base"])
+
     async def test_only_some_lamps(self) -> None:
         o = Outside({"lights": [DOOR]}, room={"motion_targets": {}})
         await o.until(17)
