@@ -1,5 +1,5 @@
-/* IQLight 0.38.1 · native ES module sidebar panel · zero build step */
-import { DESIGN_CSS, LOGO, masterSwitch } from "./iqlight-design.js?v=0.38.1";
+/* IQLight 0.38.2 · native ES module sidebar panel · zero build step */
+import { DESIGN_CSS, LOGO, masterSwitch } from "./iqlight-design.js?v=0.38.2";
 import {
   PRESET_COLORS,
   PRESET_ICONS,
@@ -10,8 +10,8 @@ import {
   liveSubscription,
   percentToBrightness,
   profileStatsText,
-} from "./iqlight-utils.js?v=0.38.1";
-import { bindCombinedTab, renderCombinedTab } from "./iqlight-combined.js?v=0.38.1";
+} from "./iqlight-utils.js?v=0.38.2";
+import { bindCombinedTab, renderCombinedTab } from "./iqlight-combined.js?v=0.38.2";
 import {
   bindModeRooms,
   bindRoomsTab,
@@ -19,9 +19,9 @@ import {
   renderModeRooms,
   renderRoomsTab,
   setDaylightContext,
-} from "./iqlight-rooms.js?v=0.38.1";
-import { bindCardDrag } from "./iqlight-sort.js?v=0.38.1";
-import { bindDaylightTab, renderDaylightTab } from "./iqlight-daylight.js?v=0.38.1";
+} from "./iqlight-rooms.js?v=0.38.2";
+import { bindCardDrag } from "./iqlight-sort.js?v=0.38.2";
+import { bindDaylightTab, renderDaylightTab } from "./iqlight-daylight.js?v=0.38.2";
 import {
   OVERVIEW_CSS,
   bindOverviewTab,
@@ -30,11 +30,11 @@ import {
   litRooms,
   renderOverviewTab,
   tickOverview,
-} from "./iqlight-overview.js?v=0.38.1";
-import { LOG_CSS, bindLogTab, renderLogTab, tickLog } from "./iqlight-log.js?v=0.38.1";
+} from "./iqlight-overview.js?v=0.38.2";
+import { LOG_CSS, bindLogTab, renderLogTab, tickLog } from "./iqlight-log.js?v=0.38.2";
 
-const FRONTEND_VERSION = "0.38.1";
-const PANEL_TAG = "iqlight-panel-0-38-1";
+const FRONTEND_VERSION = "0.38.2";
+const PANEL_TAG = "iqlight-panel-0-38-2";
 
 // Lamps report their new state a moment after the command (Hue up to a few seconds).
 const LIGHTS_SETTLE_MS = 5000;
@@ -1873,7 +1873,7 @@ class IQLightPanel extends HTMLElement {
 
     this._contentRoot().innerHTML = `
       <div class="wrap">
-        <section class="status-banner ${enabled ? "" : "paused"} ${this._tab === "profiles" ? "" : "compact-status"}">
+        <section class="status-banner ${enabled ? "" : "paused"} ${this._tab === "overview" ? "" : "compact-status"}">
           <div class="status-label">${status}</div>
           <h1 class="status-title">${escapeHtml(st.active_profile_name)}</h1>
           ${this._renderLightSwitch()}

@@ -1,4 +1,4 @@
-/* IQLight 0.38.1 · rooms tab and per-mode room rules · zero dependencies */
+/* IQLight 0.38.2 · rooms tab and per-mode room rules · zero dependencies */
 import {
   LIGHT_KIND_META,
   brightnessToPercent,
@@ -8,9 +8,9 @@ import {
   itemSwatchColor,
   percentToBrightness,
   roomKindMeta,
-} from "./iqlight-utils.js?v=0.38.1";
-import { formatCalibrationBadge } from "./iqlight-combined.js?v=0.38.1";
-import { bindCardDrag } from "./iqlight-sort.js?v=0.38.1";
+} from "./iqlight-utils.js?v=0.38.2";
+import { formatCalibrationBadge } from "./iqlight-combined.js?v=0.38.2";
+import { bindCardDrag } from "./iqlight-sort.js?v=0.38.2";
 import {
   EMPTY_BASE_LIGHT,
   activeBaseLight,
@@ -24,7 +24,7 @@ import {
   renderBaseStatus,
   renderGlobalBaseLight,
   usesGlobalBase,
-} from "./iqlight-base.js?v=0.38.1";
+} from "./iqlight-base.js?v=0.38.2";
 
 const ROOM_CAL_KELVINS = [2700, 3500, 4000, 5000, 6500];
 

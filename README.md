@@ -4,6 +4,10 @@ Lokale Home-Assistant-Integration für **Lichtprofile, Live-Snapshots und Automa
 
 > **Wichtig:** IQLight greift nach der Installation **nicht** in bestehende Home-Assistant-Automatisierungen ein. Alles läuft vollständig lokal und opt-in.
 
+## Großes Bild in der Übersicht (v0.38.2)
+
+Das große Banner mit dem Bild steht jetzt auf dem Reiter **Übersicht**. **Modi** hat wie alle anderen Reiter das flache Banner.
+
 ## Aufgeräumtes Banner (v0.38.1)
 
 Im Banner stehen nur noch der Modus und **Alle Leuchten**. Der Status der externen Automatik, die Uhrzeit der letzten Schaltung und der Knopf „Rückgängig“ sind dort weg. Den vorherigen Zustand stellst du über die Lovelace-Karte oder die Aktion `iqlight.restore_previous` wieder her. Wann was geschaltet wurde, steht im **Protokoll**.
