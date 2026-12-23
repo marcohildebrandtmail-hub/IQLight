@@ -1,0 +1,499 @@
+/* IQLight 0.36.0 · Grundlicht: weak light instead of "off", per room and mode */
+import { escapeHtml } from "./iqlight-utils.js?v=0.36.0";
+import {
+  CONDITION_STATES,
+  automationOptionsHtml,
+  buildSlotSelectOptionsHtml,
+  effectiveActivate,
+  hexToRgb,
+  isRelayTarget,
+  isSubPanelOpen,
+  kelvinLabel,
+  nameOf,
+  options,
+  renderKelvinSlider,
+  rgbToHex,
+  roomOnlyRelays,
+  slotOptionsScenes,
+  targetLights,
+} from "./iqlight-rooms.js?v=0.36.0";
+
+export const EMPTY_BASE_LIGHT = {
+  enabled: false,
+  always: false,
+  start: { type: "sunset", time: "17:00", offset_minutes: 0 },
+  end: { type: "sunrise", time: "08:00", offset_minutes: 0 },
+  light: { mode: "light", brightness_pct: 1, kelvin: 2200, rgb: null, scenes: [] },
+  lights: [],
+  own: {},
+  motion: { mode: "rule", brightness_pct: 100, kelvin: null, rgb: null, scenes: [] },
+  conditions: [],
+  pause_conditions: [],
+  stay_off: false,
+  wake_sensors: [],
+};
+
+const DAY_POINTS = [
+  ["sunset", "Sonnenuntergang"],
+  ["sunrise", "Sonnenaufgang"],
+  ["time", "Uhrzeit"],
+];
+
+const COLORS = [
+  ["", "Farbe unverändert"],
+  ["kelvin", "Weißton"],
+  ["rgb", "Farbe"],
+];
+
+/** The room's base light with every field filled in; a copy, safe to edit. */
+export function baseLight(rs) {
+  const own = rs?.base_light || {};
+  const base = { ...EMPTY_BASE_LIGHT, ...own };
+  for (const key of ["start", "end", "light", "motion"]) {
+    base[key] = { ...EMPTY_BASE_LIGHT[key], ...(own[key] || {}) };
+  }
+  return JSON.parse(JSON.stringify(base));
+}
+
+/** The base light if it works in this room; a light the mode itself sets goes first. */
+export function activeBaseLight(defaults, rs) {
+  if (!rs?.base_light?.enabled) return null;
+  if (["light", "scene", "items"].includes(effectiveActivate(defaults, rs).action)) return null;
+  return baseLight(rs);
+}
+
+/** What motion switches on instead of the normal motion rule, or null. */
+export function baseMotionLight(defaults, rs) {
+  const base = activeBaseLight(defaults, rs);
+  return base && base.motion.mode !== "rule" ? base.motion : null;
+}
+
+/** "20 %, Warmweiß 2700 K" or the names of the scenes. */
+export function choiceSummary(choice, cat, relay = false) {
+  if (choice.mode === "scene") {
+    return choice.scenes.length ? choice.scenes.map((id) => nameOf(cat, id)).join(" + ") : "Szene wählen";
+  }
+  if (relay) return "an";
+  const parts = [`${choice.brightness_pct} %`];
+  if (choice.rgb) parts.push("Farbe");
+  else if (choice.kelvin) parts.push(kelvinLabel(choice.kelvin));
+  return parts.join(", ");
+}
+
+/** "Sonnenuntergang", "30 min nach Sonnenaufgang" or "23:00". */
+export function dayPointText(point) {
+  if (point.type === "time") return point.time;
+  const name = DAY_POINTS.find(([k]) => k === point.type)?.[1] || point.type;
+  const minutes = Number(point.offset_minutes) || 0;
+  return minutes ? `${Math.abs(minutes)} min ${minutes < 0 ? "vor" : "nach"} ${name}` : name;
+}
+
+function minuteOf(point, sun) {
+  const [h, m] = String((point.type === "time" ? point.time : sun?.[point.type]) || "").split(":").map(Number);
+  if (!Number.isFinite(h) || !Number.isFinite(m)) return null;
+  const offset = point.type === "time" ? 0 : Number(point.offset_minutes) || 0;
+  return Math.max(0, Math.min(1439, h * 60 + m + offset));
+}
+
+const hm = (min) => `${String(Math.floor(min / 60)).padStart(2, "0")}:${String(min % 60).padStart(2, "0")}`;
+
+/** Today's times, e.g. "Heute 16:12 bis 08:24"; "" while the sun times are unknown. */
+export function todayText(base, sun) {
+  if (base.always) return "";
+  const from = minuteOf(base.start, sun);
+  const until = minuteOf(base.end, sun);
+  if (from == null || until == null) return "";
+  return from === until ? "Beginn und Ende sind gleich" : `Heute ${hm(from)} bis ${hm(until)} Uhr`;
+}
+
+/** Badge on the room card: is the base light on, and what is it waiting for? */
+export function renderBaseStatus(status) {
+  const base = status?.base;
+  if (!base) return "";
+  const until = base.until ? ` bis ${base.until}` : "";
+  const text = {
+    on: `Grundlicht${until}`,
+    back: `Danach Grundlicht${until}`,
+    paused: "Grundlicht pausiert",
+    off: "Grundlicht ausgeschaltet",
+    conditions: "Grundlicht aus (Bedingung)",
+    waiting: base.from ? `Grundlicht ab ${base.from}` : "Grundlicht wartet",
+  }[base.state];
+  if (!text) return "";
+  return `<span class="badge ${base.state === "on" ? "badge-open" : "badge-info"}"><ha-icon icon="mdi:weather-night" style="--mdc-icon-size:14px;"></ha-icon> ${escapeHtml(text)}</span>`;
+}
+
+const entry = (label, title, attr) => `<div class="device-entry" title="${escapeHtml(title)}">
+    <span>${escapeHtml(label)}</span>
+    <button type="button" class="device-remove" aria-label="${escapeHtml(label)} entfernen" ${attr}><ha-icon icon="mdi:close"></ha-icon></button>
+  </div>`;
+
+function picker(key, optionsHtml, label, query = "") {
+  const attr = escapeHtml(key);
+  return `<div class="device-picker" style="margin-top:8px;">
+      <label class="search">
+        <ha-icon icon="mdi:magnify"></ha-icon>
+        <input type="search" data-bl-search="${attr}" value="${escapeHtml(query)}" aria-label="${label} suchen" placeholder="Name oder Entität suchen" />
+      </label>
+      <select data-bl-sel="${attr}" aria-label="${label} auswählen">${optionsHtml}</select>
+      <button disabled type="button" class="btn btn-primary" data-bl-add="${attr}" aria-label="${label} hinzufügen"><ha-icon icon="mdi:plus"></ha-icon></button>
+    </div>`;
+}
+
+/** Options of one picker: scenes of the room first, conditions or motion sensors. */
+export function basePickerOptions(kind, room, base, cat, query = "") {
+  if (kind === "wake_sensors") {
+    return buildSlotSelectOptionsHtml(cat, "motion_sensors", null, base.wake_sensors, { query });
+  }
+  if (kind === "conditions" || kind === "pause_conditions") {
+    const used = new Set(base[kind].map((c) => c.entity_id));
+    const free = (cat.condition_entities || []).filter((e) => !used.has(e.entity_id));
+    return automationOptionsHtml(free, query, "Bedingung auswählen");
+  }
+  const chosen = base[kind].scenes;
+  const all = slotOptionsScenes(cat, room).filter((s) => !chosen.includes(s.entity_id));
+  // The room's own scenes; while searching, or without any, all of them.
+  const own = all.filter((s) => s._match);
+  return automationOptionsHtml(own.length && !query.trim() ? own : all, query, "Szene auswählen");
+}
+
+function renderDayPoint(rid, key, label, point) {
+  const attr = `data-bl="${rid}|${key}`;
+  return `<label class="field">${label}
+      <select ${attr}|type">${options(DAY_POINTS, point.type)}</select>
+    </label>
+    ${
+      point.type === "time"
+        ? `<label class="field">Uhrzeit <input type="time" value="${escapeHtml(point.time)}" ${attr}|time" /></label>`
+        : `<label class="field">Minuten davor (−) oder danach
+            <input type="number" min="-720" max="720" step="5" value="${Number(point.offset_minutes) || 0}" ${attr}|offset_minutes" />
+          </label>`
+    }`;
+}
+
+/** Brightness and colour of one light; `path` leads to it inside the base light. */
+function renderLook(rid, path, look) {
+  const attr = `data-bl="${escapeHtml(rid)}|${escapeHtml(path)}`;
+  const color = look.rgb ? "rgb" : look.kelvin ? "kelvin" : "";
+  return `<label class="field">Helligkeit (%)
+      <input type="number" min="1" max="100" step="1" value="${look.brightness_pct}" ${attr}|brightness_pct" />
+    </label>
+    <label class="field">Lichtfarbe
+      <select ${attr}|color">${options(COLORS, color)}</select>
+    </label>
+    ${color === "rgb" ? `<label class="field">Farbe wählen <input type="color" value="${rgbToHex(look.rgb)}" ${attr}|rgb" /></label>` : ""}
+    ${color === "kelvin" ? `<div class="field kelvin-field" style="grid-column:1 / -1;">${renderKelvinSlider(rid, `${path}|kelvin`, look.kelvin, "data-bl")}</div>` : ""}`;
+}
+
+/** One light: brightness and colour, or one scene per zone. */
+function renderChoice(room, cat, key, choice, modes, label, { relay, query }) {
+  const rid = escapeHtml(room.id);
+  return `<div class="form-grid compact">
+      ${modes.length > 1 ? `<label class="field">${label}
+        <select data-bl="${rid}|${key}|mode">${options(modes, choice.mode)}</select>
+      </label>` : ""}
+      ${choice.mode !== "light" || relay ? "" : renderLook(room.id, key, choice)}
+    </div>
+    ${
+      choice.mode === "scene"
+        ? `<div class="device-list" style="margin-top:8px;">${choice.scenes
+            .map((id) => entry(nameOf(cat, id), id, `data-bl-rm="${rid}|${key}|${escapeHtml(id)}"`))
+            .join("")}</div>
+          ${picker(`${room.id}|${key}`, basePickerOptions(key, room, { [key]: choice }, cat, query), "Szene", query)}
+          <div class="item-meta" style="margin-top:4px;">Mehrere Szenen sind möglich, zum Beispiel eine je Hue-Zone.</div>`
+        : ""
+    }`;
+}
+
+/** Lamps with a brightness and colour of their own. */
+function renderOwnLooks(room, cat, base, lamps, openSubPanels) {
+  const count = lamps.filter((id) => base.own[id]).length;
+  const key = `base-own:${room.id}`;
+  const open = isSubPanelOpen(openSubPanels, key, count > 0);
+  return `<div style="margin-top:10px;">
+      <button type="button" class="subpanel-toggle" data-subpanel="${escapeHtml(key)}" data-default-open="${count ? "1" : "0"}">
+        <span>Einzelne Lampen abweichend einstellen (${lamps.length})</span>
+        ${count ? `<span class="badge badge-info">${count} abweichend</span>` : ""}
+        <span style="margin-left:auto;">${open ? "▴" : "▾"}</span>
+      </button>
+      ${
+        open
+          ? lamps
+              .map(
+                (id) => `<div class="room-box" style="margin-top:8px;padding:10px 12px;">
+                  <label class="check-row" style="margin:0;"><input type="checkbox" data-bl-own="${escapeHtml(room.id)}|${escapeHtml(id)}" ${base.own[id] ? "checked" : ""} /> <b>${escapeHtml(nameOf(cat, id))}</b></label>
+                  ${base.own[id] ? `<div class="form-grid compact" style="margin-top:8px;">${renderLook(room.id, `own|${id}`, base.own[id])}</div>` : ""}
+                </div>`
+              )
+              .join("")
+          : ""
+      }
+    </div>`;
+}
+
+function renderConditions(room, cat, key, list, query) {
+  const rid = escapeHtml(room.id);
+  return `${list
+    .map((c, i) => {
+      const known = (cat.condition_entities || []).find((e) => e.entity_id === c.entity_id);
+      return `<div class="power-cond">
+        ${entry(known?.name || c.entity_id, c.entity_id, `data-bl-rm="${rid}|${key}|${i}"`)}
+        <label class="field">Zustand${known ? ` (gerade: ${escapeHtml(known.state)})` : ""}
+          <input type="text" list="iq-bl-states" value="${escapeHtml(c.state)}" data-bl-cond="${rid}|${key}|${i}" title="Mehrere mit Komma, z. B. armed_night, armed_away" />
+        </label>
+      </div>`;
+    })
+    .join("")}
+    ${picker(`${room.id}|${key}`, basePickerOptions(key, room, { [key]: list }, cat, query), "Bedingung", query)}`;
+}
+
+/** The card „Grundlicht“ in a room's mode rules. */
+export function renderBaseLight(room, rs, defaults, cat, openSubPanels = null, { sun = null, queries = {} } = {}) {
+  const lamps = targetLights(room);
+  if (!lamps.length) return "";
+  const rid = escapeHtml(room.id);
+  const base = baseLight(rs);
+  const relay = roomOnlyRelays(room, cat);
+  const active = activeBaseLight(defaults, rs);
+  const query = (key) => queries[`${room.id}|${key}`] || "";
+  const [cls, text] = !base.enabled
+    ? ["badge-lock", "Aus"]
+    : active
+      ? ["badge-open", choiceSummary(base.light, cat, relay)]
+      : ["badge-lock", "Inaktiv"];
+  const head = `<div class="sub-card-title">
+      <ha-icon icon="mdi:weather-night" style="--mdc-icon-size:17px;"></ha-icon>
+      Grundlicht
+      <span class="badge ${cls}"${active ? ` data-bl-summary="${rid}"` : ""}>${escapeHtml(text)}</span>
+    </div>
+    <label class="check-row"><input type="checkbox" data-bl="${rid}|enabled" ${base.enabled ? "checked" : ""} /> Grundlicht nutzen: schwaches Licht statt ganz aus</label>`;
+  if (!base.enabled) return `<div class="sub-card" data-base-card="${rid}">${head}</div>`;
+
+  const hasMotion = (room.motion_sensors || []).length > 0;
+  const today = todayText(base, sun);
+  const chosen = lamps.filter((id) => !base.lights.length || base.lights.includes(id));
+  const dimmable = chosen.filter((id) => !isRelayTarget(cat, id));
+  const ownMotion = hasMotion && !relay && base.motion.mode !== "rule";
+  const extras = base.conditions.length + base.pause_conditions.length + base.wake_sensors.length + (ownMotion ? 1 : 0) + (base.stay_off ? 1 : 0);
+  const key = `base:${room.id}`;
+  const open = isSubPanelOpen(openSubPanels, key, extras > 0);
+  const modes = relay ? [["light", "Einschalten"]] : [["light", "Helligkeit und Farbe"], ["scene", "Szene"]];
+  const test = (part, label) => `<button type="button" class="btn btn-sm" data-bl-test="${rid}|${part}"><ha-icon icon="mdi:play"></ha-icon> ${label}</button>`;
+  return `<div class="sub-card" data-base-card="${rid}">
+      ${head}
+      <div class="item-meta" style="margin-top:4px;">Für IQLight zählt es als aus: Bewegung und Lichtschalter machen das Licht an wie immer, danach kommt das Grundlicht zurück. Nur der Lichtschalter schaltet ganz aus.</div>
+      ${active ? "" : `<div class="warn-hint" style="margin-top:8px;">Dieser Modus setzt beim Start schon ein eigenes Licht in diesem Raum. Deshalb bleibt das Grundlicht hier aus.</div>`}
+      <h4>Licht</h4>
+      ${renderChoice(room, cat, "light", base.light, modes, "Grundlicht", { relay, query: query("light") })}
+      ${
+        base.light.mode === "scene" || lamps.length < 2
+          ? ""
+          : `<div class="chips" style="margin-top:8px;" role="group" aria-label="Leuchten für das Grundlicht">
+              <button type="button" class="target-choice" data-bl-lamp="${rid}|" aria-pressed="${!base.lights.length}"><ha-icon icon="mdi:lightbulb-group-outline"></ha-icon> Alle im Raum</button>
+              ${lamps
+                .map(
+                  (eid) => `<button type="button" class="target-choice" data-bl-lamp="${rid}|${escapeHtml(eid)}" aria-pressed="${base.lights.includes(eid)}" title="${escapeHtml(eid)}">
+                    <ha-icon icon="mdi:check"></ha-icon><ha-icon icon="mdi:plus"></ha-icon> ${escapeHtml(nameOf(cat, eid))}
+                  </button>`
+                )
+                .join("")}
+            </div>
+            ${dimmable.length > 1 ? renderOwnLooks(room, cat, base, dimmable, openSubPanels) : ""}`
+      }
+      <h4>Zeit</h4>
+      <label class="check-row"><input type="checkbox" data-bl="${rid}|always" ${base.always ? "checked" : ""} /> Immer, auch am Tag</label>
+      ${
+        base.always
+          ? ""
+          : `<div class="form-grid compact" style="margin-top:6px;">
+              ${renderDayPoint(rid, "start", "Von", base.start)}
+              ${renderDayPoint(rid, "end", "Bis", base.end)}
+            </div>
+            <div class="item-meta" style="margin-top:4px;" data-bl-today="${rid}">${escapeHtml(today)}</div>`
+      }
+      <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:10px;">
+        ${test("light", "Grundlicht testen")}
+        ${ownMotion ? test("motion", "Licht bei Bewegung testen") : ""}
+      </div>
+      <div style="margin-top:10px;">
+        <button type="button" class="subpanel-toggle" data-subpanel="${escapeHtml(key)}" data-default-open="${extras ? "1" : "0"}">
+          <span>Erweitert: Bedingungen und Ausnahmen</span>
+          ${extras ? `<span class="badge badge-info">${extras}</span>` : ""}
+          <span style="margin-left:auto;">${open ? "▴" : "▾"}</span>
+        </button>
+        ${open ? renderExtras(room, cat, base, { relay, hasMotion, modes, query }) : ""}
+      </div>
+    </div>`;
+}
+
+function renderExtras(room, cat, base, { relay, hasMotion, modes, query }) {
+  const rid = escapeHtml(room.id);
+  return `<datalist id="iq-bl-states">${CONDITION_STATES.map(([k, label]) => `<option value="${k}">${label}</option>`).join("")}</datalist>
+    <h4>Nur an, wenn</h4>
+    <div class="item-meta">Zum Beispiel nur, wenn jemand zu Hause ist. Es müssen alle Bedingungen zutreffen, sonst geht das Grundlicht aus.</div>
+    ${renderConditions(room, cat, "conditions", base.conditions, query("conditions"))}
+    <h4>Pause, solange</h4>
+    <div class="item-meta">Zum Beispiel während eines Partylichts. IQLight lässt die Lampen dann so, wie sie sind, und schaltet das Grundlicht danach wieder ein. Es reicht eine Bedingung.</div>
+    ${renderConditions(room, cat, "pause_conditions", base.pause_conditions, query("pause_conditions"))}
+    ${
+      hasMotion && !relay
+        ? `<h4>Bei Bewegung</h4>
+          ${renderChoice(room, cat, "motion", base.motion, [["rule", "Wie bei „Bewegungsmelder“ eingestellt"], ...modes], "Licht bei Bewegung", { relay, query: query("motion") })}`
+        : ""
+    }
+    <h4>Nach dem Ausschalten am Lichtschalter</h4>
+    <div class="item-meta">Das Grundlicht kommt zurück, sobald das nächste Mal Licht an war, zum Beispiel durch Bewegung.</div>
+    ${base.always ? "" : `<label class="check-row" style="margin-top:6px;"><input type="checkbox" data-bl="${rid}|stay_off" ${base.stay_off ? "checked" : ""} /> Erst am nächsten Abend wieder einschalten</label>`}
+    <div class="item-meta" style="margin-top:8px;">Bewegung an diesen Meldern holt es sofort zurück, zum Beispiel morgens an der Treppe:</div>
+    <div class="device-list" style="margin-top:8px;">${base.wake_sensors
+      .map((id) => entry(nameOf(cat, id), id, `data-bl-rm="${rid}|wake_sensors|${escapeHtml(id)}"`))
+      .join("")}</div>
+    ${picker(`${room.id}|wake_sensors`, basePickerOptions("wake_sensors", room, base, cat, query("wake_sensors")), "Melder", query("wake_sensors"))}`;
+}
+
+/** Write one form field into the base light. */
+export function setBaseField(base, path, el) {
+  const [part, ...rest] = path;
+  if (["enabled", "always", "stay_off"].includes(part)) {
+    base[part] = el.checked;
+    return;
+  }
+  const field = rest.pop();
+  const target = part === "own" ? base.own[rest[0]] : base[part];
+  if (!target) return;
+  if (field === "color") {
+    // Weißton and Farbe exclude each other.
+    target.kelvin = el.value === "kelvin" ? (target.kelvin ?? EMPTY_BASE_LIGHT.light.kelvin) : null;
+    target.rgb = el.value === "rgb" ? (target.rgb ?? [255, 160, 60]) : null;
+  } else if (field === "rgb") target.rgb = hexToRgb(el.value);
+  else if (field === "kelvin") target.kelvin = Number(el.value);
+  else if (field === "brightness_pct") {
+    target.brightness_pct = Math.max(1, Math.min(100, Math.round(Number(el.value)) || 1));
+  } else if (field === "offset_minutes") {
+    target.offset_minutes = Math.max(-720, Math.min(720, Math.round(Number(el.value)) || 0));
+  } else if (field === "time") target.time = el.value || EMPTY_BASE_LIGHT[part].time;
+  else target[field] = el.value;
+}
+
+export function bindBaseLight(root, panel, { settingsFor, markDirty }) {
+  const edit = (rid, change) => {
+    const rs = settingsFor(rid);
+    const base = baseLight(rs);
+    change(base);
+    rs.base_light = base;
+    markDirty();
+  };
+  const on = (attr, event, handler) =>
+    root.querySelectorAll(`[${attr}]`).forEach((el) =>
+      el.addEventListener(event, () => handler(el, el.getAttribute(attr).split("|")))
+    );
+  const byKey = (attr, key) => root.querySelector(`[${attr}="${CSS.escape(key)}"]`);
+
+  // Typed values count at once and draw nothing anew: the next click may be "Speichern",
+  // and it would get lost if leaving the field replaced the button.
+  const refreshTexts = (rid) => {
+    const base = baseLight(settingsFor(rid));
+    const room = (panel._state?.rooms || []).find((x) => x.id === rid);
+    const summary = byKey("data-bl-summary", rid);
+    const cat = panel._catalog || {};
+    if (summary && room) summary.textContent = choiceSummary(base.light, cat, roomOnlyRelays(room, cat));
+    const today = byKey("data-bl-today", rid);
+    if (today) today.textContent = todayText(base, panel._state?.daylight_status);
+  };
+
+  root.querySelectorAll("[data-bl]").forEach((el) => {
+    const [rid, ...path] = el.dataset.bl.split("|");
+    const typed = ["number", "time", "color"].includes(el.type);
+    const apply = () => edit(rid, (base) => setBaseField(base, path, el));
+    if (typed) {
+      el.addEventListener("input", () => {
+        if (el.value === "" || el.value === "-") return;
+        apply();
+        refreshTexts(rid);
+      });
+    }
+    el.addEventListener("change", () => {
+      apply();
+      if (!typed) {
+        panel._render();
+        return;
+      }
+      // Show what counts, e.g. 100 after typing 500.
+      if (el.type === "number") {
+        const base = baseLight(settingsFor(rid));
+        const field = path.at(-1);
+        el.value = (path[0] === "own" ? base.own[path[1]] : base[path[0]])[field];
+      }
+      refreshTexts(rid);
+    });
+  });
+  on("data-bl-cond", "input", (el, [rid, key, index]) => {
+    edit(rid, (base) => {
+      base[key][Number(index)].state = el.value.trim() || "on";
+    });
+  });
+  on("data-bl-lamp", "click", (_el, [rid, eid]) => {
+    edit(rid, (base) => {
+      if (!eid) base.lights = [];
+      else if (base.lights.includes(eid)) base.lights = base.lights.filter((x) => x !== eid);
+      else base.lights.push(eid);
+    });
+    panel._render();
+  });
+  on("data-bl-own", "change", (el, [rid, eid]) => {
+    edit(rid, (base) => {
+      if (el.checked) {
+        const { brightness_pct, kelvin, rgb } = base.light;
+        base.own[eid] = { ...EMPTY_BASE_LIGHT.light, brightness_pct, kelvin, rgb };
+      } else delete base.own[eid];
+    });
+    panel._render();
+  });
+  on("data-bl-rm", "click", (_el, [rid, key, id]) => {
+    edit(rid, (base) => {
+      if (key === "light" || key === "motion") base[key].scenes = base[key].scenes.filter((x) => x !== id);
+      else if (key === "wake_sensors") base[key] = base[key].filter((x) => x !== id);
+      else base[key].splice(Number(id), 1);
+    });
+    panel._render();
+  });
+  on("data-bl-search", "input", (el, [rid, kind]) => {
+    const key = `${rid}|${kind}`;
+    const room = (panel._state?.rooms || []).find((x) => x.id === rid);
+    panel._baseQuery = { ...(panel._baseQuery || {}), [key]: el.value };
+    byKey("data-bl-sel", key).innerHTML = basePickerOptions(
+      kind, room, baseLight(settingsFor(rid)), panel._catalog || {}, el.value
+    );
+    byKey("data-bl-add", key).disabled = true;
+  });
+  on("data-bl-sel", "change", (el, [rid, kind]) => {
+    byKey("data-bl-add", `${rid}|${kind}`).disabled = !el.value;
+  });
+  on("data-bl-add", "click", (_el, [rid, kind]) => {
+    const key = `${rid}|${kind}`;
+    const id = byKey("data-bl-sel", key)?.value;
+    if (!id) return;
+    panel._baseQuery = { ...(panel._baseQuery || {}), [key]: "" };
+    const state = id.startsWith("alarm_control_panel.") ? "armed_night" : id.startsWith("person.") ? "home" : "on";
+    edit(rid, (base) => {
+      if (kind === "light" || kind === "motion") base[kind].scenes.push(id);
+      else base[kind].push(kind === "wake_sensors" ? id : { entity_id: id, state });
+    });
+    panel._render();
+  });
+  on("data-bl-test", "click", async (_el, [rid, part]) => {
+    try {
+      const res = await panel._hass.callWS({
+        type: "iqlight/room/preview",
+        room_id: rid,
+        settings: settingsFor(rid),
+        base_part: part,
+      });
+      if (res.state) panel._state = res.state;
+      const failed = res.result?.errors?.length ? ` (${res.result.errors.length} Hinweise)` : "";
+      panel._showToast(`Test ausgeführt · ${res.result?.applied || 0} geschaltet${failed}`);
+    } catch (err) {
+      panel._showToast(`Test fehlgeschlagen: ${err?.message || err}`, true);
+    }
+  });
+}

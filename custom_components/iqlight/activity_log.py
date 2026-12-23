@@ -30,7 +30,8 @@ SAVE_DELAY_SECONDS = 30.0
 MAX_ENTRIES = 30000
 
 SOURCES = (
-    "motion", "switch", "window", "mode", "daylight", "power", "manual", "system", "external",
+    "motion", "switch", "window", "mode", "base", "daylight", "power", "manual", "system",
+    "external",
 )
 
 _current: ContextVar[Action | None] = ContextVar("iqlight_action", default=None)

@@ -11,11 +11,20 @@ from .const import DOMAIN, NORMAL_PROFILE_ID, STORAGE_VERSION
 from .models import Configuration, UndoSnapshot
 
 LOG_STORAGE_VERSION = 1
+BASE_STORAGE_VERSION = 1
 
 
 def make_log_store(hass: HomeAssistant, slot: int) -> Store[dict[str, Any]]:
     """One of the rotating day files of the activity log."""
     return Store(hass, LOG_STORAGE_VERSION, f"{DOMAIN}.log_{slot}", private=True)
+
+
+def make_base_store(hass: HomeAssistant) -> Store[dict[str, Any]]:
+    """Which rooms already had their Grundlicht switched on tonight.
+
+    Kept apart from the configuration: it changes in the middle of a mode switch.
+    """
+    return Store(hass, BASE_STORAGE_VERSION, f"{DOMAIN}.base_light", private=True)
 
 
 class IQLightStore:

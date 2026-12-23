@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import unittest
+from datetime import datetime
 from types import SimpleNamespace
 from typing import Any
 
@@ -15,6 +16,7 @@ models = load_submodule("models")
 room_models = load_submodule("room_models")
 combined = load_submodule("combined_lights")
 runtime_mod = load_submodule("runtime")
+base_light = load_submodule("base_light")
 
 LIGHT = "light.kueche"
 MOTION = "binary_sensor.kueche_bewegung"
@@ -77,7 +79,7 @@ def _mode(mode_id: str, **raw: Any) -> Any:
     return models.LightProfile.from_dict({"id": mode_id, "name": mode_id.title(), **raw})
 
 
-class RuntimeTests(unittest.IsolatedAsyncioTestCase):
+class RuntimeCase(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self) -> None:
         self.hass = FakeHass()
         for eid in (LIGHT, MOTION):
@@ -101,6 +103,8 @@ class RuntimeTests(unittest.IsolatedAsyncioTestCase):
         self.cfg.profiles[mode_id] = mode
         return mode
 
+
+class RuntimeTests(RuntimeCase):
     async def test_deleting_the_active_mode_hands_its_light_to_motion(self) -> None:
         self._add_mode(
             "party",
@@ -308,6 +312,88 @@ class RuntimeTests(unittest.IsolatedAsyncioTestCase):
             [c for c in self.hass.services.calls if c[0] == "scene"],
             [("scene", "turn_on", {"entity_id": "scene.kuhl"})],
         )
+
+
+class BaseLightRuntimeTests(RuntimeCase):
+    """Grundlicht with the real triggers: saving rules, minutes, conditions, undo, restart."""
+
+    async def asyncSetUp(self) -> None:
+        await super().asyncSetUp()
+        self.clock = datetime(2026, 12, 23, 20)
+        self._use_clock(self.rt)
+        self.hass.states.set("input_boolean.zuhause", "on")
+
+    def _use_clock(self, rt: Any) -> None:
+        rt.rooms.base.get_day = lambda: base_light.DayClock(self.clock, 8 * 60, 17 * 60)
+
+    async def _save_rules(self, **base: Any) -> None:
+        normal = self.cfg.profiles["normal"].to_dict()
+        rules = {"enabled": True, "light": {"brightness_pct": 20}, **base}
+        normal["rooms"] = {self.room.id: {"base_light": rules}}
+        await self.rt.save_profile(normal)
+        await self._settle()
+
+    async def _settle(self) -> None:
+        for _ in range(20):
+            await asyncio.sleep(0)
+
+    def _light(self) -> tuple[str, int | None]:
+        state = self.hass.states.get(LIGHT)
+        return state.state, state.attributes.get("brightness")
+
+    async def test_saving_the_rules_switches_it_on_at_once(self) -> None:
+        await self._save_rules()
+        self.assertEqual(self._light(), ("on", 51))
+        entries = self.rt.query_log(source="base")["entries"]
+        self.assertEqual(len(entries), 1)
+        self.assertIn("Grundlicht an → 20 %", str(entries[0]))
+        self.assertEqual(self.rt.snapshot()["room_status"][self.room.id]["base"]["state"], "on")
+
+    async def test_goes_off_with_the_minute_and_with_a_condition(self) -> None:
+        await self._save_rules(
+            conditions=[{"entity_id": "input_boolean.zuhause", "state": "on"}]
+        )
+        await self.hass.change("input_boolean.zuhause", "off")
+        self.assertEqual(self._light()[0], "off")
+        await self.hass.change("input_boolean.zuhause", "on")
+        self.assertEqual(self._light()[0], "on")
+        self.clock = datetime(2026, 12, 24, 8)
+        self.rt._on_minute(self.clock)
+        await self._settle()
+        self.assertEqual(self._light()[0], "off")
+
+    async def test_undo_brings_it_back(self) -> None:
+        await self._save_rules()
+        self._add_mode("ruhe", {"on_activate": "keep"})
+        await self.rt.activate_profile("ruhe")
+        self.assertEqual(self._light()[0], "off")
+        await self.rt.restore_previous()
+        self.assertEqual(self._light(), ("on", 51))
+        await self._settle()
+        status = self.rt.snapshot()["room_status"][self.room.id]
+        self.assertEqual(status["groups"][0]["source"], "base")
+
+    async def test_a_restart_does_not_switch_it_on_again(self) -> None:
+        await self._save_rules()
+        await self.rt.switch_all_lights(False)
+        await self.rt.stop()
+        again = runtime_mod.IQLightRuntime(self.hass, SimpleNamespace(entry_id="x"))
+        again.store._store.data = self.rt.store._store.data
+        again._base_store.data = self.rt._base_store.data
+        self.assertEqual(again._base_store.data, {self.room.id: "2026-12-23"})
+        self._use_clock(again)
+        await again.start()
+        await self._settle()
+        self.assertEqual(self._light()[0], "off")
+        await again.stop()
+
+    async def test_room_switch(self) -> None:
+        await self._save_rules()
+        await self.rt.set_enabled(False)
+        self.hass.states.set(LIGHT, "off")
+        await self.rt.set_room_enabled(self.room.id, True)
+        await self._settle()
+        self.assertEqual(self._light(), ("on", 51))
 
 
 if __name__ == "__main__":

@@ -495,6 +495,8 @@ def build_catalog(
             or (not device_class and _MOTION_NAME_RE.search(label_text))
         ):
             motion.append(entry)
+        elif dom == "input_boolean":
+            motion.append({**entry, "secondary": True})
         elif dom == "binary_sensor" and (
             device_class in WINDOW_CLASSES
             or (not device_class and _WINDOW_NAME_RE.search(label_text))

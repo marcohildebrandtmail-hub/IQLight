@@ -548,6 +548,8 @@ async def ws_resume_room(
         vol.Required("room_id"): str,
         vol.Required("settings"): dict,
         vol.Optional("transition", default=1.0): vol.Coerce(float),
+        # Test the Grundlicht or its motion light instead of the light at mode start.
+        vol.Optional("base_part"): vol.In(("light", "motion")),
     }
 )
 @websocket_api.require_admin
@@ -563,6 +565,7 @@ async def ws_preview_room(
             msg["room_id"],
             msg["settings"],
             transition=float(msg.get("transition", 1.0)),
+            base_part=msg.get("base_part"),
         )
         connection.send_result(msg["id"], {"result": res.to_dict(), "state": rt.snapshot()})
     except (ValueError, TypeError, HomeAssistantError) as err:
