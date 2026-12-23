@@ -1,5 +1,5 @@
-/* IQLight 0.36.0 · Grundlicht: weak light instead of "off", per room and mode */
-import { escapeHtml } from "./iqlight-utils.js?v=0.36.0";
+/* IQLight 0.37.0 · Grundlicht: weak light instead of "off", per room and mode */
+import { escapeHtml } from "./iqlight-utils.js?v=0.37.0";
 import {
   CONDITION_STATES,
   automationOptionsHtml,
@@ -12,11 +12,12 @@ import {
   nameOf,
   options,
   renderKelvinSlider,
+  renderSegToggle,
   rgbToHex,
   roomOnlyRelays,
   slotOptionsScenes,
   targetLights,
-} from "./iqlight-rooms.js?v=0.36.0";
+} from "./iqlight-rooms.js?v=0.37.0";
 
 export const EMPTY_BASE_LIGHT = {
   enabled: false,
@@ -55,17 +56,50 @@ export function baseLight(rs) {
   return JSON.parse(JSON.stringify(base));
 }
 
-/** The base light if it works in this room; a light the mode itself sets goes first. */
-export function activeBaseLight(defaults, rs) {
-  if (!rs?.base_light?.enabled) return null;
-  if (["light", "scene", "items"].includes(effectiveActivate(defaults, rs).action)) return null;
-  return baseLight(rs);
+/** Does the room follow the mode's global Grundlicht? */
+export function usesGlobalBase(rs) {
+  return typeof rs?.use_global_base_light === "boolean" ? rs.use_global_base_light : !rs?.base_light?.enabled;
 }
 
-/** What motion switches on instead of the normal motion rule, or null. */
+/** The mode's global Grundlicht or the room's own one. `profile`: the mode. */
+export function effectiveBaseLight(profile, rs) {
+  return baseLight(usesGlobalBase(rs) ? profile : rs);
+}
+
+const modeSetsLight = (defaults, rs) =>
+  ["light", "scene", "items"].includes(effectiveActivate(defaults, rs).action);
+
+/** The base light if it works in this room; a light the mode itself sets goes first.
+ *  The global one never switches relays, they would be fully on. */
+export function activeBaseLight(profile, rs, relay = false) {
+  const base = effectiveBaseLight(profile, rs);
+  if (!base.enabled || (relay && usesGlobalBase(rs)) || modeSetsLight(profile?.room_defaults, rs)) return null;
+  return base;
+}
+
+/** What motion switches on instead of the normal motion rule, or null. Rooms only. */
 export function baseMotionLight(defaults, rs) {
-  const base = activeBaseLight(defaults, rs);
-  return base && base.motion.mode !== "rule" ? base.motion : null;
+  if (usesGlobalBase(rs) || !rs?.base_light?.enabled || modeSetsLight(defaults, rs)) return null;
+  const { motion } = baseLight(rs);
+  return motion.mode === "rule" ? null : motion;
+}
+
+/** Rooms with a Grundlicht of their own, they do not follow the global one. */
+export function roomsWithOwnBase(profile, rooms) {
+  return (rooms || []).filter((room) => {
+    const rs = (profile?.rooms || {})[room.id];
+    return rs && !room.automation_room && !usesGlobalBase(rs);
+  });
+}
+
+/** One line, e.g. "1 %, Warmweiß 2200 K · Sonnenuntergang bis Sonnenaufgang"; "Aus" if unused. */
+export function baseSummary(base, cat) {
+  if (!base.enabled) return "Aus";
+  const time = base.always ? "immer" : `${dayPointText(base.start)} bis ${dayPointText(base.end)}`;
+  const count = base.conditions.length + base.pause_conditions.length;
+  return [choiceSummary(base.light, cat), time, count ? `${count} ${count === 1 ? "Bedingung" : "Bedingungen"}` : ""]
+    .filter(Boolean)
+    .join(" · ");
 }
 
 /** "20 %, Warmweiß 2700 K" or the names of the scenes. */
@@ -231,8 +265,8 @@ function renderOwnLooks(room, cat, base, lamps, openSubPanels) {
     </div>`;
 }
 
-function renderConditions(room, cat, key, list, query) {
-  const rid = escapeHtml(room.id);
+function renderConditions(scope, cat, key, list, query) {
+  const rid = escapeHtml(scope);
   return `${list
     .map((c, i) => {
       const known = (cat.condition_entities || []).find((e) => e.entity_id === c.entity_id);
@@ -244,45 +278,126 @@ function renderConditions(room, cat, key, list, query) {
       </div>`;
     })
     .join("")}
-    ${picker(`${room.id}|${key}`, basePickerOptions(key, room, { [key]: list }, cat, query), "Bedingung", query)}`;
+    ${picker(`${scope}|${key}`, basePickerOptions(key, null, { [key]: list }, cat, query), "Bedingung", query)}`;
 }
 
-/** The card „Grundlicht“ in a room's mode rules. */
-export function renderBaseLight(room, rs, defaults, cat, openSubPanels = null, { sun = null, queries = {} } = {}) {
+const EXPLAIN = `<div class="item-meta" style="margin-top:4px;">Für IQLight zählt es als aus: Bewegung und Lichtschalter machen das Licht an wie immer, danach kommt das Grundlicht zurück. Nur der Lichtschalter schaltet ganz aus.</div>`;
+
+const cardTitle = (label, badge, right = "") => `<div class="sub-card-title">
+      <ha-icon icon="mdi:weather-night" style="--mdc-icon-size:17px;"></ha-icon>
+      ${label}
+      ${badge}
+      ${right ? `<span style="margin-left:auto;">${right}</span>` : ""}
+    </div>`;
+
+const enableRow = (scope, on) =>
+  `<label class="check-row"><input type="checkbox" data-bl="${scope}|enabled" ${on ? "checked" : ""} /> Grundlicht nutzen: schwaches Licht statt ganz aus</label>`;
+
+const testButton = (rid, part, label) =>
+  `<button type="button" class="btn btn-sm" data-bl-test="${rid}|${part}"><ha-icon icon="mdi:play"></ha-icon> ${label}</button>`;
+
+/** „Zeit“ of a room or of the global default (`scope`). */
+function renderTimes(scope, base, sun) {
+  return `<h4>Zeit</h4>
+      <label class="check-row"><input type="checkbox" data-bl="${scope}|always" ${base.always ? "checked" : ""} /> Immer, auch am Tag</label>
+      ${
+        base.always
+          ? ""
+          : `<div class="form-grid compact" style="margin-top:6px;">
+              ${renderDayPoint(scope, "start", "Von", base.start)}
+              ${renderDayPoint(scope, "end", "Bis", base.end)}
+            </div>
+            <div class="item-meta" style="margin-top:4px;" data-bl-today="${scope}">${escapeHtml(todayText(base, sun))}</div>`
+      }`;
+}
+
+/** The folded part „Erweitert“; `room` is null for the global default. */
+function renderMore(scope, room, cat, base, openSubPanels, ctx) {
+  const count =
+    base.conditions.length + base.pause_conditions.length + base.wake_sensors.length +
+    (ctx.ownMotion ? 1 : 0) + (base.stay_off ? 1 : 0);
+  const key = `base:${scope}`;
+  const open = isSubPanelOpen(openSubPanels, key, count > 0);
+  return `<div style="margin-top:10px;">
+      <button type="button" class="subpanel-toggle" data-subpanel="${escapeHtml(key)}" data-default-open="${count ? "1" : "0"}">
+        <span>Erweitert: Bedingungen und Ausnahmen</span>
+        ${count ? `<span class="badge badge-info">${count}</span>` : ""}
+        <span style="margin-left:auto;">${open ? "▴" : "▾"}</span>
+      </button>
+      ${open ? renderExtras(scope, room, cat, base, ctx) : ""}
+    </div>`;
+}
+
+function renderExtras(scope, room, cat, base, { relay = false, hasMotion = false, modes = [], query }) {
+  const sid = escapeHtml(scope);
+  return `<datalist id="iq-bl-states">${CONDITION_STATES.map(([k, label]) => `<option value="${k}">${label}</option>`).join("")}</datalist>
+    <h4>Nur an, wenn</h4>
+    <div class="item-meta">Zum Beispiel nur, wenn jemand zu Hause ist. Es müssen alle Bedingungen zutreffen, sonst geht das Grundlicht aus.</div>
+    ${renderConditions(scope, cat, "conditions", base.conditions, query("conditions"))}
+    <h4>Pause, solange</h4>
+    <div class="item-meta">Zum Beispiel während eines Partylichts. IQLight lässt die Lampen dann so, wie sie sind, und schaltet das Grundlicht danach wieder ein. Es reicht eine Bedingung.</div>
+    ${renderConditions(scope, cat, "pause_conditions", base.pause_conditions, query("pause_conditions"))}
+    ${
+      hasMotion && !relay
+        ? `<h4>Bei Bewegung</h4>
+          ${renderChoice(room, cat, "motion", base.motion, [["rule", "Wie bei „Bewegungsmelder“ eingestellt"], ...modes], "Licht bei Bewegung", { relay, query: query("motion") })}`
+        : ""
+    }
+    <h4>Nach dem Ausschalten am Lichtschalter</h4>
+    <div class="item-meta">Das Grundlicht kommt zurück, sobald das nächste Mal Licht an war, zum Beispiel durch Bewegung.</div>
+    ${base.always ? "" : `<label class="check-row" style="margin-top:6px;"><input type="checkbox" data-bl="${sid}|stay_off" ${base.stay_off ? "checked" : ""} /> Erst am nächsten Abend wieder einschalten</label>`}
+    ${
+      room
+        ? `<div class="item-meta" style="margin-top:8px;">Bewegung an diesen Meldern holt es sofort zurück, zum Beispiel morgens an der Treppe:</div>
+          <div class="device-list" style="margin-top:8px;">${base.wake_sensors
+            .map((id) => entry(nameOf(cat, id), id, `data-bl-rm="${sid}|wake_sensors|${escapeHtml(id)}"`))
+            .join("")}</div>
+          ${picker(`${scope}|wake_sensors`, basePickerOptions("wake_sensors", room, base, cat, query("wake_sensors")), "Melder", query("wake_sensors"))}`
+        : ""
+    }`;
+}
+
+/** The card „Grundlicht“ in a room's mode rules: follow the mode ("Global") or "Eigene". */
+export function renderBaseLight(room, rs, profile, cat, openSubPanels = null, { sun = null, queries = {} } = {}) {
   const lamps = targetLights(room);
   if (!lamps.length) return "";
   const rid = escapeHtml(room.id);
-  const base = baseLight(rs);
+  const base = effectiveBaseLight(profile, rs);
   const relay = roomOnlyRelays(room, cat);
-  const active = activeBaseLight(defaults, rs);
-  const query = (key) => queries[`${room.id}|${key}`] || "";
+  const global = usesGlobalBase(rs);
+  const active = activeBaseLight(profile, rs, relay);
   const [cls, text] = !base.enabled
     ? ["badge-lock", "Aus"]
     : active
       ? ["badge-open", choiceSummary(base.light, cat, relay)]
       : ["badge-lock", "Inaktiv"];
-  const head = `<div class="sub-card-title">
-      <ha-icon icon="mdi:weather-night" style="--mdc-icon-size:17px;"></ha-icon>
-      Grundlicht
-      <span class="badge ${cls}"${active ? ` data-bl-summary="${rid}"` : ""}>${escapeHtml(text)}</span>
-    </div>
-    <label class="check-row"><input type="checkbox" data-bl="${rid}|enabled" ${base.enabled ? "checked" : ""} /> Grundlicht nutzen: schwaches Licht statt ganz aus</label>`;
+  const badge = `<span class="badge ${cls}"${active && !global ? ` data-bl-summary="${rid}"` : ""}>${escapeHtml(text)}</span>`;
+  const title = cardTitle("Grundlicht", badge, renderSegToggle(room.id, "use_global_base_light", global));
+  const blocked =
+    base.enabled && modeSetsLight(profile?.room_defaults, rs)
+      ? `<div class="warn-hint" style="margin-top:8px;">Dieser Modus setzt beim Start schon ein eigenes Licht in diesem Raum. Deshalb bleibt das Grundlicht hier aus.</div>`
+      : "";
+  if (global) {
+    return `<div class="sub-card" data-base-card="${rid}">
+      ${title}
+      <div class="global-hint"><span><b>Global</b> („${escapeHtml(profile?.name || "")}“): ${escapeHtml(baseSummary(base, cat))}</span></div>
+      ${base.enabled && relay ? `<div class="item-meta" style="margin-top:6px;">Die globale Vorgabe gilt nur für dimmbare Lampen. Relais bleiben aus, unter „Eigene“ kannst du sie einschalten lassen.</div>` : blocked}
+      ${active ? `<div style="margin-top:8px;">${testButton(rid, "light", "Grundlicht testen")}</div>` : ""}
+    </div>`;
+  }
+  const head = `${title}${enableRow(rid, base.enabled)}`;
   if (!base.enabled) return `<div class="sub-card" data-base-card="${rid}">${head}</div>`;
 
+  const query = (key) => queries[`${room.id}|${key}`] || "";
   const hasMotion = (room.motion_sensors || []).length > 0;
-  const today = todayText(base, sun);
   const chosen = lamps.filter((id) => !base.lights.length || base.lights.includes(id));
   const dimmable = chosen.filter((id) => !isRelayTarget(cat, id));
   const ownMotion = hasMotion && !relay && base.motion.mode !== "rule";
-  const extras = base.conditions.length + base.pause_conditions.length + base.wake_sensors.length + (ownMotion ? 1 : 0) + (base.stay_off ? 1 : 0);
-  const key = `base:${room.id}`;
-  const open = isSubPanelOpen(openSubPanels, key, extras > 0);
   const modes = relay ? [["light", "Einschalten"]] : [["light", "Helligkeit und Farbe"], ["scene", "Szene"]];
-  const test = (part, label) => `<button type="button" class="btn btn-sm" data-bl-test="${rid}|${part}"><ha-icon icon="mdi:play"></ha-icon> ${label}</button>`;
   return `<div class="sub-card" data-base-card="${rid}">
       ${head}
-      <div class="item-meta" style="margin-top:4px;">Für IQLight zählt es als aus: Bewegung und Lichtschalter machen das Licht an wie immer, danach kommt das Grundlicht zurück. Nur der Lichtschalter schaltet ganz aus.</div>
-      ${active ? "" : `<div class="warn-hint" style="margin-top:8px;">Dieser Modus setzt beim Start schon ein eigenes Licht in diesem Raum. Deshalb bleibt das Grundlicht hier aus.</div>`}
+      ${EXPLAIN}
+      ${blocked}
       <h4>Licht</h4>
       ${renderChoice(room, cat, "light", base.light, modes, "Grundlicht", { relay, query: query("light") })}
       ${
@@ -300,55 +415,42 @@ export function renderBaseLight(room, rs, defaults, cat, openSubPanels = null, {
             </div>
             ${dimmable.length > 1 ? renderOwnLooks(room, cat, base, dimmable, openSubPanels) : ""}`
       }
-      <h4>Zeit</h4>
-      <label class="check-row"><input type="checkbox" data-bl="${rid}|always" ${base.always ? "checked" : ""} /> Immer, auch am Tag</label>
-      ${
-        base.always
-          ? ""
-          : `<div class="form-grid compact" style="margin-top:6px;">
-              ${renderDayPoint(rid, "start", "Von", base.start)}
-              ${renderDayPoint(rid, "end", "Bis", base.end)}
-            </div>
-            <div class="item-meta" style="margin-top:4px;" data-bl-today="${rid}">${escapeHtml(today)}</div>`
-      }
+      ${renderTimes(rid, base, sun)}
       <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:10px;">
-        ${test("light", "Grundlicht testen")}
-        ${ownMotion ? test("motion", "Licht bei Bewegung testen") : ""}
+        ${testButton(rid, "light", "Grundlicht testen")}
+        ${ownMotion ? testButton(rid, "motion", "Licht bei Bewegung testen") : ""}
       </div>
-      <div style="margin-top:10px;">
-        <button type="button" class="subpanel-toggle" data-subpanel="${escapeHtml(key)}" data-default-open="${extras ? "1" : "0"}">
-          <span>Erweitert: Bedingungen und Ausnahmen</span>
-          ${extras ? `<span class="badge badge-info">${extras}</span>` : ""}
-          <span style="margin-left:auto;">${open ? "▴" : "▾"}</span>
-        </button>
-        ${open ? renderExtras(room, cat, base, { relay, hasMotion, modes, query }) : ""}
-      </div>
+      ${renderMore(room.id, room, cat, base, openSubPanels, { relay, hasMotion, ownMotion, modes, query })}
     </div>`;
 }
 
-function renderExtras(room, cat, base, { relay, hasMotion, modes, query }) {
-  const rid = escapeHtml(room.id);
-  return `<datalist id="iq-bl-states">${CONDITION_STATES.map(([k, label]) => `<option value="${k}">${label}</option>`).join("")}</datalist>
-    <h4>Nur an, wenn</h4>
-    <div class="item-meta">Zum Beispiel nur, wenn jemand zu Hause ist. Es müssen alle Bedingungen zutreffen, sonst geht das Grundlicht aus.</div>
-    ${renderConditions(room, cat, "conditions", base.conditions, query("conditions"))}
-    <h4>Pause, solange</h4>
-    <div class="item-meta">Zum Beispiel während eines Partylichts. IQLight lässt die Lampen dann so, wie sie sind, und schaltet das Grundlicht danach wieder ein. Es reicht eine Bedingung.</div>
-    ${renderConditions(room, cat, "pause_conditions", base.pause_conditions, query("pause_conditions"))}
-    ${
-      hasMotion && !relay
-        ? `<h4>Bei Bewegung</h4>
-          ${renderChoice(room, cat, "motion", base.motion, [["rule", "Wie bei „Bewegungsmelder“ eingestellt"], ...modes], "Licht bei Bewegung", { relay, query: query("motion") })}`
-        : ""
-    }
-    <h4>Nach dem Ausschalten am Lichtschalter</h4>
-    <div class="item-meta">Das Grundlicht kommt zurück, sobald das nächste Mal Licht an war, zum Beispiel durch Bewegung.</div>
-    ${base.always ? "" : `<label class="check-row" style="margin-top:6px;"><input type="checkbox" data-bl="${rid}|stay_off" ${base.stay_off ? "checked" : ""} /> Erst am nächsten Abend wieder einschalten</label>`}
-    <div class="item-meta" style="margin-top:8px;">Bewegung an diesen Meldern holt es sofort zurück, zum Beispiel morgens an der Treppe:</div>
-    <div class="device-list" style="margin-top:8px;">${base.wake_sensors
-      .map((id) => entry(nameOf(cat, id), id, `data-bl-rm="${rid}|wake_sensors|${escapeHtml(id)}"`))
-      .join("")}</div>
-    ${picker(`${room.id}|wake_sensors`, basePickerOptions("wake_sensors", room, base, cat, query("wake_sensors")), "Melder", query("wake_sensors"))}`;
+/** The card „Grundlicht“ in the Globale Vorgaben of a mode. */
+export function renderGlobalBaseLight(profile, rooms, cat, openSubPanels = null, { sun = null, queries = {} } = {}) {
+  const base = baseLight(profile);
+  const badge = base.enabled
+    ? `<span class="badge badge-open" data-bl-summary="default">${escapeHtml(choiceSummary(base.light, cat))}</span>`
+    : `<span class="badge badge-lock">Aus</span>`;
+  const own = roomsWithOwnBase(profile, rooms);
+  const query = (key) => queries[`default|${key}`] || "";
+  return `<div class="sub-card" data-base-card="default">
+      ${cardTitle("Grundlicht (Global)", badge)}
+      ${enableRow("default", base.enabled)}
+      ${
+        base.enabled
+          ? `${EXPLAIN}
+            <div class="item-meta" style="margin-top:4px;">Gilt für alle dimmbaren Lampen in den Räumen auf „Global“. Relais bleiben aus.</div>
+            <h4>Licht</h4>
+            <div class="form-grid compact">${renderLook("default", "light", base.light)}</div>
+            ${renderTimes("default", base, sun)}
+            ${renderMore("default", null, cat, base, openSubPanels, { query })}`
+          : ""
+      }
+      ${
+        own.length
+          ? `<div class="item-meta" style="margin-top:6px;">Eigene Einstellung, folgt dieser Vorgabe nicht: ${own.map((r) => escapeHtml(r.name)).join(", ")}</div>`
+          : ""
+      }
+    </div>`;
 }
 
 /** Write one form field into the base light. */
@@ -375,7 +477,22 @@ export function setBaseField(base, path, el) {
   else target[field] = el.value;
 }
 
-export function bindBaseLight(root, panel, { settingsFor, markDirty }) {
+/** What „Eigene“ starts with: the room's stored values, the first time the global ones. */
+export function ownBaseLight(profile, rs, room, cat) {
+  const own = baseLight(rs);
+  if (JSON.stringify(own) !== JSON.stringify(baseLight(null))) return own;
+  const base = baseLight(profile);
+  // Relays do not follow the global one, so they must not come on just by choosing „Eigene“.
+  const lamps = targetLights(room || {});
+  const dimmable = lamps.filter((id) => !isRelayTarget(cat || {}, id));
+  if (!dimmable.length) base.enabled = false;
+  else if (dimmable.length < lamps.length) base.lights = dimmable;
+  return base;
+}
+
+/** Bind the cards in `root`. `settingsFor(scope)` returns the object that holds `base_light`:
+ *  a room's settings, or for the scope "default" the mode itself. */
+export function bindBaseLight(root, panel, { settingsFor, markDirty, profile = null }) {
   const edit = (rid, change) => {
     const rs = settingsFor(rid);
     const base = baseLight(rs);
@@ -396,7 +513,9 @@ export function bindBaseLight(root, panel, { settingsFor, markDirty }) {
     const room = (panel._state?.rooms || []).find((x) => x.id === rid);
     const summary = byKey("data-bl-summary", rid);
     const cat = panel._catalog || {};
-    if (summary && room) summary.textContent = choiceSummary(base.light, cat, roomOnlyRelays(room, cat));
+    if (summary) {
+      summary.textContent = choiceSummary(base.light, cat, Boolean(room) && roomOnlyRelays(room, cat));
+    }
     const today = byKey("data-bl-today", rid);
     if (today) today.textContent = todayText(base, panel._state?.daylight_status);
   };
@@ -482,11 +601,18 @@ export function bindBaseLight(root, panel, { settingsFor, markDirty }) {
     panel._render();
   });
   on("data-bl-test", "click", async (_el, [rid, part]) => {
+    const settings = { ...settingsFor(rid) };
+    if (usesGlobalBase(settings)) {
+      const room = (panel._state?.rooms || []).find((x) => x.id === rid);
+      const lights = targetLights(room || {}).filter((id) => !isRelayTarget(panel._catalog || {}, id));
+      settings.use_global_base_light = false;
+      settings.base_light = { ...baseLight(profile), lights };
+    }
     try {
       const res = await panel._hass.callWS({
         type: "iqlight/room/preview",
         room_id: rid,
-        settings: settingsFor(rid),
+        settings,
         base_part: part,
       });
       if (res.state) panel._state = res.state;

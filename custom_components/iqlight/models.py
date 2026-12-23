@@ -16,7 +16,13 @@ from .const import (
     SUPPORTED_ITEM_DOMAINS,
 )
 from .daylight import DaylightPlan
-from .room_models import ACTIVATE_LIGHT_FIELDS, ModeRoomSettings, Room, RoomBehavior
+from .room_models import (
+    ACTIVATE_LIGHT_FIELDS,
+    BaseLight,
+    ModeRoomSettings,
+    Room,
+    RoomBehavior,
+)
 
 _ID_RE = re.compile(r"[^a-z0-9_]+")
 _COLOR_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
@@ -211,6 +217,8 @@ class LightProfile:
     auto_reset_state: str = "on"
     sort_order: int = 100
     room_defaults: RoomBehavior = field(default_factory=RoomBehavior)
+    # Grundlicht of every room on "Global".
+    base_light: BaseLight = field(default_factory=lambda: BaseLight(dim_only=True))
     rooms: dict[str, ModeRoomSettings] = field(default_factory=dict)
     updated_at: float = field(default_factory=time.time)
 
@@ -233,6 +241,8 @@ class LightProfile:
                     settings.behavior, **{key: getattr(d, key) for key in ACTIVATE_LIGHT_FIELDS}
                 ),
             )
+        if settings.use_global_base_light:
+            settings = replace(settings, base_light=self.base_light)
         return settings
 
     def room_behavior(self, room_id: str, relay: bool = False) -> RoomBehavior:
@@ -324,6 +334,7 @@ class LightProfile:
             "auto_reset_state": self.auto_reset_state,
             "sort_order": self.sort_order,
             "room_defaults": self.room_defaults.to_dict(),
+            "base_light": self.base_light.to_dict(),
             "rooms": {rid: r.to_dict() for rid, r in self.rooms.items()},
             "updated_at": self.updated_at,
         }
@@ -394,6 +405,7 @@ class LightProfile:
             auto_reset_state=str(raw.get("auto_reset_state", "on")).strip() or "on",
             sort_order=int(raw.get("sort_order", 100)),
             room_defaults=room_defaults,
+            base_light=BaseLight.global_from_dict(raw.get("base_light")),
             rooms=rooms,
             updated_at=float(raw.get("updated_at", time.time())),
         )
@@ -419,7 +431,7 @@ def copy_mode_rules(
 
     ``room_ids`` limits the copy to these rooms; ``None`` makes the target's
     room rules identical to the source's. ``include_defaults`` also copies the mode's global
-    room defaults (Globale Vorgaben). Name, icon, scenes/items and all other
+    room defaults (Globale Vorgaben incl. Grundlicht). Name, icon, scenes/items and all other
     mode settings of the target stay untouched.
     """
     src = source.to_dict()
@@ -429,6 +441,7 @@ def copy_mode_rules(
         data["rooms"] = dict(src_rooms)
         if include_defaults:
             data["room_defaults"] = src.get("room_defaults")
+            data["base_light"] = src.get("base_light")
         data["updated_at"] = time.time()
         return LightProfile.from_dict(data)
     rooms = dict(data.get("rooms") or {})
@@ -441,6 +454,7 @@ def copy_mode_rules(
     data["rooms"] = rooms
     if include_defaults:
         data["room_defaults"] = src.get("room_defaults")
+        data["base_light"] = src.get("base_light")
     data["updated_at"] = time.time()
     return LightProfile.from_dict(data)
 

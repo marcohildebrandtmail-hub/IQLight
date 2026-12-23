@@ -4,6 +4,17 @@ Lokale Home-Assistant-Integration für **Lichtprofile, Live-Snapshots und Automa
 
 > **Wichtig:** IQLight greift nach der Installation **nicht** in bestehende Home-Assistant-Automatisierungen ein. Alles läuft vollständig lokal und opt-in.
 
+## Grundlicht in den Globalen Vorgaben (v0.37.0)
+
+Das Grundlicht lässt sich jetzt auch einmal für alle Räume einstellen: **Räume → Globale Vorgaben → Grundlicht**, je Modus. Pro Raum wählst du in den Modus-Regeln **„Global“** oder **„Eigene“** wie bei den anderen Einstellungen.
+
+- Global gelten Helligkeit, Lichtfarbe, Zeit, Bedingungen und Pause. Szenen, einzelne Lampen, ein eigenes Licht bei Bewegung und Melder zum Zurückholen gibt es nur unter „Eigene“.
+- Die globale Vorgabe gilt nur für dimmbare Lampen. Relais wären voll an und bleiben deshalb aus.
+- „Eigene“ beginnt mit den globalen Werten. Wechselst du zurück auf „Global“, merkt sich der Raum seine eigenen.
+- Soll ein Raum kein Grundlicht haben, stelle ihn auf „Eigene“ und nimm dort den Haken heraus.
+
+Nach dem Update ist die globale Vorgabe ausgeschaltet. Räume, in denen das Grundlicht schon an ist, stehen auf „Eigene“ und behalten es.
+
 ## Grundlicht: schwaches Licht statt ganz aus (v0.36.0)
 
 Räume können jetzt ein **Grundlicht** haben, zum Beispiel volles Warmweiß bei 1 %. Für IQLight zählt es als „aus“: Bewegungsmelder und Lichtschalter machen das Licht an wie immer, und überall, wo IQLight es sonst ausschalten würde, kommt das Grundlicht zurück. Du findest es pro Raum und Modus unter **Räume → Modus-Regeln → Grundlicht**. Nach dem Update ist es überall aus.
