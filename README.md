@@ -4,6 +4,10 @@ Lokale Home-Assistant-Integration für **Lichtprofile, Live-Snapshots und Automa
 
 > **Wichtig:** IQLight greift nach der Installation **nicht** in bestehende Home-Assistant-Automatisierungen ein. Alles läuft vollständig lokal und opt-in.
 
+## Aufgeräumtes Banner (v0.38.1)
+
+Im Banner stehen nur noch der Modus und **Alle Leuchten**. Der Status der externen Automatik, die Uhrzeit der letzten Schaltung und der Knopf „Rückgängig“ sind dort weg. Den vorherigen Zustand stellst du über die Lovelace-Karte oder die Aktion `iqlight.restore_previous` wieder her. Wann was geschaltet wurde, steht im **Protokoll**.
+
 ## Licht an, solange offen ist (v0.38.0)
 
 Für Fenster und Türen gibt es jetzt **„Auf: Licht an, Zu: Licht aus“**, zum Beispiel für die Dachbodenluke oder die Tür zur Abstellkammer. Du findest es unter **Räume → Modus-Regeln → Fenster / Türen**, für den ganzen Raum oder für einen einzelnen Kontakt, und in den Globalen Vorgaben.
@@ -179,7 +183,7 @@ Der Nachlauf der Deckenleuchte lässt die Nischen an. Ein Tastendruck pausiert d
 
 ## Bedienung ab v0.13.0
 
-- Unter **Modi** siehst du den aktiven Modus und den Status der externen Automatik. Die Suche filtert nach Name und Beschreibung.
+- Unter **Modi** siehst du den aktiven Modus. Die Suche filtert nach Name und Beschreibung.
 - **Aktivieren** wendet einen Modus direkt an. Über das **Dreipunktmenü** einer Karte kannst du den Modus bearbeiten, duplizieren oder eigene Modi löschen.
 - Unter **Räume** öffnet **Modus-Regeln** die Regeln des Raums. Zum Bearbeiten oder Löschen des Raums öffnest du das Dreipunktmenü.
 - Auf jeder Raumkarte steht, welche Regeln im aktiven Modus gelten, z. B. **Global | Global | Eigene | Global**, in der Reihenfolge Bewegungsmelder, Helligkeit, Lichtschalter, Fenster. Ein Strich heißt: Diese Regel gibt es im Raum nicht.

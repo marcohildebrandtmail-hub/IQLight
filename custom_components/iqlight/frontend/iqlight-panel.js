@@ -1,18 +1,17 @@
-/* IQLight 0.38.0 · native ES module sidebar panel · zero build step */
-import { DESIGN_CSS, LOGO, masterSwitch } from "./iqlight-design.js?v=0.38.0";
+/* IQLight 0.38.1 · native ES module sidebar panel · zero build step */
+import { DESIGN_CSS, LOGO, masterSwitch } from "./iqlight-design.js?v=0.38.1";
 import {
   PRESET_COLORS,
   PRESET_ICONS,
   brightnessToPercent,
   escapeHtml,
-  formatTimestamp,
   itemSummary,
   itemSwatchColor,
   liveSubscription,
   percentToBrightness,
   profileStatsText,
-} from "./iqlight-utils.js?v=0.38.0";
-import { bindCombinedTab, renderCombinedTab } from "./iqlight-combined.js?v=0.38.0";
+} from "./iqlight-utils.js?v=0.38.1";
+import { bindCombinedTab, renderCombinedTab } from "./iqlight-combined.js?v=0.38.1";
 import {
   bindModeRooms,
   bindRoomsTab,
@@ -20,9 +19,9 @@ import {
   renderModeRooms,
   renderRoomsTab,
   setDaylightContext,
-} from "./iqlight-rooms.js?v=0.38.0";
-import { bindCardDrag } from "./iqlight-sort.js?v=0.38.0";
-import { bindDaylightTab, renderDaylightTab } from "./iqlight-daylight.js?v=0.38.0";
+} from "./iqlight-rooms.js?v=0.38.1";
+import { bindCardDrag } from "./iqlight-sort.js?v=0.38.1";
+import { bindDaylightTab, renderDaylightTab } from "./iqlight-daylight.js?v=0.38.1";
 import {
   OVERVIEW_CSS,
   bindOverviewTab,
@@ -31,11 +30,11 @@ import {
   litRooms,
   renderOverviewTab,
   tickOverview,
-} from "./iqlight-overview.js?v=0.38.0";
-import { LOG_CSS, bindLogTab, renderLogTab, tickLog } from "./iqlight-log.js?v=0.38.0";
+} from "./iqlight-overview.js?v=0.38.1";
+import { LOG_CSS, bindLogTab, renderLogTab, tickLog } from "./iqlight-log.js?v=0.38.1";
 
-const FRONTEND_VERSION = "0.38.0";
-const PANEL_TAG = "iqlight-panel-0-38-0";
+const FRONTEND_VERSION = "0.38.1";
+const PANEL_TAG = "iqlight-panel-0-38-1";
 
 // Lamps report their new state a moment after the command (Hue up to a few seconds).
 const LIGHTS_SETTLE_MS = 5000;
@@ -107,7 +106,7 @@ ${LOG_CSS}
     url("${new URL("./lounge.webp", import.meta.url)}") center 48% / cover no-repeat;
 }
 .status-banner.paused::before { filter: saturate(.35); opacity: .7; }
-.status-label, .status-meta, .status-meta span, .status-actions {
+.status-label, .status-actions {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
@@ -139,8 +138,6 @@ ${LOG_CSS}
   margin: 10px 0 16px;
   text-shadow: 0 1px 8px #11152688;
 }
-.status-meta { font-size: 14px; color: #e2e8f4; column-gap: 22px; }
-.status-meta ha-icon { --mdc-icon-size: 17px; }
 .status-actions { margin-top: 16px; }
 .status-actions .btn { color: white; background: #17192dcc; border-color: #ffffff52; }
 .status-actions .btn:hover { background: #32364c; }
@@ -179,7 +176,7 @@ ${LOG_CSS}
   background: radial-gradient(circle at 31px 50%, white 9px, transparent 10px), #d98e04;
 }
 .compact-status .all-lights { top: 18px; right: 20px; }
-.compact-status { padding: 18px 24px; min-height: auto; border-radius: 16px; }
+.compact-status { padding: 18px 24px; min-height: 88px; border-radius: 16px; }
 .compact-status .status-title { font-size: 22px; margin: 4px 0; }
 .compact-status .status-label { font-size: 10px; }
 .compact-status::before { width: 55%; }
@@ -282,7 +279,6 @@ ${LOG_CSS}
 }
 .more-actions .btn { border: none; justify-content: flex-start; }
 @container panel (max-width: 980px) {
-  .status-meta { max-width: 66%; }
   .tab { flex-direction: column; gap: 4px; padding: 12px 0; font-size: 13px; }
   .tab-count { display: none; }
   .tabs { justify-content: space-around; gap: 0; }
@@ -301,11 +297,8 @@ ${LOG_CSS}
   .status-title { font-size: 26px; max-width: 92%; margin-block: 8px 12px; }
   .status-label { font-size: 10px; }
   .all-lights, .compact-status .all-lights { position: static; margin-top: 14px; width: 100%; }
-  .status-meta { max-width: 100%; align-items: start; flex-direction: column; gap: 5px; font-size: 12px; }
-  .status-meta span { text-shadow: 0 1px 4px #000; }
-  .compact-status { padding: 14px 18px; }
+  .compact-status { padding: 14px 18px; min-height: auto; }
   .compact-status .status-title { font-size: 19px; }
-  .compact-status .status-meta { font-size: 12px; gap: 4px 12px; }
   .tabs { margin: 6px 0 18px; }
   .tab { flex: 1; font-size: 11px; }
   .tab ha-icon { --mdc-icon-size: 21px; }
@@ -1336,16 +1329,6 @@ class IQLightPanel extends HTMLElement {
     }
   }
 
-  async _undo() {
-    try {
-      const res = await this._hass.callWS({ type: "iqlight/undo", switch_to_normal: false });
-      this._state = res.state;
-      this._showToast(`Vorheriger Zustand wiederhergestellt (${res.result.applied} Elemente)`);
-    } catch (err) {
-      this._showToast(`Fehler beim Rückgängigmachen: ${err?.message || err}`, true);
-    }
-  }
-
   async _duplicateProfile(profileId) {
     try {
       const res = await this._hass.callWS({
@@ -1893,12 +1876,6 @@ class IQLightPanel extends HTMLElement {
         <section class="status-banner ${enabled ? "" : "paused"} ${this._tab === "profiles" ? "" : "compact-status"}">
           <div class="status-label">${status}</div>
           <h1 class="status-title">${escapeHtml(st.active_profile_name)}</h1>
-          <div class="status-meta">
-            <span><ha-icon icon="mdi:${st.automations_locked ? "lock-outline" : "lock-open-variant-outline"}"></ha-icon>
-              Externe Automatik ${st.automations_locked ? "gesperrt" : "frei"}</span>
-            <span><ha-icon icon="mdi:clock-outline"></ha-icon>
-              ${st.last_applied_at ? `Zuletzt geschaltet um ${formatTimestamp(st.last_applied_at)}` : "Noch nicht geschaltet"}</span>
-          </div>
           ${this._renderLightSwitch()}
           ${!enabled ? `
             <div class="status-actions">
@@ -1906,15 +1883,13 @@ class IQLightPanel extends HTMLElement {
                 Raumschalter · ${activeRoomCount}/${rooms.length} aktiv
                 <ha-icon icon="mdi:chevron-${this._masterRoomsOpen ? "up" : "down"}"></ha-icon>
               </button>` : ""}
-              ${partialActive && st.undo_available ? '<button class="btn" id="btn-undo"><ha-icon icon="mdi:undo"></ha-icon> Rückgängig</button>' : ""}
               ${partialActive && st.active_profile_id !== "normal" ? `<button class="btn" id="btn-normal"><ha-icon icon="mdi:white-balance-sunny"></ha-icon> Zurück zu ${escapeHtml(st.profiles.find((x) => x.id === "normal")?.name || "Normal")}</button>` : ""}
               <button class="btn" id="btn-master-enable"><ha-icon icon="mdi:power"></ha-icon> IQLight einschalten</button>
             </div>
             ${this._masterRoomsOpen ? this._renderRoomSwitches() : ""}` :
-            st.undo_available || st.active_profile_id !== "normal" ? `
+            st.active_profile_id !== "normal" ? `
             <div class="status-actions">
-              ${st.undo_available ? '<button class="btn" id="btn-undo"><ha-icon icon="mdi:undo"></ha-icon> Rückgängig</button>' : ""}
-              ${st.active_profile_id !== "normal" ? `<button class="btn" id="btn-normal"><ha-icon icon="mdi:white-balance-sunny"></ha-icon> Zurück zu ${escapeHtml(st.profiles.find((x) => x.id === "normal")?.name || "Normal")}</button>` : ""}
+              <button class="btn" id="btn-normal"><ha-icon icon="mdi:white-balance-sunny"></ha-icon> Zurück zu ${escapeHtml(st.profiles.find((x) => x.id === "normal")?.name || "Normal")}</button>
             </div>` : ""}
         </section>
 
@@ -2040,7 +2015,6 @@ class IQLightPanel extends HTMLElement {
         this._setRoomEnabled(el.dataset.roomSwitch, el.dataset.on !== "1")
       )
     );
-    r.getElementById("btn-undo")?.addEventListener("click", () => this._undo());
     const search = r.getElementById("mode-search");
     if (search) {
       this._filterModes();
