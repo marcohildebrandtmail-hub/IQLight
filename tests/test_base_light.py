@@ -784,6 +784,18 @@ class ConditionTests(unittest.IsolatedAsyncioTestCase):
         await o.minutes(3)
         self.assertEqual(o.lights(), BASE)
 
+    async def test_door_keeps_it_bright_until_it_is_closed(self) -> None:
+        o = Outside(TWO_ZONES)
+        o.mode.room_defaults.window_action = "light_while_open"
+        await o.until(18)
+        await o.change(CONTACT, "on")
+        self.assertEqual(o.lights(), BRIGHT)
+        self.assertEqual(o.sources(), ["contact", "contact"])
+        await o.minutes(30)
+        self.assertEqual(o.lights(), BRIGHT)
+        await o.change(CONTACT, "off")
+        self.assertEqual(o.lights(), BASE)
+
     async def test_state_variant_returns_to_the_base_light(self) -> None:
         variant = {
             "name": "Klingel",

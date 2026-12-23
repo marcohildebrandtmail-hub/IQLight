@@ -4,6 +4,17 @@ Lokale Home-Assistant-Integration für **Lichtprofile, Live-Snapshots und Automa
 
 > **Wichtig:** IQLight greift nach der Installation **nicht** in bestehende Home-Assistant-Automatisierungen ein. Alles läuft vollständig lokal und opt-in.
 
+## Licht an, solange offen ist (v0.38.0)
+
+Für Fenster und Türen gibt es jetzt **„Auf: Licht an, Zu: Licht aus“**, zum Beispiel für die Dachbodenluke oder die Tür zur Abstellkammer. Du findest es unter **Räume → Modus-Regeln → Fenster / Türen**, für den ganzen Raum oder für einen einzelnen Kontakt, und in den Globalen Vorgaben.
+
+- Das Licht bleibt an, bis wieder geschlossen ist. Der Raum braucht keinen Bewegungsmelder, und Nachlaufzeit, Zeitfenster und Helligkeitsgrenze der Bewegungsregeln gelten hier nicht. Wie das Licht aussieht, kommt wie bei Bewegung aus dem Raum (Tagesverlauf, Szene) oder aus einer eigenen Szene für den Kontakt.
+- Bei mehreren solchen Kontakten geht das Licht aus, wenn der letzte geschlossen ist. Hat der Raum ein Grundlicht, kommt danach das Grundlicht.
+- Sieht ein Bewegungsmelder im Raum beim Schließen noch jemanden, bleibt das Licht an und geht dann wie bei Bewegung aus. Licht, das der Modus selbst eingeschaltet hat, bleibt ebenfalls an.
+- Verliert der Kontakt die Verbindung, während offen ist, bleibt das Licht an.
+
+Die bisherige Auswahl „Beim Öffnen Licht an (wie Bewegung)“ heißt jetzt **„Auf: Licht an, aus nach Zeit“** und arbeitet wie vorher. Unter der Auswahl steht, nach wie vielen Minuten das Licht ausgeht.
+
 ## Grundlicht in den Globalen Vorgaben (v0.37.0)
 
 Das Grundlicht lässt sich jetzt auch einmal für alle Räume einstellen: **Räume → Globale Vorgaben → Grundlicht**, je Modus. Pro Raum wählst du in den Modus-Regeln **„Global“** oder **„Eigene“** wie bei den anderen Einstellungen.
@@ -249,7 +260,7 @@ Im Tab **Räume** bekommt jeder Raum einen eigenen farbig markierten Kasten mit:
 - **Beim Aktivieren des Modus:** global für alle Räume oder je Raum eigen: nichts ändern, Licht aus, Licht an (Helligkeit, Weißton oder Farbe), je Raum zusätzlich Szene aktivieren oder eine feste Lichtstimmung (Helligkeit, RGB-Farbe, Kelvin + W/N/K-Schnelltasten, Effekte, WLED-Presets & Szenen – mit **Live-Test** und 1-Klick-Übernahme des aktuellen Raumlichts)
 - **Bewegungsmeldern:** an/aus, Szene bei Bewegung, Aktion bei **keiner** Bewegung (aus, Szene B, Modus-Licht wiederherstellen oder an lassen) nach X Minuten, **nur bei Dunkelheit** (`sun.sun`), **Zeitfenster** (auch über Mitternacht), nur unter X Lux – und **jeder einzelne Melder** abschaltbar oder mit eigener Szene, Aus-Aktion/-Szene, Nachlaufzeit, Lux-Grenze und Dunkelheitsregel
 - **Lichtschalter:** nichts tun (gesperrt), an/aus, hell (nochmal = aus), aus, Szene (nochmal = aus) oder Modus-Licht wiederherstellen; danach Bewegungsmelder X Minuten pausieren – **jeder Schalter einzeln** sperr- und konfigurierbar (mit eigenem Debounce pro Taste und korrekter Filterung von Release-/Repeat-Events)
-- **Fenster / Türen offen:** keine Auswirkung, Bewegungsmelder ignorieren, Licht aus oder **Licht aus & Bewegung sperren** – auch **jedes Fenster einzeln** einstellbar
+- **Fenster / Türen offen:** keine Auswirkung, Bewegungsmelder ignorieren, Licht aus, **Licht aus & Bewegung sperren** oder Licht an (solange offen oder für eine feste Zeit) – auch **jedes Fenster einzeln** einstellbar
 - Jeder Modus hat **Standardregeln für alle Räume**, einzelne Räume können **eigene Regeln** bekommen; bestehende Modi lassen sich mit **„Duplizieren“** schnell als Vorlage nutzen
 
 > Hinweis: Schalter, die direkt mit ihren Lampen gekoppelt sind (z. B. Hue-Dimmer in der Hue-App), kann IQLight nicht physisch sperren. Dafür gibt es die Aktion „Licht des Modus wiederherstellen“, die das Partylicht sofort zurückholt.
