@@ -45,6 +45,7 @@ _LOGGER = logging.getLogger(__name__)
 
 _INVALID = ("unavailable", "unknown", None)
 SWITCH_DEBOUNCE_SECONDS = 1.5
+OFF_SOON_SECONDS = 5.0  # what the button in the overview shortens the off timer to
 NORMAL_WHITE_KELVIN = 2700
 # A light called by the scene „Natürliches Licht“ counts as set differently by someone
 # else beyond these limits (0..255). Wide enough for rounding in lamps and bridges.
@@ -122,6 +123,8 @@ class RoomRuntimeState:
     active_off_scene: str | None = None
     # Unix time the running "no motion → off" timer fires (for the live overview).
     off_at: float | None = None
+    # Shortened by hand to OFF_SOON_SECONDS, until motion or a switch decides anew.
+    off_soon: bool = False
     last_switch_press: dict[str, float] = field(default_factory=dict)
     # Tagesverlauf values last sent to this group (brightness %, kelvin, phase id).
     daylight_sent: tuple[int, int, str] | None = None
@@ -310,6 +313,16 @@ class RoomEngine:
             and rs.auto_on
             and rs.motion_group is not None
         ]
+
+    def _timed_group(self, room: Room, group: Room) -> Room:
+        """Whose timer switches these lights off: `group` itself, or the one motion
+        switched on before the room was split."""
+        rs = self.states.get(self._scope(group))
+        if rs is None or not (rs.auto_on or rs.switch_on or rs.mode_on):
+            for former in self._orphan_groups(room):
+                if set(group.lights) <= set(former.lights):
+                    return former
+        return group
 
     def all_groups(self, room: Room) -> list[Room]:
         return [*room.control_groups(), *self._orphan_groups(room)]
@@ -535,6 +548,7 @@ class RoomEngine:
 
     def _cancel_off(self, rs: RoomRuntimeState) -> None:
         rs.off_at = None
+        rs.off_soon = False
         if rs.off_cancel is not None:
             rs.off_cancel()
             rs.off_cancel = None
@@ -1180,6 +1194,7 @@ class RoomEngine:
             return  # light the mode set on purpose stays (e.g. after a pause)
         if self.base.keeps(room, [t for t in room.lights if self._is_on(t)], mode):
             return  # so does the Grundlicht
+        rs.off_soon = False
         rs.auto_on = True
         rs.motion_group = room
         rs.active_off_minutes = behavior.motion_off_minutes
@@ -1639,6 +1654,8 @@ class RoomEngine:
         eff_off, eff_off_action, eff_off_scene = self._motion_off_rule(room, mode, override)
 
         # Motion keeps motion-switched lights alive.
+        if rs.off_soon:
+            self._note(room, "Bewegung → Timer wieder normal")
         self._cancel_off(rs)
         if self.lights_on(room) and not self.base.showing(room.id, room.lights):
             if rs.auto_on:
@@ -1682,6 +1699,7 @@ class RoomEngine:
         """Motion switches this group on now and off again by `off_rule`."""
         rs = self._control(group)
         self._cancel_bright_off(rs, release=True)
+        rs.off_soon = False
         rs.auto_on = True
         rs.motion_group = group
         rs.scene_items = None
@@ -1813,6 +1831,13 @@ class RoomEngine:
     def _motion_cleared(self, room: Room) -> None:
         if not self.is_enabled(room.id):
             return
+        off_min = self._off_delay(room)
+        if off_min is not None and not self.motion_active(room):
+            self._schedule_off(room, off_min)
+        self._on_change()
+
+    def _off_delay(self, room: Room) -> float | None:
+        """Minutes without motion after which this light goes off, None if it stays on."""
         mode = self._get_mode()
         behavior = self._behavior(mode, room)
         rs = self._control(room)
@@ -1823,17 +1848,55 @@ class RoomEngine:
         )
         off_action = rs.active_off_action or self._effective_motion_off(room, mode)[0]
         if not rs.auto_on or not behavior.motion_enabled or off_min <= 0 or off_action == "keep":
-            self._on_change()
-            return
-        if not self.motion_active(room, mode):
-            self._schedule_off(room, off_min)
-        self._on_change()
+            return None
+        return off_min
+
+    def _can_shorten(self, group: Room) -> bool:
+        """True while motion's light still has its normal time (or the sensor) ahead."""
+        rs = self.states.get(self._scope(group))
+        return (
+            rs is not None
+            and rs.auto_on
+            and not rs.off_soon
+            and (rs.off_at is not None or self.motion_active(group))
+            and self.is_enabled(group.id)
+            and not self.group_paused(group)
+            and not self.holding_contacts(group)
+            and self._off_delay(group) is not None
+        )
+
+    def shorten_off(self, room: Room, light: str) -> bool:
+        """The light group of `light` goes off in a few seconds, not after the full time.
+
+        Only this one time: new motion starts the normal time again. While a sensor
+        still sees somebody, the few seconds start once it does not any more.
+        Returns False if that is already so.
+        """
+        room = self._eff(room)
+        group = next((g for g in room.control_groups() if light in g.lights), None)
+        if group is None:
+            raise ValueError(f"Licht nicht in diesem Raum: {light}")
+        group = self._timed_group(room, group)
+        rs = self._control(group)
+        if rs.off_soon:
+            return False
+        if not self._can_shorten(group):
+            raise ValueError("Für dieses Licht läuft gerade kein Timer")
+        rs.off_soon = True
+        if rs.off_at is not None:
+            self._schedule_off(group, max(0.0, rs.off_at - self._now()) / 60.0)
+        self._note(room, f"Timer auf {OFF_SOON_SECONDS:g} s verkürzt")
+        return True
 
     def _schedule_off(self, room: Room, minutes: float) -> None:
         rs = self._control(room)
+        soon = rs.off_soon
         self._cancel_off(rs)
         if self.holding_contacts(room):
             return  # on until the door/window is closed, see `_contact_light_off`
+        if soon:
+            rs.off_soon = True
+            minutes = min(minutes, OFF_SOON_SECONDS / 60.0)
 
         async def _off() -> None:
             with self._action("motion", room):
@@ -1868,6 +1931,7 @@ class RoomEngine:
                 and not split
                 and not back
                 and behavior.motion_dim_before_off
+                and not rs.off_soon
                 and rs.dim_restore is None
                 and await self._dim_warning(room, behavior.motion_dim_percent)
             ):
@@ -1884,6 +1948,7 @@ class RoomEngine:
             rs.dim_restore = None
             rs.bright_over = None
             rs.scene_items = None
+            rs.off_soon = False
             rs.auto_on = False
             rs.variant_applied = False
             rs.active_off_minutes = None
@@ -2887,6 +2952,7 @@ class RoomEngine:
             elif rs.dim_restore:
                 # About to go off: bright again, and the off timer starts anew.
                 rs.dim_restore = None
+                rs.off_soon = False
                 self._motion_cleared(group)
             rs.scene_items = {}
             rs.scene_left = set()
@@ -3429,17 +3495,8 @@ class RoomEngine:
 
     def _group_status(self, room: Room, group: Room, mode: LightProfile) -> dict[str, Any]:
         """Live view of one light group: who switched it on and which timer runs."""
-        rs = self.states.get(self._scope(group)) or RoomRuntimeState()
-        if not (rs.auto_on or rs.switch_on or rs.mode_on):
-            # Still timed by the group motion switched on before the room was split.
-            rs = next(
-                (
-                    self._control(former)
-                    for former in self._orphan_groups(room)
-                    if set(group.lights) <= set(former.lights)
-                ),
-                rs,
-            )
+        timed = self._timed_group(room, group)
+        rs = self.states.get(self._scope(timed)) or RoomRuntimeState()
         now = self._now()
         held = rs.auto_on and bool(self.holding_contacts(room, mode))
         if held:
@@ -3461,6 +3518,8 @@ class RoomEngine:
             if rs.active_off_minutes is not None
             else self._behavior(mode, room).motion_off_minutes
         )
+        if rs.off_soon:
+            off_minutes = min(off_minutes, OFF_SOON_SECONDS / 60.0)
         daylight = None
         if rs.daylight_sent is not None:
             bri, kelvin, phase = rs.daylight_sent
@@ -3476,6 +3535,7 @@ class RoomEngine:
             "off_at": rs.off_at if rs.off_at and rs.off_at > now else None,
             "off_minutes": off_minutes if rs.auto_on and not held else None,
             "off_action": off_action,
+            "can_shorten": self._can_shorten(timed),
             **self._pause_view(group),
             "daylight": daylight,
         }

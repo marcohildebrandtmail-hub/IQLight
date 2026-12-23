@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   automationsBehind,
+  bindOverviewTab,
   formatCountdown,
   lightSignature,
   lightTotals,
@@ -70,6 +71,34 @@ test("switch pause shows motion lock countdown; empty state", () => {
   assert.match(renderOverviewTab({ _state: st, _hass: HASS }), /bis 5 min niemand gesehen wurde/);
   st.room_status.kueche.groups[0].lights_on = [];
   assert.match(renderOverviewTab({ _state: st, _hass: HASS }), /keinem Raum Licht an/);
+});
+
+test("small icon button without text shortens the timer of its light group", async () => {
+  const st = structuredClone(STATE);
+  assert.doesNotMatch(renderOverviewTab({ _state: st, _hass: HASS }), /data-ov-shorten/);
+  st.room_status.kueche.groups[0].can_shorten = true;
+  const html = renderOverviewTab({ _state: st, _hass: HASS });
+  const button = html.match(/<button class="ov-shorten"[^>]*>(.*?)<\/button>/);
+  assert.match(button[0], /data-ov-shorten="kueche" data-light="light\.kueche"/);
+  assert.match(button[0], /aria-label="Timer auf 5 Sekunden verkürzen"/);
+  assert.equal(button[1], '<ha-icon icon="mdi:motion-sensor-off"></ha-icon>');
+
+  let click;
+  const el = { dataset: { ovShorten: "kueche", light: "light.kueche" }, addEventListener: (_type, fn) => { click = fn; } };
+  const calls = [];
+  const toasts = [];
+  const panel = {
+    shadowRoot: { querySelectorAll: (sel) => (sel === "[data-ov-shorten]" ? [el] : []) },
+    _hass: { callWS: async (msg) => { calls.push(msg); } },
+    _showToast: (text) => toasts.push(text),
+  };
+  bindOverviewTab(panel);
+  await click();
+  assert.deepEqual(calls, [{ type: "iqlight/room/shorten_off", room_id: "kueche", light: "light.kueche" }]);
+  assert.deepEqual([el.disabled, toasts], [true, []]);
+  panel._hass.callWS = async () => { throw new Error("kein Timer"); };
+  await click();
+  assert.deepEqual([el.disabled, toasts], [false, ["Fehler: kein Timer"]]);
 });
 
 test("lightSignature changes with light values", () => {

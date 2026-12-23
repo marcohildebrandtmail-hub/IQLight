@@ -1,5 +1,5 @@
-/* IQLight 0.39.0 · live overview tab (rooms with lights on, running timers) */
-import { brightnessToPercent, escapeHtml, formatOffDelay, formatTimestamp } from "./iqlight-utils.js?v=0.39.0";
+/* IQLight 0.40.0 · live overview tab (rooms with lights on, running timers) */
+import { brightnessToPercent, escapeHtml, formatOffDelay, formatTimestamp } from "./iqlight-utils.js?v=0.40.0";
 
 const SOURCE = {
   motion: { label: "Per Bewegungsmelder an", icon: "mdi:motion-sensor" },
@@ -135,6 +135,12 @@ export function lightSignature(state, hass) {
     .join("|");
 }
 
+/** Small icon-only button: this light goes off in 5 seconds instead of the full time. */
+function shortenButton(room, group) {
+  const label = `Timer auf 5 Sekunden verkürzen${group.motion ? ", sobald keine Bewegung mehr ist" : ""}`;
+  return `<button class="ov-shorten" data-ov-shorten="${escapeHtml(room.id)}" data-light="${escapeHtml(group.lights[0])}" title="${label}" aria-label="${label}"><ha-icon icon="mdi:motion-sensor-off"></ha-icon></button>`;
+}
+
 function groupHtml(group, ctx) {
   const { hass, nowSec, phases, multi, room, state, catalog } = ctx;
   const autos = group.source === "other" ? automationsBehind(group, room, state, hass) : [];
@@ -176,7 +182,7 @@ function groupHtml(group, ctx) {
   });
   const off = (group.lights || []).length - (group.lights_on || []).length;
   return `<div class="ov-group ${multi ? "multi" : ""}">
-    <div class="ov-source"><ha-icon icon="${src.icon}"></ha-icon> ${src.label}</div>
+    <div class="ov-source"><ha-icon icon="${src.icon}"></ha-icon> ${src.label}${group.can_shorten ? shortenButton(room, group) : ""}</div>
     ${lines.map((l) => `<div class="ov-line">${l}</div>`).join("")}
     <div class="ov-lights">${lights.join("")}${off > 0 ? `<div class="item-meta">${off} weitere aus</div>` : ""}</div>
   </div>`;
@@ -234,6 +240,18 @@ export function bindOverviewTab(panel) {
       }
     })
   );
+  panel.shadowRoot.querySelectorAll("[data-ov-shorten]").forEach((el) =>
+    el.addEventListener("click", async () => {
+      el.disabled = true;
+      try {
+        // The new countdown arrives with the live update.
+        await panel._hass.callWS({ type: "iqlight/room/shorten_off", room_id: el.dataset.ovShorten, light: el.dataset.light });
+      } catch (err) {
+        el.disabled = false;
+        panel._showToast(`Fehler: ${err?.message || err}`, true);
+      }
+    })
+  );
 }
 
 /** Updates only the countdown numbers, once a second, without a re-render. */
@@ -255,6 +273,25 @@ export const OVERVIEW_CSS = `
 .ov-group.multi { border-top: 1px solid var(--iq-line, rgba(127,127,127,0.2)); padding-top: 10px; margin-top: 10px; }
 .ov-group.multi:first-of-type { border-top: 0; padding-top: 0; margin-top: 0; }
 .ov-source { font-weight: 700; font-size: 13px; display: flex; align-items: center; gap: 6px; }
+.ov-shorten {
+  position: relative;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  margin: -6px 0 -6px 6px;
+  padding: 0;
+  border: 1px solid var(--iq-line);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--iq-ink);
+  cursor: pointer;
+}
+.ov-shorten::after { content: ""; position: absolute; inset: -8px; } /* easier to hit with a finger */
+.ov-shorten:hover { background: var(--iq-soft); }
+.ov-shorten:disabled { opacity: 0.5; cursor: default; }
 .ov-line { font-size: 13px; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .ov-source ha-icon, .ov-line ha-icon { --mdc-icon-size: 16px; opacity: 0.8; }
 .ov-countdown { font-variant-numeric: tabular-nums; }

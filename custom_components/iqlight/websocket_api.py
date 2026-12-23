@@ -43,6 +43,7 @@ def register(hass: HomeAssistant) -> None:
         ws_delete_room,
         ws_pause_room,
         ws_resume_room,
+        ws_shorten_off,
         ws_preview_room,
         ws_save_combined_light,
         ws_adopt_combined_lights,
@@ -540,6 +541,28 @@ async def ws_resume_room(
         connection.send_result(msg["id"], {"state": rt.snapshot()})
     except (ValueError, HomeAssistantError) as err:
         connection.send_error(msg["id"], "room_resume_failed", str(err))
+
+
+@websocket_api.websocket_command(
+    {
+        "type": "iqlight/room/shorten_off",
+        vol.Required("room_id"): str,
+        # Any lamp of the light group, a room can have several with own timers.
+        vol.Required("light"): str,
+    }
+)
+@callback
+def ws_shorten_off(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict,
+) -> None:
+    try:
+        rt = get_runtime(hass)
+        rt.shorten_off_timer(msg["room_id"], msg["light"])
+        connection.send_result(msg["id"])
+    except (ValueError, HomeAssistantError) as err:
+        connection.send_error(msg["id"], "shorten_off_failed", str(err))
 
 
 @websocket_api.websocket_command(

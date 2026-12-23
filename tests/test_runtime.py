@@ -245,6 +245,20 @@ class RuntimeTests(RuntimeCase):
         self.assertTrue(rs.auto_on)
         self.assertIsNotNone(rs.off_at)
 
+    async def test_shortened_off_timer_is_shown_and_logged_once(self) -> None:
+        await self.hass.change(MOTION, "on")
+        await self.hass.change(MOTION, "off")
+        pushes = []
+        self.rt.subscribe(lambda: pushes.append(1))
+        self.rt.shorten_off_timer(self.room.id, LIGHT)
+        self.assertTrue(pushes)
+        self.rt.shorten_off_timer(self.room.id, LIGHT)
+        entries = self.rt.query_log(room_id=self.room.id)["entries"]
+        texts = [e["text"] for e in entries if e["source"] == "manual"]
+        self.assertEqual(texts, ["Timer auf 5 s verkürzt"])
+        with self.assertRaises(ValueError):
+            self.rt.shorten_off_timer("gibtsnicht", LIGHT)
+
     async def test_light_switched_from_outside_updates_the_live_view(self) -> None:
         pushes = []
         self.rt.subscribe(lambda: pushes.append(1))
