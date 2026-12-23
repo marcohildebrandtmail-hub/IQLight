@@ -1,11 +1,12 @@
-/* IQLight 0.35.0 · live overview tab (rooms with lights on, running timers) */
-import { brightnessToPercent, escapeHtml, formatOffDelay, formatTimestamp } from "./iqlight-utils.js?v=0.35.0";
+/* IQLight 0.36.0 · live overview tab (rooms with lights on, running timers) */
+import { brightnessToPercent, escapeHtml, formatOffDelay, formatTimestamp } from "./iqlight-utils.js?v=0.36.0";
 
 const SOURCE = {
   motion: { label: "Per Bewegungsmelder an", icon: "mdi:motion-sensor" },
   switch: { label: "Per Lichtschalter an", icon: "mdi:light-switch" },
   mode: { label: "Licht vom Modus", icon: "mdi:palette-outline" },
   scene: { label: "Szene „Natürliches Licht“", icon: "mdi:weather-sunset" },
+  base: { label: "Grundlicht", icon: "mdi:weather-night" },
   other: { label: "Von außen eingeschaltet", icon: "mdi:lightbulb-outline" },
   automation: { label: "Automatisierung aktiv", icon: "mdi:robot" },
 };
@@ -80,13 +81,31 @@ function lightDetail(stateObj) {
   return { text: parts.join(" · "), swatch };
 }
 
-/** Rooms with at least one light on, as shown in the overview (pure, testable). */
-export function litRooms(state) {
-  const rooms = state?.rooms || [];
+function roomsWith(state, test) {
   const status = state?.room_status || {};
-  return rooms
+  return (state?.rooms || [])
     .map((room) => ({ room, s: status[room.id] || {} }))
-    .filter(({ s }) => (s.groups || []).some((g) => (g.lights_on || []).length));
+    .filter(({ s }) => test((s.groups || []).filter((g) => (g.lights_on || []).length)));
+}
+
+/** Rooms with at least one light on, as shown in the overview (pure, testable).
+ *  The Grundlicht counts as off, those rooms are listed by `baseRooms`. */
+export function litRooms(state) {
+  return roomsWith(state, (lit) => lit.some((g) => g.source !== "base"));
+}
+
+/** Rooms where only the Grundlicht is on. */
+export function baseRooms(state) {
+  return roomsWith(state, (lit) => lit.length > 0 && lit.every((g) => g.source === "base"));
+}
+
+function baseRoomsHtml(rooms) {
+  if (!rooms.length) return "";
+  const names = rooms.map(({ room, s }) => {
+    const until = s.base?.until ? ` <span class="item-meta">bis ${escapeHtml(s.base.until)}</span>` : "";
+    return `<span class="badge badge-info">${escapeHtml(room.name)}${until}</span>`;
+  });
+  return `<section class="section ov-base"><ha-icon icon="mdi:weather-night"></ha-icon> <b>Nur Grundlicht an:</b> ${names.join(" ")}</section>`;
 }
 
 /** How many lights of all rooms exist and are on; a light in two rooms counts once. */
@@ -127,8 +146,9 @@ function groupHtml(group, ctx) {
     if (group.motion) {
       lines.push(`<ha-icon icon="mdi:run"></ha-icon> Bewegung erkannt · Timer startet, sobald keine Bewegung mehr (${formatOffDelay(group.off_minutes)})`);
     } else if (group.off_at) {
-      const after = group.off_action && group.off_action !== "off" ? ` (${OFF_ACTION[group.off_action] || group.off_action})` : "";
-      lines.push(`<ha-icon icon="mdi:timer-outline"></ha-icon> Aus in ${countdown(group.off_at, nowSec)} · um ${clock(group.off_at)}${after}`);
+      const back = group.off_action === "base";
+      const after = !back && group.off_action && group.off_action !== "off" ? ` (${OFF_ACTION[group.off_action] || group.off_action})` : "";
+      lines.push(`<ha-icon icon="mdi:timer-outline"></ha-icon> ${back ? "Zurück auf Grundlicht" : "Aus"} in ${countdown(group.off_at, nowSec)} · um ${clock(group.off_at)}${after}`);
     } else if (group.off_action === "keep") {
       lines.push('<ha-icon icon="mdi:timer-off-outline"></ha-icon> Kein Aus-Timer (Licht bleibt an)');
     }
@@ -163,17 +183,18 @@ export function renderOverviewTab(panel) {
   const nowSec = Date.now() / 1000;
   const phases = Object.fromEntries((st.daylight?.phases || []).map((p) => [p.id, p.name]));
   const lit = litRooms(st);
+  const base = baseRoomsHtml(baseRooms(st));
   const enabled = st.enabled !== false;
 
   if (!lit.length) {
-    return `<section class="section ov-empty">
+    return `${base}<section class="section ov-empty">
       <ha-icon icon="mdi:lightbulb-off-outline"></ha-icon>
       <div><b>Gerade ist in keinem Raum Licht an.</b>
       <div class="item-meta">Sobald ein Licht angeht, erscheint der Raum hier mit Auslöser und Timer.</div></div>
     </section>`;
   }
 
-  return `<div class="grid ov-grid">
+  return `${base}<div class="grid ov-grid">
     ${lit.map(({ room, s }) => {
       const groups = (s.groups || []).filter((g) => (g.lights_on || []).length);
       const multi = groups.length > 1;
@@ -236,6 +257,7 @@ export const OVERVIEW_CSS = `
 .ov-light { display: flex; align-items: center; gap: 8px; font-size: 13px; }
 .ov-light .item-meta { margin-left: auto; }
 .ov-last { margin-top: 10px; }
+.ov-base { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 13px; }
 .ov-empty { display: flex; align-items: center; gap: 12px; }
 .ov-empty > ha-icon { --mdc-icon-size: 32px; opacity: 0.6; }
 `;

@@ -19,6 +19,7 @@ from homeassistant.helpers.event import (
 from homeassistant.util import dt as dt_util
 
 from .activity_log import ActivityLog, async_switch
+from .base_light import DayClock
 from .combined_lights import (
     CombinedLight,
     LightCalibration,
@@ -58,13 +59,14 @@ from .models import (
 from .room_engine import RoomEngine
 from .room_models import ModeRoomSettings, Room, new_room_id
 from .snapshot import _resolve_area_id, affected_entities, capture_live_items
-from .store import IQLightStore, make_log_store
+from .store import IQLightStore, make_base_store, make_log_store
 from .wled_devices import expand_targets
 
 _LOGGER = logging.getLogger(__name__)
 
 # Several lights usually change at once: send the new picture only once.
 LIGHT_PUBLISH_DELAY = 0.3
+BASE_SAVE_DELAY = 1.0
 
 
 class IQLightRuntime:
@@ -101,7 +103,12 @@ class IQLightRuntime:
             delivery=self.delivery,
             on_change=self.publish,
             get_phase=self.current_phase,
+            get_day=self._day_clock,
             log=self.log,
+        )
+        self._base_store = make_base_store(hass)
+        self.rooms.base.on_handled = lambda: self._base_store.async_delay_save(
+            lambda: dict(self.rooms.base.handled), BASE_SAVE_DELAY
         )
         self._room_unsub: CALLBACK_TYPE | None = None
         self._light_unsub: CALLBACK_TYPE | None = None
@@ -112,6 +119,7 @@ class IQLightRuntime:
         self._phase_unsub: CALLBACK_TYPE | None = None
         self._last_phase_id: str | None = None
         self._max_elevation: tuple[Any, float] | None = None
+        self._sun_times: tuple[Any, tuple[int | None, int | None]] | None = None
 
     def _track_delivery_states(
         self, entity_ids: list[str], async_cb: AsyncStateCallback
@@ -259,6 +267,7 @@ class IQLightRuntime:
     async def start(self) -> None:
         await self.store.async_load()
         await self.log.async_load()
+        self.rooms.base.load(await self._base_store.async_load())
         self._refresh_auto_reset_listener()
         self._refresh_room_listener()
         self._last_phase_id = (phase := self.current_phase()) and phase.id
@@ -267,6 +276,17 @@ class IQLightRuntime:
     # ------------------------------------------------------------- Tagesverlauf
     def _sun_minutes(self, day: Any) -> tuple[int | None, int | None]:
         """Local sunrise/sunset of `day` in minutes after midnight (None if unknown)."""
+        where = self.hass.config
+        key = (day, getattr(where, "latitude", None), getattr(where, "longitude", None))
+        if self._sun_times is None or self._sun_times[0] != key:
+            self._sun_times = (key, self._calc_sun_minutes(day))
+        return self._sun_times[1]
+
+    def _day_clock(self) -> DayClock:
+        now = dt_util.now()
+        return DayClock(now, *self._sun_minutes(now.date()))
+
+    def _calc_sun_minutes(self, day: Any) -> tuple[int | None, int | None]:
         try:
             from homeassistant.helpers.sun import get_astral_event_date
 
@@ -355,6 +375,7 @@ class IQLightRuntime:
         """Every minute: a new phase follows at once, the curve every few minutes."""
         if self.stopped:
             return
+        self._tick_base_light()
         moment = self.current_phase()
         phase_id = moment.phase.id if moment else None
         step = max(1, int(self.config.daylight.follow_minutes))
@@ -365,6 +386,10 @@ class IQLightRuntime:
         self.publish()
         # Also with every switch off: a room may follow its scene „Natürliches Licht“.
         self.hass.async_create_task(self.rooms.async_phase_changed())
+
+    @callback
+    def _tick_base_light(self) -> None:
+        self.hass.async_create_task(self.rooms.base.async_tick())
 
     async def save_daylight(self, raw_plan: dict[str, Any]) -> DaylightPlan:
         """Store the global day plan; running lights follow a changed active phase."""
@@ -423,6 +448,7 @@ class IQLightRuntime:
         self.rooms.stop()
         self._listeners.clear()
         await self.log.async_flush()
+        await self._base_store.async_save(dict(self.rooms.base.handled))
 
     def _clear_device_triggers(self) -> None:
         self._device_trigger_gen += 1
@@ -489,6 +515,8 @@ class IQLightRuntime:
         self.rooms.update_power()
         if not self.rooms.any_enabled():
             return
+        # Whatever led here (start, room switch, new rules) may start or end a Grundlicht.
+        self._tick_base_light()
         tracked = self.rooms.tracked_entities()
         if tracked:
 
@@ -690,6 +718,14 @@ class IQLightRuntime:
             if not self.rooms.is_enabled(room.id):
                 continue
             rs = profile.room_settings(room.id)
+            if self.rooms.base.due(room.id, profile) or self.rooms.base.marked(room.id):
+                _add_many(
+                    [
+                        e
+                        for e in expand_targets(self.hass, room.lights)
+                        if entity_domain(e) in ("light", "switch")
+                    ]
+                )
             if rs.on_activate == "items" and rs.items:
                 items = [ProfileItem.from_dict(i) for i in rs.items]
                 _add_many(affected_entities(self.hass, items))
@@ -1234,11 +1270,17 @@ class IQLightRuntime:
         await self.rooms.async_resume(room)
 
     async def preview_room_mode(
-        self, room_id: str, raw_settings: dict[str, Any], transition: float = 1.0
+        self,
+        room_id: str,
+        raw_settings: dict[str, Any],
+        transition: float = 1.0,
+        base_part: str | None = None,
     ) -> ExecutionResult:
         """Live-test one room's configured mode lights without switching modes."""
         room = self.get_room(room_id)
         settings = ModeRoomSettings.from_dict(raw_settings)
+        if base_part is not None:
+            return await self.rooms.async_preview_base(room, settings, base_part)
         settings.items = [ProfileItem.from_dict(i).to_dict() for i in settings.items]
         if settings.on_activate == "scene" and not settings.activate_scene:
             settings.on_activate = "keep"

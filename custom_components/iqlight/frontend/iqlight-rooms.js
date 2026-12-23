@@ -1,4 +1,4 @@
-/* IQLight 0.35.0 · rooms tab and per-mode room rules · zero dependencies */
+/* IQLight 0.36.0 · rooms tab and per-mode room rules · zero dependencies */
 import {
   LIGHT_KIND_META,
   brightnessToPercent,
@@ -8,9 +8,18 @@ import {
   itemSwatchColor,
   percentToBrightness,
   roomKindMeta,
-} from "./iqlight-utils.js?v=0.35.0";
-import { formatCalibrationBadge } from "./iqlight-combined.js?v=0.35.0";
-import { bindCardDrag } from "./iqlight-sort.js?v=0.35.0";
+} from "./iqlight-utils.js?v=0.36.0";
+import { formatCalibrationBadge } from "./iqlight-combined.js?v=0.36.0";
+import { bindCardDrag } from "./iqlight-sort.js?v=0.36.0";
+import {
+  EMPTY_BASE_LIGHT,
+  activeBaseLight,
+  baseMotionLight,
+  bindBaseLight,
+  choiceSummary,
+  renderBaseLight,
+  renderBaseStatus,
+} from "./iqlight-base.js?v=0.36.0";
 
 const ROOM_CAL_KELVINS = [2700, 3500, 4000, 5000, 6500];
 
@@ -425,7 +434,8 @@ export function effectiveRoomBehavior(defaults, rs) {
     // Room time window wins; otherwise the global one applies (only under "Global").
     motion_time_from: rs?.motion_time_from ? rs.motion_time_from : gMotion ? d.motion_time_from : null,
     motion_time_to: rs?.motion_time_from ? rs.motion_time_to : gMotion ? d.motion_time_to : null,
-    motion_daylight: Boolean(gMotion ? d.motion_daylight : b.motion_daylight),
+    // With an own light for motion in the Grundlicht the Tagesverlauf does not apply.
+    motion_daylight: Boolean(gMotion ? d.motion_daylight : b.motion_daylight) && !baseMotionLight(d, rs),
     motion_dim_before_off: Boolean(gMotion ? d.motion_dim_before_off : b.motion_dim_before_off),
     motion_dim_percent: gMotion ? d.motion_dim_percent : b.motion_dim_percent,
     motion_dim_seconds: gMotion ? d.motion_dim_seconds : b.motion_dim_seconds,
@@ -687,6 +697,7 @@ export function emptyRoomSettings(defaults) {
     daylight_phases: {},
     motion_targets: {},
     switch_targets: {},
+    base_light: JSON.parse(JSON.stringify(EMPTY_BASE_LIGHT)),
   };
 }
 
@@ -830,7 +841,7 @@ function findEntry(catalog, eid) {
   return null;
 }
 
-function nameOf(catalog, eid) {
+export function nameOf(catalog, eid) {
   const hit = findEntry(catalog, eid)?.name;
   if (hit) return hit;
   if (String(eid || "").startsWith("device_trigger.")) {
@@ -866,7 +877,7 @@ function roomKindSummaryBadges(room, catalog) {
     .join("")}</div>`;
 }
 
-function options(list, value) {
+export function options(list, value) {
   return list
     .map(
       ([k, label]) =>
@@ -875,7 +886,7 @@ function options(list, value) {
     .join("");
 }
 
-function slotOptionsScenes(catalog, room) {
+export function slotOptionsScenes(catalog, room) {
   const areaId = typeof room === "string" ? room : room?.area_id;
   const roomName = typeof room === "object" && room?.name ? room.name.trim().toLowerCase() : "";
   const isMatch = (s) =>
@@ -920,7 +931,7 @@ function getSlotFilter(panel, slotKey) {
   return panel._roomSlotFilters[slotKey];
 }
 
-function buildSlotSelectOptionsHtml(cat, slotKey, areaId, selected, filter) {
+export function buildSlotSelectOptionsHtml(cat, slotKey, areaId, selected, filter) {
   const selectedSet = new Set(selected || []);
   const opts = filterSlotOptions(cat, slotKey, areaId, filter).filter(
     (e) => !selectedSet.has(e.entity_id)
@@ -1015,7 +1026,7 @@ export function hasActiveWindowOverride(ov) {
   );
 }
 
-function isSubPanelOpen(openSubPanels, key, defaultOpen = false) {
+export function isSubPanelOpen(openSubPanels, key, defaultOpen = false) {
   if (!openSubPanels) return defaultOpen;
   if (openSubPanels.has(`${key}:open`)) return true;
   if (openSubPanels.has(`${key}:closed`)) return false;
@@ -1243,6 +1254,7 @@ export function renderRoomsTab(panel) {
                     : ""
                 }
               ${s.partially_paused ? '<span class="badge badge-lock">Teilweise pausiert</span>' : ""}
+              ${renderBaseStatus(s)}
               ${renderPowerStatus(room, s, cat)}
               ${room.automation_room ? "" : roomKindSummaryBadges(room, cat)}
             </div>
@@ -1293,13 +1305,13 @@ const TARGET_INPUTS = [
   ["switches", "switch_targets", "Lichtschalter / Taster", "mdi:light-switch"],
 ];
 
-function targetLights(room) {
+export function targetLights(room) {
   return (room.lights || []).filter(
     (id) => /^(light|switch|wled_device)\./.test(id) && !room.power_switches?.includes(id)
   );
 }
 
-function isRelayTarget(cat, id) {
+export function isRelayTarget(cat, id) {
   return id.startsWith("switch.") ||
     (findEntry(cat, id)?.supported_color_modes || []).join() === "onoff";
 }
@@ -1551,7 +1563,7 @@ const EMPTY_POWER_RULE = {
   off_minutes: null,
 };
 
-const CONDITION_STATES = [
+export const CONDITION_STATES = [
   ["on", "an"],
   ["off", "aus"],
   ["armed_night", "Alarm: Nacht scharf"],
@@ -2114,7 +2126,7 @@ function renderRoomRulesDrawer(panel) {
       </div>
       ${panel._rrCopy ? renderCopyRulesBox(panel._rrCopy, draft, room, profiles, dirty) : ""}
       <div style="margin-top:12px;">
-        ${renderSingleRoomModeBody(draft, room, cat, panel._openSubPanels)}
+        ${renderSingleRoomModeBody(draft, room, cat, panel._openSubPanels, panel._baseQuery)}
       </div>
       <div class="drawer-footer">
         <button type="button" class="btn btn-primary" data-rr-save="1"><ha-icon icon="mdi:content-save"></ha-icon> Für Modus speichern</button>
@@ -2912,7 +2924,7 @@ export const VARIANT_LIGHT_MODES = [
   ["disabled", "Bewegungsmelder deaktiviert"],
 ];
 
-function rgbToHex(rgb) {
+export function rgbToHex(rgb) {
   if (!Array.isArray(rgb) || rgb.length !== 3) return "#ff0000";
   return `#${rgb.map((v) => Number(v).toString(16).padStart(2, "0")).join("")}`;
 }
@@ -3298,7 +3310,7 @@ function buildMotionFlowHtml(flowOn, effOffAction, motionOffMinutes, flowOff) {
     <span>Keine Bewegung${minText}: <b>${escapeHtml(flowOff)}</b></span>`;
 }
 
-export function renderSingleRoomModeBody(profile, room, cat, openSubPanels = null) {
+export function renderSingleRoomModeBody(profile, room, cat, openSubPanels = null, queries = {}) {
   const relayRoom = roomOnlyRelays(room, cat);
   const defaults = relayRoom
     ? relayDefaults(profile.room_defaults)
@@ -3312,12 +3324,15 @@ export function renderSingleRoomModeBody(profile, room, cat, openSubPanels = nul
   const b = effectiveRoomBehavior(defaults, rs);
   const start = effectiveActivate(defaults, rs);
   const effOffAction = b.motion_off_action || "off";
-  const flowOn = b.motion_daylight && !relay
+  const baseMotion = relay ? null : baseMotionLight(defaults, rs);
+  const flowOn = baseMotion
+    ? choiceSummary(baseMotion, cat)
+    : b.motion_daylight && !relay
     ? `Tagesverlauf${DAYLIGHT.status?.phase_name ? ` (${DAYLIGHT.status.phase_name})` : ""}`
     : rs.motion_scene
       ? nameOf(cat, rs.motion_scene)
       : "Lichter an";
-  const flowOff =
+  const offText =
     effOffAction === "keep"
       ? "An lassen"
       : effOffAction === "scene"
@@ -3327,6 +3342,8 @@ export function renderSingleRoomModeBody(profile, room, cat, openSubPanels = nul
         : effOffAction === "restore"
           ? "Modus-Licht"
           : "Lichter aus";
+  const base = effOffAction === "keep" ? null : activeBaseLight(defaults, rs);
+  const flowOff = !base ? offText : base.always ? "Grundlicht" : `Grundlicht (sonst ${offText})`;
   const powerList = room.power_switches || [];
   const motionSensors = room.motion_sensors || [];
   const switches = room.switches || [];
@@ -3345,7 +3362,7 @@ export function renderSingleRoomModeBody(profile, room, cat, openSubPanels = nul
     if (defaults.motion_time_from && defaults.motion_time_to) {
       globalMotionParts.push(`${defaults.motion_time_from}–${defaults.motion_time_to}`);
     }
-    if (defaults.motion_daylight && !relay) globalMotionParts.push("Tagesverlauf");
+    if (defaults.motion_daylight && !relay && !baseMotion) globalMotionParts.push("Tagesverlauf");
   }
   const globalLuxSensor = defaults.motion_lux_sensor || room.lux_sensor;
   // Say plainly where the lux sensor comes from: the global defaults may leave
@@ -3727,6 +3744,7 @@ export function renderSingleRoomModeBody(profile, room, cat, openSubPanels = nul
           : ""
       }
     </div>
+    ${renderBaseLight(room, rs, defaults, cat, openSubPanels, { sun: DAYLIGHT.status, queries })}
 
     ${
       motionSensors.length === 0
@@ -3764,12 +3782,14 @@ export function renderSingleRoomModeBody(profile, room, cat, openSubPanels = nul
                   </div>
                   ${relay ? RELAY_HINT : ""}
                   ${
-                    !gMotion && !relay
+                    !gMotion && !relay && !baseMotion
                       ? `<label class="check-row" style="margin:6px 0;"><input type="checkbox" data-rb="${escapeHtml(room.id)}|motion_daylight" ${b.motion_daylight ? "checked" : ""} /> Tagesverlauf: Licht folgt den Tagesphasen (Natürliches Licht)</label>`
                       : ""
                   }
+                  ${baseMotion ? `<div class="item-meta">Das Licht bei Bewegung ist oben beim Grundlicht unter „Erweitert“ eingestellt.</div>` : ""}
                   <div class="form-grid compact">
                     ${
+                      !baseMotion &&
                       (!b.motion_daylight || relay) &&
                       (rs.motion_scene || (!relay && isSubPanelOpen(openSubPanels, `mscene:${room.id}`, false)))
                         ? `<label class="field">Szene bei Bewegung (statt Licht an)
@@ -3808,6 +3828,7 @@ export function renderSingleRoomModeBody(profile, room, cat, openSubPanels = nul
                   ${b.motion_daylight && !gMotion && !relay ? renderRoomDaylight(room, rs, cat, openSubPanels) : ""}
                   ${
                     !relay &&
+                    !baseMotion &&
                     !b.motion_daylight &&
                     !rs.motion_scene &&
                     !isSubPanelOpen(openSubPanels, `mscene:${room.id}`, false)
@@ -4072,12 +4093,13 @@ export function renderModeRooms(panel) {
                 <span class="badge ${b.motion_enabled ? "badge-open" : "badge-lock"}">${b.motion_enabled ? "Bewegung an" : "Bewegung aus"}</span>
                 <span class="badge ${b.switch_action === "ignore" ? "badge-lock" : "badge-info"}">${escapeHtml(switchActionShort(b.switch_action))}</span>
                 ${b.window_action !== "normal" ? `<span class="badge badge-lock">${escapeHtml(windowActionLabel(b.window_action))}</span>` : ""}
+                ${activeBaseLight(defaults, rs) ? `<span class="badge badge-info">Grundlicht</span>` : ""}
                 ${hasOwn ? `<span class="badge badge-info">eigene Regeln</span>` : ""}
               </span>
               <span class="item-meta" style="width:100%;">Start: ${escapeHtml(activateSummary(start.action, roomOnlyRelays(room, cat) ? null : start) + startScene)} · ${escapeHtml(behaviorSummary(b))}</span>
             </summary>
             <div class="room-box-body">
-              ${renderSingleRoomModeBody(p, room, cat, panel._openSubPanels)}
+              ${renderSingleRoomModeBody(p, room, cat, panel._openSubPanels, panel._baseQuery)}
             </div>
           </details>`;
         })
@@ -4228,9 +4250,10 @@ function bindKelvinPresets(root) {
   if (!root) return;
   root.querySelectorAll("[data-kelvin-set]").forEach((btn) =>
     btn.addEventListener("click", () => {
-      const [scope, field, k] = btn.dataset.kelvinSet.split("|");
-      const range = [...root.querySelectorAll('input[type="range"][data-rb]')].find(
-        (el) => el.dataset.rb === `${scope}|${field}`
+      const parts = btn.dataset.kelvinSet.split("|");
+      const k = parts.pop();
+      const range = [...root.querySelectorAll('input[type="range"].kelvin-range')].find(
+        (el) => (el.dataset.rb ?? el.dataset.bl) === parts.join("|")
       );
       if (!range) return;
       range.value = k;
@@ -4266,11 +4289,11 @@ export function kelvinLabel(k) {
 }
 
 /** Warm ↔ cold slider with a Normalweiß mark for one behaviour field. */
-function renderKelvinSlider(scope, field, kelvin) {
-  const key = `${escapeHtml(scope)}|${field}`;
+export function renderKelvinSlider(scope, field, kelvin, attr = "data-rb") {
+  const key = `${escapeHtml(scope)}|${escapeHtml(field)}`;
   const pos = ((KELVIN_NORMAL - KELVIN_MIN) / (KELVIN_MAX - KELVIN_MIN)) * 100;
   return `<div style="font-size:12px;font-weight:700;margin-top:4px;">${escapeHtml(kelvinLabel(kelvin))}</div>
-             <input type="range" class="kelvin-range" min="${KELVIN_MIN}" max="${KELVIN_MAX}" step="100" value="${kelvin}" list="kelvin-marks" data-rb="${key}"
+             <input type="range" class="kelvin-range" min="${KELVIN_MIN}" max="${KELVIN_MAX}" step="100" value="${kelvin}" list="kelvin-marks" ${attr}="${key}"
                style="width:100%;margin:6px 0 0;-webkit-appearance:none;appearance:none;height:14px;border-radius:999px;border:1px solid rgba(128,128,128,0.35);background:linear-gradient(90deg,#ffa94d 0%,#ffe9c7 ${pos.toFixed(1)}%,#f8fbff ${pos.toFixed(1)}%,#bcd7ff 100%);" />
              <datalist id="kelvin-marks"><option value="${KELVIN_NORMAL}"></option></datalist>
              <div style="position:relative;height:30px;font-size:11px;color:var(--secondary-text-color,#9ca3af);">
@@ -4279,6 +4302,7 @@ function renderKelvinSlider(scope, field, kelvin) {
                <span style="position:absolute;right:0;">Kaltweiß</span>
              </div>
              <div style="display:flex;gap:6px;flex-wrap:wrap;">
+               ${attr === "data-bl" ? `<button type="button" class="btn btn-sm" data-kelvin-set="${key}|2200">Volles Warmweiß 2200 K</button>` : ""}
                <button type="button" class="btn btn-sm" data-kelvin-set="${key}|2700">Warm 2700 K</button>
                <button type="button" class="btn btn-sm" data-kelvin-set="${key}|${KELVIN_NORMAL}">Normal ${KELVIN_NORMAL} K</button>
                <button type="button" class="btn btn-sm" data-kelvin-set="${key}|6000">Kalt 6000 K</button>
@@ -4392,7 +4416,7 @@ export function setBehaviorField(target, field, el) {
   target[field] = parseBehaviorValue(field, el);
 }
 
-function hexToRgb(hex) {
+export function hexToRgb(hex) {
   const m = /^#?([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(hex || "");
   return m ? [parseInt(m[1], 16), parseInt(m[2], 16), parseInt(m[3], 16)] : null;
 }
@@ -4463,6 +4487,7 @@ function bindSingleRoomModeEvents(panel, p, { onDirty = null, root = null } = {}
     flowEl.innerHTML = buildMotionFlowHtml(flowOn, offAction, Number(value || 0), flowOff);
   };
 
+  bindBaseLight(r, panel, { settingsFor, markDirty });
   bindAdoptLux(r.querySelector("#global-defaults"));
   r.querySelectorAll("[data-gd-tab]").forEach((el) =>
     el.addEventListener("click", () => {

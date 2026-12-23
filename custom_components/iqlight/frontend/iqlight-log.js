@@ -1,6 +1,6 @@
-/* IQLight 0.35.0 · Protokoll tab: what IQLight switched in the last 7 days */
-import { escapeHtml, formatTimestamp } from "./iqlight-utils.js?v=0.35.0";
-import { entityName } from "./iqlight-overview.js?v=0.35.0";
+/* IQLight 0.36.0 · Protokoll tab: what IQLight switched in the last 7 days */
+import { escapeHtml, formatTimestamp } from "./iqlight-utils.js?v=0.36.0";
+import { entityName } from "./iqlight-overview.js?v=0.36.0";
 
 const PAGE = 100;
 const POLL_MS = 5000;
@@ -11,6 +11,7 @@ const SOURCE = {
   switch: { label: "Lichtschalter", icon: "mdi:light-switch" },
   window: { label: "Fenster / Tür", icon: "mdi:window-open-variant" },
   mode: { label: "Modus", icon: "mdi:palette-outline" },
+  base: { label: "Grundlicht", icon: "mdi:weather-night" },
   daylight: { label: "Tagesverlauf", icon: "mdi:weather-sunset" },
   power: { label: "Vorschalt-Strom", icon: "mdi:power-plug-outline" },
   manual: { label: "Von Hand im Panel", icon: "mdi:gesture-tap" },

@@ -1,5 +1,5 @@
-/* IQLight 0.35.0 · native ES module sidebar panel · zero build step */
-import { DESIGN_CSS, LOGO, masterSwitch } from "./iqlight-design.js?v=0.35.0";
+/* IQLight 0.36.0 · native ES module sidebar panel · zero build step */
+import { DESIGN_CSS, LOGO, masterSwitch } from "./iqlight-design.js?v=0.36.0";
 import {
   PRESET_COLORS,
   PRESET_ICONS,
@@ -11,8 +11,8 @@ import {
   liveSubscription,
   percentToBrightness,
   profileStatsText,
-} from "./iqlight-utils.js?v=0.35.0";
-import { bindCombinedTab, renderCombinedTab } from "./iqlight-combined.js?v=0.35.0";
+} from "./iqlight-utils.js?v=0.36.0";
+import { bindCombinedTab, renderCombinedTab } from "./iqlight-combined.js?v=0.36.0";
 import {
   bindModeRooms,
   bindRoomsTab,
@@ -20,9 +20,9 @@ import {
   renderModeRooms,
   renderRoomsTab,
   setDaylightContext,
-} from "./iqlight-rooms.js?v=0.35.0";
-import { bindCardDrag } from "./iqlight-sort.js?v=0.35.0";
-import { bindDaylightTab, renderDaylightTab } from "./iqlight-daylight.js?v=0.35.0";
+} from "./iqlight-rooms.js?v=0.36.0";
+import { bindCardDrag } from "./iqlight-sort.js?v=0.36.0";
+import { bindDaylightTab, renderDaylightTab } from "./iqlight-daylight.js?v=0.36.0";
 import {
   OVERVIEW_CSS,
   bindOverviewTab,
@@ -31,11 +31,11 @@ import {
   litRooms,
   renderOverviewTab,
   tickOverview,
-} from "./iqlight-overview.js?v=0.35.0";
-import { LOG_CSS, bindLogTab, renderLogTab, tickLog } from "./iqlight-log.js?v=0.35.0";
+} from "./iqlight-overview.js?v=0.36.0";
+import { LOG_CSS, bindLogTab, renderLogTab, tickLog } from "./iqlight-log.js?v=0.36.0";
 
-const FRONTEND_VERSION = "0.35.0";
-const PANEL_TAG = "iqlight-panel-0-35-0";
+const FRONTEND_VERSION = "0.36.0";
+const PANEL_TAG = "iqlight-panel-0-36-0";
 
 // Lamps report their new state a moment after the command (Hue up to a few seconds).
 const LIGHTS_SETTLE_MS = 5000;
@@ -730,6 +730,7 @@ details.room-box[open] > summary { margin-bottom: 10px; }
 .power-rule { margin: 8px 0 0; }
 .power-rule h4 { margin: 18px 0 6px; font-size: 14px; color: var(--iq-link); }
 .power-rule h4:first-child { margin-top: 0; }
+[data-base-card] h4 { margin: 16px 0 6px; font-size: 14px; color: var(--iq-link); }
 .power-rule .chips { margin-top: 8px; }
 .power-cond {
   display: grid;

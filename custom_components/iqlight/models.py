@@ -246,6 +246,8 @@ class LightProfile:
         if settings is None:
             settings = ModeRoomSettings(behavior=RoomBehavior(**self.room_defaults.to_dict()))
         merged = self._merged_behavior(settings)
+        if self.room_settings(room_id).motion_light is not None:
+            merged.motion_daylight = False  # the Grundlicht says how bright motion makes it
         if not relay:
             return merged
         d = self.room_defaults

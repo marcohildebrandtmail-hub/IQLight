@@ -4,6 +4,17 @@ Lokale Home-Assistant-Integration für **Lichtprofile, Live-Snapshots und Automa
 
 > **Wichtig:** IQLight greift nach der Installation **nicht** in bestehende Home-Assistant-Automatisierungen ein. Alles läuft vollständig lokal und opt-in.
 
+## Grundlicht: schwaches Licht statt ganz aus (v0.36.0)
+
+Räume können jetzt ein **Grundlicht** haben, zum Beispiel volles Warmweiß bei 1 %. Für IQLight zählt es als „aus“: Bewegungsmelder und Lichtschalter machen das Licht an wie immer, und überall, wo IQLight es sonst ausschalten würde, kommt das Grundlicht zurück. Du findest es pro Raum und Modus unter **Räume → Modus-Regeln → Grundlicht**. Nach dem Update ist es überall aus.
+
+- **Licht:** Helligkeit und Weißton oder Farbe für alle Lampen, für einzelne Lampen auf Wunsch abweichend. Oder Szenen, bei mehreren Hue-Zonen eine je Zone. Reine Relais werden einfach eingeschaltet.
+- **Zeit:** Von Sonnenuntergang bis Sonnenaufgang, auf Wunsch mit Versatz oder festen Uhrzeiten, oder **Immer, auch am Tag**.
+- **Lichtschalter:** Bei Grundlicht macht der erste Druck hell, der nächste schaltet ganz aus, auch das Grundlicht. Es kommt zurück, sobald das nächste Mal Licht an war, zum Beispiel durch Bewegung. Mit **Erst am nächsten Abend wieder einschalten** bleibt es bis dahin aus. Bei Relais schaltet schon der erste Druck aus.
+- **Erweitert:** Bedingungen („nur, wenn jemand zu Hause ist“), eine Pause („solange ein Partylicht läuft“), ein eigenes Licht bei Bewegung und Melder, die das Grundlicht sofort zurückholen.
+- Setzt ein Modus beim Start schon ein eigenes Licht im Raum, bleibt das Grundlicht dort aus.
+- Die Übersicht nennt Räume, in denen nur das Grundlicht an ist, in einer eigenen Zeile. Im Protokoll steht als Auslöser „Grundlicht“.
+
 ## Modus in Automatisierungen auswählen (v0.35.0)
 
 Die Aktion **„IQLight: Modus aktivieren“** (bisher „Profil aktivieren“) zeigt im Automatisierungs-Editor jetzt ein **Dropdown mit allen Modi** statt eines Textfelds für die ID. Neue, umbenannte und gelöschte Modi erscheinen dort von allein. Bei **„Bewegungsmelder im Raum pausieren / fortsetzen“** wählst du genauso den Raum aus.

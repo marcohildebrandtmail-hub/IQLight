@@ -21,7 +21,7 @@ import re
 from dataclasses import dataclass, field, replace
 from typing import Any
 
-from .daylight import DaylightRoomPhase
+from .daylight import DaylightRoomPhase, parse_hm
 from .device_triggers import DEVICE_TRIGGER_DOMAIN, is_device_trigger_id
 from .wled_devices import WLED_DEVICE_DOMAIN, WLED_DEVICE_PREFIX
 
@@ -45,7 +45,8 @@ SWITCH_DOMAINS = (
     "button",
     DEVICE_TRIGGER_DOMAIN,
 )
-MOTION_DOMAINS = ("binary_sensor",)
+# A helper (input_boolean) counts too, e.g. one that a camera check switches on.
+MOTION_DOMAINS = ("binary_sensor", "input_boolean")
 WINDOW_DOMAINS = ("binary_sensor", "input_boolean")
 LUX_DOMAINS = ("sensor",)
 
@@ -858,6 +859,162 @@ class RoomVariant:
         )
 
 
+# "rule": what the motion rule says (Tagesverlauf, scene or plain "Licht an").
+LIGHT_CHOICE_MODES = ("light", "scene", "rule")
+BASE_LIGHT_KELVIN = 2200  # the warmest white most lamps can do
+
+
+@dataclass
+class LightChoice:
+    """How a light looks: brightness and colour, or scenes (e.g. one per Hue zone)."""
+
+    mode: str = "light"
+    brightness_pct: int = 100
+    kelvin: int | None = None  # white; None = colour unchanged
+    rgb: list[int] | None = None  # wins over kelvin
+    scenes: list[str] = field(default_factory=list)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "mode": self.mode,
+            "brightness_pct": self.brightness_pct,
+            "kelvin": self.kelvin,
+            "rgb": list(self.rgb) if self.rgb else None,
+            "scenes": list(self.scenes),
+        }
+
+    @classmethod
+    def from_dict(
+        cls, raw: Any, default: LightChoice, *, allow_rule: bool = False
+    ) -> LightChoice:
+        if not isinstance(raw, dict):
+            return replace(default, scenes=list(default.scenes))
+        modes = LIGHT_CHOICE_MODES if allow_rule else LIGHT_CHOICE_MODES[:2]
+        scenes = _entity_list(raw.get("scenes"), ("scene",))
+        mode = _choice(raw.get("mode"), modes, default.mode)
+        rgb = _optional_rgb(raw.get("rgb"))
+        return cls(
+            mode=default.mode if mode == "scene" and not scenes else mode,
+            brightness_pct=(
+                _optional_int(raw.get("brightness_pct"), 1, 100) or default.brightness_pct
+            ),
+            kelvin=None if rgb else _optional_int(raw.get("kelvin"), 1500, 10000),
+            rgb=rgb,
+            scenes=scenes,
+        )
+
+
+DAY_POINT_TYPES = ("time", "sunrise", "sunset")
+
+
+@dataclass
+class DayPoint:
+    """A time of day: a clock time, or sunrise/sunset plus/minus some minutes."""
+
+    type: str = "time"
+    time: str = "00:00"
+    offset_minutes: int = 0
+
+    def minute(self, sunrise: int | None, sunset: int | None) -> int | None:
+        """Minutes after midnight today, None while the sun times are unknown."""
+        if self.type == "time":
+            return parse_hm(self.time)
+        sun = sunrise if self.type == "sunrise" else sunset
+        return None if sun is None else max(0, min(1439, sun + self.offset_minutes))
+
+    def to_dict(self) -> dict[str, Any]:
+        return {"type": self.type, "time": self.time, "offset_minutes": self.offset_minutes}
+
+    @classmethod
+    def from_dict(cls, raw: Any, default: DayPoint) -> DayPoint:
+        if not isinstance(raw, dict):
+            return default
+        offset = _optional_int(raw.get("offset_minutes"), -720, 720)
+        return cls(
+            type=_choice(raw.get("type"), DAY_POINT_TYPES, default.type),
+            time=_optional_hhmm(raw.get("time")) or default.time,
+            offset_minutes=default.offset_minutes if offset is None else offset,
+        )
+
+
+@dataclass
+class BaseLight:
+    """Grundlicht: a dimmed light that is on when nobody needs light, e.g. at night.
+
+    For the rules it counts as "off": motion and switches work as always, and wherever
+    IQLight would switch the light off, the base light returns. Only a wall switch (or
+    anyone else outside IQLight) switches it off completely.
+    """
+
+    enabled: bool = False
+    always: bool = False  # day and night, `start` and `end` do not count then
+    start: DayPoint = field(default_factory=lambda: DayPoint("sunset", "17:00"))
+    end: DayPoint = field(default_factory=lambda: DayPoint("sunrise", "08:00"))
+    light: LightChoice = field(
+        default_factory=lambda: LightChoice(brightness_pct=1, kelvin=BASE_LIGHT_KELVIN)
+    )
+    lights: list[str] = field(default_factory=list)  # empty = every light of the room
+    # Lamps with a brightness and colour of their own (not used with scenes).
+    own: dict[str, LightChoice] = field(default_factory=dict)
+    # What motion switches on in this room, also while the base light itself is off;
+    # see `ModeRoomSettings.motion_light`.
+    motion: LightChoice = field(default_factory=lambda: LightChoice(mode="rule"))
+    # Only while all of them hold (e.g. someone is at home), otherwise it goes off.
+    conditions: list[VariantCondition] = field(default_factory=list)
+    # While one of them holds the base light keeps its hands off (party, effect light).
+    pause_conditions: list[VariantCondition] = field(default_factory=list)
+    # Once switched off completely, it returns after the next time the light was on.
+    # True: not before the next evening, motion then only gives light for its own time.
+    stay_off: bool = False
+    # Motion here brings it back right away (e.g. in the morning on the stairs).
+    wake_sensors: list[str] = field(default_factory=list)
+
+    def look(self, lamp: str) -> LightChoice:
+        return self.own.get(lamp, self.light)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "enabled": self.enabled,
+            "always": self.always,
+            "start": self.start.to_dict(),
+            "end": self.end.to_dict(),
+            "light": self.light.to_dict(),
+            "lights": list(self.lights),
+            "own": {lamp: look.to_dict() for lamp, look in self.own.items()},
+            "motion": self.motion.to_dict(),
+            "conditions": [c.to_dict() for c in self.conditions],
+            "pause_conditions": [c.to_dict() for c in self.pause_conditions],
+            "stay_off": self.stay_off,
+            "wake_sensors": list(self.wake_sensors),
+        }
+
+    @classmethod
+    def from_dict(cls, raw: Any) -> BaseLight:
+        base = cls()
+        if not isinstance(raw, dict):
+            return base
+        light = LightChoice.from_dict(raw.get("light"), base.light)
+        own = raw.get("own")
+        return cls(
+            enabled=bool(raw.get("enabled", False)),
+            always=bool(raw.get("always", False)),
+            start=DayPoint.from_dict(raw.get("start"), base.start),
+            end=DayPoint.from_dict(raw.get("end"), base.end),
+            light=light,
+            lights=_entity_list(raw.get("lights"), CONTROL_DOMAINS),
+            own={
+                lamp: replace(LightChoice.from_dict(look, light), mode="light", scenes=[])
+                for lamp, look in (own.items() if isinstance(own, dict) else ())
+                if _domain(lamp) in CONTROL_DOMAINS
+            },
+            motion=LightChoice.from_dict(raw.get("motion"), base.motion, allow_rule=True),
+            conditions=_conditions(raw.get("conditions")),
+            pause_conditions=_conditions(raw.get("pause_conditions")),
+            stay_off=bool(raw.get("stay_off", False)),
+            wake_sensors=_entity_list(raw.get("wake_sensors"), MOTION_DOMAINS),
+        )
+
+
 @dataclass
 class ModeRoomSettings:
     """How one room behaves while one mode is active."""
@@ -897,6 +1054,20 @@ class ModeRoomSettings:
     # lights or ALL_TARGETS. Inputs not listed follow the room's assignment.
     motion_targets: dict[str, list[str] | str] = field(default_factory=dict)
     switch_targets: dict[str, list[str] | str] = field(default_factory=dict)
+    # Grundlicht: dimmed light without motion. Room level, there is no global default.
+    base_light: BaseLight = field(default_factory=BaseLight)
+
+    @property
+    def has_base_light(self) -> bool:
+        """A light the mode itself sets in this room goes before the Grundlicht."""
+        return self.base_light.enabled and self.on_activate not in MODE_LIGHT_ACTIONS
+
+    @property
+    def motion_light(self) -> LightChoice | None:
+        """What motion gives in a room with Grundlicht, None = the normal motion rule."""
+        if not self.has_base_light or self.base_light.motion.mode == "rule":
+            return None
+        return self.base_light.motion
 
     def __post_init__(self) -> None:
         if self.use_global_motion is None:
@@ -926,6 +1097,10 @@ class ModeRoomSettings:
         for variant in self.variants:
             # An empty list means "all lights": never widen a variant by removing a light.
             variant.lights = _replace_ids(variant.lights, old, new) or variant.lights
+        base = self.base_light
+        base.lights = _replace_ids(base.lights, old, new) or base.lights
+        for lamp in [t for t in base.own if t in old]:
+            base.own[new] = base.own.pop(lamp)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -956,6 +1131,7 @@ class ModeRoomSettings:
             "variants": [v.to_dict() for v in self.variants],
             "motion_targets": _dump_targets(self.motion_targets),
             "switch_targets": _dump_targets(self.switch_targets),
+            "base_light": self.base_light.to_dict(),
         }
 
     @classmethod
@@ -1106,6 +1282,7 @@ class ModeRoomSettings:
             ][:10],
             motion_targets=_mode_targets(raw.get("motion_targets"), MOTION_DOMAINS),
             switch_targets=_mode_targets(raw.get("switch_targets"), SWITCH_DOMAINS),
+            base_light=BaseLight.from_dict(raw.get("base_light")),
             # A category on "Eigene" uses its live values; a parked copy is stale then.
             parked={
                 k: v
