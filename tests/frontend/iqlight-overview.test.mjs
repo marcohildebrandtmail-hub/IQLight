@@ -108,6 +108,15 @@ test("light called by the scene „Natürliches Licht“ is named as such", () =
   assert.doesNotMatch(html, /Von außen eingeschaltet/);
 });
 
+test("light kept on by an open hatch has no off timer", () => {
+  const state = structuredClone(STATE);
+  Object.assign(state.room_status.kueche.groups[0], { source: "contact", off_at: null, off_minutes: null, off_action: null });
+  const html = renderOverviewTab({ _state: state, _hass: HASS, _catalog: {} });
+  assert.match(html, /An, solange offen ist/);
+  assert.match(html, /geht beim Schließen aus/);
+  assert.doesNotMatch(html, /Per Bewegungsmelder an/);
+});
+
 test("light totals count every light once, also when it is in two rooms", () => {
   assert.deepEqual(lightTotals(STATE), { on: 1, total: 2 });
   const st = structuredClone(STATE);

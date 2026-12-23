@@ -10,7 +10,7 @@ Every mode (profile) decides per room what happens:
 * whether motion sensors switch the light (and which scene, per sensor if wanted),
 * what a wall switch does (nothing, toggle, bright, scene, restore the mode scene)
   and for how long motion is paused afterwards,
-* what an open window does (nothing, block motion, turn lights off).
+* what an open window does (nothing, block motion, turn lights off or on).
 
 A mode has *room defaults*; a room inside a mode either uses them or has its own rules.
 """
@@ -55,7 +55,12 @@ SWITCH_ACTIONS = (
     "ignore", "toggle", "instant", "bright", "bright_normal", "on", "max_on", "max_toggle",
     "off", "scene", "scene_on", "restore",
 )
-WINDOW_ACTIONS = ("normal", "block_motion", "lights_off", "lights_off_and_block", "light_on")
+# "light_on" acts like one short motion (off timer), "light_while_open" keeps the light on
+# until the door/window is closed again.
+WINDOW_ACTIONS = (
+    "normal", "block_motion", "lights_off", "lights_off_and_block", "light_on",
+    "light_while_open",
+)
 ACTIVATE_ACTIONS = ("keep", "off", "light", "scene", "items")
 # Mode-wide default: only what makes sense for every room (a scene belongs to one room).
 GLOBAL_ACTIVATE_ACTIONS = ("keep", "off", "light")
@@ -683,7 +688,8 @@ class WindowOverride:
     """Per window / door tweak inside a mode/room."""
 
     action: str | None = None
-    scene: str | None = None  # "light_on": this scene instead of the motion light
+    # "light_on" / "light_while_open": this scene instead of the motion light
+    scene: str | None = None
     delay_seconds: float | None = None  # None = like the room
 
     def to_dict(self) -> dict[str, Any]:

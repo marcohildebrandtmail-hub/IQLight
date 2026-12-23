@@ -1,9 +1,10 @@
-/* IQLight 0.37.0 · live overview tab (rooms with lights on, running timers) */
-import { brightnessToPercent, escapeHtml, formatOffDelay, formatTimestamp } from "./iqlight-utils.js?v=0.37.0";
+/* IQLight 0.38.0 · live overview tab (rooms with lights on, running timers) */
+import { brightnessToPercent, escapeHtml, formatOffDelay, formatTimestamp } from "./iqlight-utils.js?v=0.38.0";
 
 const SOURCE = {
   motion: { label: "Per Bewegungsmelder an", icon: "mdi:motion-sensor" },
   switch: { label: "Per Lichtschalter an", icon: "mdi:light-switch" },
+  contact: { label: "An, solange offen ist", icon: "mdi:door-open" },
   mode: { label: "Licht vom Modus", icon: "mdi:palette-outline" },
   scene: { label: "Szene „Natürliches Licht“", icon: "mdi:weather-sunset" },
   base: { label: "Grundlicht", icon: "mdi:weather-night" },
@@ -154,6 +155,8 @@ function groupHtml(group, ctx) {
     }
   } else if (group.source === "switch") {
     lines.push('<ha-icon icon="mdi:timer-off-outline"></ha-icon> Kein Aus-Timer, bleibt an bis zum nächsten Schalterdruck');
+  } else if (group.source === "contact") {
+    lines.push('<ha-icon icon="mdi:timer-off-outline"></ha-icon> Kein Aus-Timer, geht beim Schließen aus');
   }
   if (group.paused_until) {
     lines.push(`<ha-icon icon="mdi:motion-sensor-off"></ha-icon> Bewegungsmelder gesperrt noch ${countdown(group.paused_until, nowSec)} · bis ${clock(group.paused_until)}`);

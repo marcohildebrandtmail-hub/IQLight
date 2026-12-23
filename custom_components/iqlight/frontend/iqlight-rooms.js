@@ -1,4 +1,4 @@
-/* IQLight 0.37.0 · rooms tab and per-mode room rules · zero dependencies */
+/* IQLight 0.38.0 · rooms tab and per-mode room rules · zero dependencies */
 import {
   LIGHT_KIND_META,
   brightnessToPercent,
@@ -8,9 +8,9 @@ import {
   itemSwatchColor,
   percentToBrightness,
   roomKindMeta,
-} from "./iqlight-utils.js?v=0.37.0";
-import { formatCalibrationBadge } from "./iqlight-combined.js?v=0.37.0";
-import { bindCardDrag } from "./iqlight-sort.js?v=0.37.0";
+} from "./iqlight-utils.js?v=0.38.0";
+import { formatCalibrationBadge } from "./iqlight-combined.js?v=0.38.0";
+import { bindCardDrag } from "./iqlight-sort.js?v=0.38.0";
 import {
   EMPTY_BASE_LIGHT,
   activeBaseLight,
@@ -24,7 +24,7 @@ import {
   renderBaseStatus,
   renderGlobalBaseLight,
   usesGlobalBase,
-} from "./iqlight-base.js?v=0.37.0";
+} from "./iqlight-base.js?v=0.38.0";
 
 const ROOM_CAL_KELVINS = [2700, 3500, 4000, 5000, 6500];
 
@@ -148,8 +148,31 @@ export const WINDOW_ACTIONS = [
   ["block_motion", "Bewegungsmelder ignorieren"],
   ["lights_off", "Licht ausschalten"],
   ["lights_off_and_block", "Licht aus & Bewegung sperren"],
-  ["light_on", "Beim Öffnen Licht an (wie Bewegung)"],
+  ["light_while_open", "Auf: Licht an, Zu: Licht aus"],
+  ["light_on", "Auf: Licht an, aus nach Zeit"],
 ];
+
+// Actions that switch the light on, so the contact can have its own scene.
+const WINDOW_LIGHT_ACTIONS = ["light_while_open", "light_on"];
+
+/** What the two "Licht an" actions do exactly, "" for the others. */
+export function windowActionHint(action, b) {
+  if (action === "light_while_open") {
+    return "Das Licht bleibt an, bis wieder geschlossen ist. Nachlaufzeit, Uhrzeit und Helligkeit aus den Bewegungsregeln gelten hier nicht.";
+  }
+  if (action === "light_on") {
+    const min = Number(b.motion_off_minutes || 0);
+    return min > 0 && b.motion_off_action !== "keep"
+      ? `Wie eine kurze Bewegung: Das Licht geht nach ${String(min).replace(".", ",")} Min. aus, auch wenn noch offen ist.`
+      : "Wie eine kurze Bewegung: Es gelten die Regeln für Bewegungsmelder.";
+  }
+  return "";
+}
+
+function windowHintHtml(action, b) {
+  const text = windowActionHint(action, b);
+  return text ? `<div class="item-meta window-hint" style="flex-basis:100%;">${escapeHtml(text)}</div>` : "";
+}
 
 export const ACTIVATE_ACTIONS = [
   ["keep", "Nichts ändern"],
@@ -3327,6 +3350,7 @@ function renderLightDefaultsForm(d, cat, rooms = []) {
           <input type="number" min="0" max="3600" step="1" value="${Number(d.window_delay_seconds || 0)}" data-rb="default|window_delay_seconds" />
         </label>
       </div>
+      ${windowHintHtml(d.window_action, d)}
     </div>`;
 }
 
@@ -3688,7 +3712,7 @@ export function renderSingleRoomModeBody(profile, room, cat, openSubPanels = nul
   let windowOverridesHtml = "";
   if (gWindow) {
     windowOverridesHtml = globalDeviceHint("Kontakt", windows, cat);
-  } else if (windows.length === 1 && activeWinOvs.length === 0 && b.window_action !== "light_on") {
+  } else if (windows.length === 1 && activeWinOvs.length === 0 && !WINDOW_LIGHT_ACTIONS.includes(b.window_action)) {
     windowOverridesHtml = `<div class="item-meta" style="margin-top:8px;">Kontakt: <b>${escapeHtml(nameOf(cat, windows[0]))}</b></div>`;
   } else if (windows.length >= 1) {
     const key = `window:${room.id}`;
@@ -3705,6 +3729,7 @@ export function renderSingleRoomModeBody(profile, room, cat, openSubPanels = nul
           ? `<div style="margin-top:6px;">${windows
               .map((eid) => {
                 const ov = rs.window_overrides?.[eid] || { action: null };
+                const action = ov.action || b.window_action;
                 return `
                   <div class="override-row">
                     <span style="min-width:170px;"><b>${escapeHtml(nameOf(cat, eid))}</b></span>
@@ -3713,14 +3738,15 @@ export function renderSingleRoomModeBody(profile, room, cat, openSubPanels = nul
                         <option value="" ${!ov.action ? "selected" : ""}>Wie Raum (${escapeHtml(windowActionLabel(b.window_action))})</option>
                         ${options(WINDOW_ACTIONS, ov.action)}
                       </select>
-                      <input type="number" min="0" max="3600" step="1" style="max-width:150px;"
-                        placeholder="Verzögerung: ${Number(b.window_delay_seconds || 0)} s" title="Verzögerung in Sekunden (leer = wie Raum)"
-                        value="${ov.delay_seconds ?? ""}" data-mrw="${escapeHtml(room.id)}|${escapeHtml(eid)}|delay_seconds" />
+                      <label class="unit-field" title="Reagiert erst, wenn so lange offen ist (leer = wie Raum)">Verzögerung
+                        <input type="number" min="0" max="3600" step="1" placeholder="${Number(b.window_delay_seconds || 0)}"
+                          value="${ov.delay_seconds ?? ""}" data-mrw="${escapeHtml(room.id)}|${escapeHtml(eid)}|delay_seconds" /> s</label>
                       ${
-                        (ov.action || b.window_action) === "light_on"
+                        WINDOW_LIGHT_ACTIONS.includes(action)
                           ? sceneSelect(`data-mrw="${escapeHtml(room.id)}|${escapeHtml(eid)}|scene"`, cat, room, ov.scene, "Licht wie bei Bewegung")
                           : ""
                       }
+                      ${ov.action ? windowHintHtml(ov.action, b) : ""}
                     </div>
                   </div>`;
               })
@@ -4062,7 +4088,8 @@ export function renderSingleRoomModeBody(profile, room, cat, openSubPanels = nul
                     <label class="field">Verzögerung (Sekunden, 0 = sofort)
                       <input type="number" min="0" max="3600" step="1" value="${Number(b.window_delay_seconds || 0)}" data-rb="${escapeHtml(room.id)}|window_delay_seconds" />
                     </label>
-                  </div>`
+                  </div>
+                  ${windowHintHtml(b.window_action, b)}`
             }
             ${windowOverridesHtml}
           </div>`

@@ -184,6 +184,9 @@ class RoomEngine:
         self.states: dict[str, RoomRuntimeState] = {}
         # Contacts opened but still within their delay: (room id, entity) -> cancel.
         self._window_pending: dict[tuple[str, str], Callable[[], None]] = {}
+        # Contacts set to "light_while_open" that switched the light on: closing them ends
+        # it, also after the mode or the rule has changed in the meantime.
+        self._contact_lit: set[tuple[str, str]] = set()
         # Running "Strom aus" timers: Vorschalt-Schalter -> (cancel, unix time).
         self._power_off: dict[str, tuple[Callable[[], None], float]] = {}
         # Counts the commands per room and light group, see `_command_token`.
@@ -477,6 +480,15 @@ class RoomEngine:
             if (room.id, eid) not in self._window_pending
             and self.window_action_for(room, eid, active_mode)
             in ("block_motion", "lights_off_and_block")
+        ]
+
+    def holding_contacts(self, room: Room, mode: LightProfile | None = None) -> list[str]:
+        """Open doors/windows that keep the light on until they are closed."""
+        return [
+            eid
+            for eid in self.windows_open(room)
+            if (room.id, eid) not in self._window_pending
+            and self.window_action_for(room, eid, mode) == "light_while_open"
         ]
 
     def _pause_status(self, room: Room) -> tuple[float | None, bool]:
@@ -1124,6 +1136,12 @@ class RoomEngine:
     def _adopt_group(self, room: Room, mode: LightProfile) -> None:
         behavior = self._behavior(mode, room)
         settings = mode.room_settings(room.id)
+        if self.holding_contacts(room, mode) and self.lights_on(room):
+            # On until the door/window is closed, with or without a motion sensor.
+            lit = [t for t in room.lights if self._is_on(t)]
+            if not self._control(room).mode_on and not self.base.keeps(room, lit, mode):
+                self._own_by_motion(room, self._motion_off_rule(room, mode, None))
+            return
         if (
             not any(
                 (ov := settings.sensor_overrides.get(eid)) is None or ov.enabled
@@ -1183,9 +1201,19 @@ class RoomEngine:
                         self._refresh_bright_off(group, rs)
             elif role == "window":
                 old_s, new_s = _state(old), _state(new)
+                key = (room.id, entity_id)
+                lit = key in self._contact_lit or (
+                    old_s == "on"
+                    and key not in self._window_pending
+                    and self.window_action_for(room, entity_id) == "light_while_open"
+                )
                 if new_s == "on" and old_s not in ("on", *_INVALID):
                     await self.async_window_opened(room, entity_id)
-                elif old_s == "on" and new_s != "on":
+                elif lit and new_s in _INVALID:
+                    # Lost its connection while open: nobody is left in the dark. If it
+                    # comes back closed, the light goes off then.
+                    self._contact_lit.add(key)
+                elif (old_s == "on" or lit) and new_s != "on":
                     await self.async_window_closed(room, entity_id)
             elif role == "variant":
                 await self.async_variant_changed(room, entity_id, old, new)
@@ -1557,33 +1585,33 @@ class RoomEngine:
                 cancel_existing=False,
             )
 
+    def _motion_ignored(self, room: Room, mode: LightProfile, sensor: str) -> str | None:
+        """Why motion at `sensor` does not count here right now, None if it does."""
+        behavior = self._behavior(mode, room)
+        if not behavior.motion_enabled:
+            return f"{mode.name}: Bewegungsmelder aus"
+        override = mode.room_settings(room.id).sensor_overrides.get(sensor)
+        if override is not None and not override.enabled:
+            return f"{sensor} in {mode.name} deaktiviert"
+        variant = self.active_variant(room, mode)
+        if variant is not None and variant.light_mode == "disabled":
+            return f"Zustandsvariante „{variant.name}“"
+        if self.is_paused(self._scope(room)):
+            return "nach Lichtschalter pausiert"
+        if self.blocking_windows_open(room, mode):
+            return "Fenster offen"
+        return self._motion_window_reason(behavior, variant)
+
     def _prepare_motion(self, room: Room, sensor: str) -> bool:
         """Update ownership/timers and tell the caller whether to switch this group on."""
         if not self.is_enabled(room.id):
             return False
         mode = self._get_mode()
         behavior = self._behavior(mode, room)
-        settings = mode.room_settings(room.id)
+        override = mode.room_settings(room.id).sensor_overrides.get(sensor)
         rs = self._control(room)
 
-        if not behavior.motion_enabled:
-            self._note(room, f"Bewegung ignoriert ({mode.name}: Bewegungsmelder aus)")
-            return False
-        override = settings.sensor_overrides.get(sensor)
-        if override is not None and not override.enabled:
-            self._note(room, f"Bewegung ignoriert ({sensor} in {mode.name} deaktiviert)")
-            return False
-        variant = self.active_variant(room, mode)
-        if variant is not None and variant.light_mode == "disabled":
-            self._note(room, f"Bewegung ignoriert (Zustandsvariante „{variant.name}“)")
-            return False
-        if self.is_paused(self._scope(room)):
-            self._note(room, "Bewegung ignoriert (nach Lichtschalter pausiert)")
-            return False
-        if self.blocking_windows_open(room, mode):
-            self._note(room, "Bewegung ignoriert (Fenster offen)")
-            return False
-        if (reason := self._motion_window_reason(behavior, variant)) is not None:
+        if (reason := self._motion_ignored(room, mode, sensor)) is not None:
             self._note(room, f"Bewegung ignoriert ({reason})")
             return False
 
@@ -1702,6 +1730,7 @@ class RoomEngine:
             not self.is_enabled(room.id)
             or not rs.auto_on
             or rs.bright_off_motion_sensor not in room.motion_sensors
+            or self.holding_contacts(room)
             or (rs.paused_until is not None and rs.paused_until > self._now())
         ):
             return None
@@ -1782,6 +1811,8 @@ class RoomEngine:
     def _schedule_off(self, room: Room, minutes: float) -> None:
         rs = self._control(room)
         self._cancel_off(rs)
+        if self.holding_contacts(room):
+            return  # on until the door/window is closed, see `_contact_light_off`
 
         async def _off() -> None:
             with self._action("motion", room):
@@ -1901,7 +1932,7 @@ class RoomEngine:
             )
         return True
 
-    async def _undim(self, room: Room) -> None:
+    async def _undim(self, room: Room, source: str = "Bewegung") -> None:
         """Motion during the dim warning: back to the brightness from before."""
         rs = self._control(room)
         restore, rs.dim_restore = rs.dim_restore, None
@@ -1912,7 +1943,7 @@ class RoomEngine:
                 await self._call(
                     "light", "turn_on", {"entity_id": eid, "brightness": bri, "transition": 0.5}
                 )
-        self._note(room, "Bewegung → wieder hell")
+        self._note(room, f"{source} → wieder hell")
 
     def _take_over(self, group: Room, *, switch_on: bool, mode_on: bool = False) -> None:
         """A switch decides about these lights now: motion's timer and rules end."""
@@ -2428,6 +2459,109 @@ class RoomEngine:
             self._note(room, "Fenster offen → Bewegungsmelder pausiert")
         elif action == "light_on":
             await self._door_pulse(room, window, opened=True)
+        elif action == "light_while_open":
+            await self._contact_light_on(room, window)
+
+    async def _contact_light_on(self, room: Room, window: str) -> None:
+        """Door/window set to "Auf: Licht an, Zu: Licht aus" was opened.
+
+        A direct command like a wall switch: it does not depend on the motion rules (on/off,
+        time window, lux limit, pause). Only the look of the light is that of motion.
+        """
+        room = self._eff(room)
+        mode = self._get_mode()
+        source = "Tür/Fenster auf"
+        self._contact_lit.add((room.id, window))
+        with self._action("window", room, trigger=window):
+            self._release_orphans(room, room.lights)
+            groups = room.control_groups()
+            ready: list[Room] = []
+            for group in groups:
+                rs = self._control(group)
+                self._cancel_off(rs)
+                self._cancel_bright_off(rs, release=True)
+                if (
+                    (rs.auto_on or rs.switch_on or rs.mode_on)
+                    and self.lights_on(group)
+                    and not self.base.showing(room.id, group.lights)
+                ):
+                    await self._undim(group, source)
+                    continue
+                self.base.yield_to(room.id, group.lights)
+                self._own_by_motion(group, self._motion_off_rule(group, mode, None))
+                ready.append(group)
+            if not ready:
+                self._note(room, f"{source}, Licht war schon an")
+                return
+            self._supersede_mode_items([eid for group in ready for eid in group.lights])
+            override = mode.room_settings(room.id).window_overrides.get(window)
+            await self._motion_light(
+                room,
+                ready,
+                window,
+                source=source,
+                unrestricted=len(ready) == len(groups),
+                door_scene=override.scene if override else None,
+            )
+
+    async def _contact_light_off(self, room: Room, window: str, *, by_rule: bool) -> None:
+        """The door/window that kept the light on was closed: light off.
+
+        It stays on where the mode has set it, or where a motion sensor still sees someone
+        (who closed the door from the inside); then motion switches it off as always.
+        `by_rule` is False if the rule or the mode has changed since it was opened.
+        """
+        mode = self._get_mode()
+        self._contact_lit.discard((room.id, window))
+        with self._action("window", room, trigger=window):
+            if self.holding_contacts(room, mode):
+                self._note(room, "Tür/Fenster zu, noch eins offen → Licht bleibt an")
+                return
+            off: list[Room] = []
+            for group in room.control_groups():
+                rs = self._control(group)
+                if rs.mode_on or (rs.switch_on and not by_rule):
+                    continue
+                if self.lights_on(group) and self._leave_to_motion(group, mode):
+                    self._note(room, "Tür/Fenster zu, noch Bewegung → Licht bleibt an")
+                    continue
+                off.append(group)
+            lamps = [eid for group in off for eid in group.lights]
+            if not by_rule:
+                by_mode = self.set_by_mode(room, mode)
+                lamps = [eid for eid in lamps if eid not in by_mode]
+            if not lamps:
+                return
+            back = self.base.returning(room.id, lamps)
+            for group in off:
+                self._take_over(group, switch_on=False)
+            self._release_orphans(room, lamps)
+            self._supersede_mode_items(lamps)
+            if rest := [eid for eid in lamps if eid not in back]:
+                await self.lamps_off(room, rest)
+                self._note(room, "Tür/Fenster zu → Licht aus")
+            if back:
+                await self.base.async_return(room.id, back, "Tür/Fenster zu → Grundlicht")
+
+    def _leave_to_motion(self, group: Room, mode: LightProfile) -> bool:
+        """Hand this lit group to a motion sensor that still sees someone, if there is one."""
+        sensor = self._active_motion_sensor(group, mode)
+        if sensor is None:
+            return False
+        rs = self._control(group)
+        if rs.switch_on and self.is_paused(self._scope(group)):
+            return True  # motion takes over by itself when the pause ends
+        override = mode.room_settings(group.id).sensor_overrides.get(sensor)
+        if (
+            self._motion_ignored(group, mode, sensor) is not None
+            or self._motion_brightness_reason(group, self._behavior(mode, group), override)
+            is not None
+        ):
+            return False
+        self._own_by_motion(group, self._motion_off_rule(group, mode, override))
+        rs.bright_off_motion_sensor = sensor
+        self._refresh_bright_off(group, rs)
+        return True
 
     async def _door_pulse(self, room: Room, window: str, *, opened: bool) -> None:
         """Door/window set to "Licht an": acts like one short motion.
@@ -2459,6 +2593,11 @@ class RoomEngine:
         mode = self._get_mode()
         room = self._eff(room, mode)
         action = self.window_action_for(room, window, mode) if window else None
+        while_open = action == "light_while_open"
+        if window and (while_open or (room.id, window) in self._contact_lit):
+            await self._contact_light_off(room, window, by_rule=while_open)
+            self._on_change()
+            return
         if action == "light_on":
             await self._door_pulse(room, window, opened=False)
         # A contact that did not touch light or motion must not switch the light on again.
@@ -3122,6 +3261,7 @@ class RoomEngine:
         for cancel in self._window_pending.values():
             cancel()
         self._window_pending.clear()
+        self._contact_lit.clear()
         for eid in list(self._power_off):
             self._cancel_power_off(eid)
         self.delivery.stop()
@@ -3145,8 +3285,12 @@ class RoomEngine:
         """The room was deleted: also drop contacts still waiting for their delay."""
         self.reset_room(room_id)
         self.base.clear(room_id)
+        self._forget_contacts(room_id)
         for key in [k for k in self._window_pending if k[0] == room_id]:
             self._window_pending.pop(key)()
+
+    def _forget_contacts(self, room_id: str) -> None:
+        self._contact_lit = {key for key in self._contact_lit if key[0] != room_id}
 
     def motion_owned(self, room_id: str) -> bool:
         """True if motion switched on a light of this room that still has to go off."""
@@ -3164,6 +3308,7 @@ class RoomEngine:
             if not self.is_enabled(rid):
                 self.reset_room(rid)
                 self.base.clear(rid)
+                self._forget_contacts(rid)
 
     def reset_all(self) -> None:
         """Cancel all timers and forget runtime light ownership flags."""
@@ -3231,7 +3376,10 @@ class RoomEngine:
                 rs,
             )
         now = self._now()
-        if rs.auto_on:
+        held = rs.auto_on and bool(self.holding_contacts(room, mode))
+        if held:
+            source = "contact"
+        elif rs.auto_on:
             source = "motion"
         elif rs.switch_on:
             source = "switch"
@@ -3252,7 +3400,7 @@ class RoomEngine:
         if rs.daylight_sent is not None:
             bri, kelvin, phase = rs.daylight_sent
             daylight = {"brightness_pct": bri, "kelvin": kelvin, "phase": phase}
-        off_action = rs.active_off_action if rs.auto_on else None
+        off_action = rs.active_off_action if rs.auto_on and not held else None
         if off_action not in (None, "keep") and self.base.returning(room.id, group.lights):
             off_action = "base"
         return {
@@ -3261,7 +3409,7 @@ class RoomEngine:
             "source": source,
             "motion": self.motion_active(group, mode),
             "off_at": rs.off_at if rs.off_at and rs.off_at > now else None,
-            "off_minutes": off_minutes if rs.auto_on else None,
+            "off_minutes": off_minutes if rs.auto_on and not held else None,
             "off_action": off_action,
             "paused_until": paused_until if paused_until and paused_until > now else None,
             "daylight": daylight,

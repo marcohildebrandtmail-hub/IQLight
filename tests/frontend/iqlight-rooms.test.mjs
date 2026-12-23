@@ -39,6 +39,7 @@ import {
   automationOptionsHtml,
   renderVariants,
   renderSingleRoomModeBody,
+  windowActionHint,
   slotOptions,
 } from "../../custom_components/iqlight/frontend/iqlight-rooms.js";
 
@@ -735,6 +736,26 @@ test("Tür/Fenster auf → Licht an mit optionaler Szene", () => {
   assert.match(html, /value="light_on"/);
   assert.match(html, /data-mrw="flur\|binary_sensor.tuer\|scene"/);
   assert.equal(hasActiveWindowOverride({ action: null, scene: "scene.x" }), true);
+});
+
+test("Luke: Auf = Licht an, Zu = Licht aus", () => {
+  const room = { id: "dach", name: "Dachboden", lights: ["light.a"], windows: ["binary_sensor.luke", "binary_sensor.fenster"], motion_sensors: [], switches: [] };
+  const profile = {
+    id: "normal",
+    room_defaults: { motion_off_minutes: 2.5 },
+    rooms: { dach: { use_global_window: false, behavior: {}, window_overrides: { "binary_sensor.luke": { action: "light_while_open", delay_seconds: 5 } } } },
+  };
+  const render = () => renderSingleRoomModeBody(profile, room, {}, new Set(["window:dach:open"]));
+  let html = render();
+  assert.match(html, /<option value="light_while_open" selected>Auf: Licht an, Zu: Licht aus<\/option>/);
+  assert.match(html, /data-mrw="dach\|binary_sensor.luke\|scene"/);
+  assert.doesNotMatch(html, /data-mrw="dach\|binary_sensor.fenster\|scene"/);
+  assert.equal(html.match(/window-hint/g).length, 1);
+  assert.match(html, /bleibt an, bis wieder geschlossen ist/);
+  profile.rooms.dach.window_overrides["binary_sensor.luke"].action = "light_on";
+  html = render();
+  assert.match(html, /geht nach 2,5 Min. aus, auch wenn noch offen ist/);
+  assert.equal(windowActionHint("lights_off", {}), "");
 });
 
 test("Fenster/Tür: Verzögerung im Raum und je Kontakt", () => {
