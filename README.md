@@ -4,6 +4,16 @@ Lokale Home-Assistant-Integration für **Lichtprofile, Live-Snapshots und Automa
 
 > **Wichtig:** IQLight greift nach der Installation **nicht** in bestehende Home-Assistant-Automatisierungen ein. Alles läuft vollständig lokal und opt-in.
 
+## Helligkeit je Lampe angleichen (v0.41.0)
+
+Leuchten manche LED-Streifen bei gleicher Einstellung heller als andere, gleichst du sie jetzt direkt bei den Lampen des Raums an: **Räume → ⋯ → Bearbeiten → Lichter**. Neben jeder Lampe steht ihre Helligkeit, ein Tipp darauf öffnet die Regler.
+
+- **Testlicht für den ganzen Raum:** Alle Lampen gehen auf dieselbe Helligkeit (10, 40 oder 80 %) und denselben Weißton. Schiebst du einen Regler, ohne dass es an ist, geht es von selbst an. Die Lampe ändert sich beim Schieben sofort mit.
+- Regle am besten die hellere Lampe herunter. Über 100 % hilft nur bei gedimmtem Licht.
+- Lampen hinter einem Vorschalt-Schalter bekommen Strom und kommen nach, sobald sie erreichbar sind.
+- Der Tagesverlauf wartet während des Vergleichs und bis 2 Minuten danach. Dann bekommt Licht, das per Bewegung an ist, wieder seine normalen Werte.
+- Die Korrektur gilt in jedem Modus, wenn IQLight die Helligkeit vorgibt. Hue-Szenen und WLED-Presets bleiben, wie sie sind. Es sind dieselben Werte wie bei „Korrektur & Live-Abgleich“ unter **Kombi-Leuchten**, vorhandene Korrekturen bleiben erhalten.
+
 ## Licht in 5 Sekunden aus (v0.40.0)
 
 In der **Übersicht** steht neben „Per Bewegungsmelder an“ ein kleiner Knopf mit durchgestrichenem Bewegungsmelder. Ein Tipp verkürzt den laufenden Timer auf **5 Sekunden**, danach geht das Licht aus oder zurück auf das Grundlicht.

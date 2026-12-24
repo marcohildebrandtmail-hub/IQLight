@@ -42,7 +42,7 @@ from .daylight import (
     solar_elevation,
     sun_factor,
 )
-from .delivery import PROFILE_SCOPE, AsyncStateCallback, SmartDelivery
+from .delivery import PROFILE_SCOPE, AsyncStateCallback, SmartDelivery, is_available
 from .device_triggers import parse_device_trigger
 from .engine import sync_external_blockers
 from .models import (
@@ -1507,6 +1507,9 @@ class IQLightRuntime:
         eid = str(entity_id or "").strip()
         if entity_domain(eid) != "light":
             raise ValueError(f"Ungültige Licht-Entität: {eid}")
+        for room in self.config.rooms.values():
+            if self.rooms.has_light(room, eid):
+                self.rooms.hold_test_light(room, [eid])
         bri_pct = max(1, min(100, int(round(float(test_brightness_pct)))))
         bri_255 = max(1, min(255, int(round(bri_pct * 255 / 100.0))))
         kelvin = max(1500, min(10000, int(round(float(test_kelvin)))))
@@ -1515,6 +1518,9 @@ class IQLightRuntime:
         )
         cl = self.combined_light_for_entity(eid)
         if cl is not None:
+            channels = (cl.warm_entity_id, cl.cold_entity_id)
+            if not any(is_available(self.hass.states.get(ch)) for ch in channels):
+                raise ValueError(f"Leuchte nicht erreichbar: {cl.name}")
             warm_bri, cold_bri = cct_to_channels(
                 bri_255,
                 kelvin,
@@ -1556,15 +1562,14 @@ class IQLightRuntime:
 
         st = self.hass.states.get(eid)
         if st is None or str(st.state) in ("unavailable", "unknown"):
-            raise ValueError(f"Leuchte nicht erreichbar: {eid}")
+            raise ValueError(f"Leuchte nicht erreichbar: {self._entity_name(eid) or eid}")
         attrs = getattr(st, "attributes", None) or {}
         modes = {str(m).lower() for m in (attrs.get("supported_color_modes") or ())}
         data: dict[str, Any] = {"entity_id": eid}
         eff_bri = max(1, min(255, int(round(bri_255 * cal.brightness_scale / 100.0))))
         if modes != {"onoff"}:
             data["brightness"] = eff_bri
-        supports_ct = "color_temp" in modes or attrs.get("min_color_temp_kelvin") is not None
-        if supports_ct:
+        if self.rooms.supports_kelvin(eid):
             send_k = max(1500, min(10000, kelvin + cal.kelvin_offset))
             lo_k = attrs.get("min_color_temp_kelvin")
             hi_k = attrs.get("max_color_temp_kelvin")
@@ -1583,47 +1588,21 @@ class IQLightRuntime:
     async def preview_room_kelvin(
         self, room_id: str, *, kelvin: int, brightness_pct: int = 80
     ) -> dict[str, Any]:
-        """Set all lights in a room to the same target kelvin using saved calibrations."""
+        """Set all lights in a room to the same test light using saved calibrations."""
         room = self.get_room(room_id)
+        kelvin = max(1500, min(10000, int(kelvin)))
+        brightness_pct = max(1, min(100, int(brightness_pct)))
         with self.log.action(
-            "manual", room_id=room.id, room_name=room.name, text=f"Test mit {kelvin} K"
+            "manual",
+            room_id=room.id,
+            room_name=room.name,
+            text=f"Testlicht {kelvin} K, {brightness_pct} %",
         ):
-            return await self._preview_room_kelvin(room, kelvin, brightness_pct)
-
-    async def _preview_room_kelvin(
-        self, room: Room, kelvin: int, brightness_pct: int
-    ) -> dict[str, Any]:
-        if room.power_switches:
-            await self.delivery.turn_on_power_switches(room.power_switches)
-        targets = [eid for eid in room.lights if entity_domain(eid) == "light"]
-        if not targets:
-            return {"room_id": room.id, "applied": 0, "errors": []}
-
-        coros = []
-        for eid in targets:
-            cl = self.combined_light_for_entity(eid)
-            if cl is not None:
-                k_off = cl.kelvin_offset
-                b_scale = cl.brightness_scale
-            else:
-                cal = self.config.light_calibrations.get(eid) or LightCalibration()
-                k_off = cal.kelvin_offset
-                b_scale = cal.brightness_scale
-            coros.append(
-                self._preview_calibration(
-                    eid,
-                    test_kelvin=kelvin,
-                    test_brightness_pct=brightness_pct,
-                    kelvin_offset=k_off,
-                    brightness_scale=b_scale,
-                )
-            )
-        outcomes = await asyncio.gather(*coros, return_exceptions=True)
-        applied = 0
-        errors: list[str] = []
-        for eid, outcome in zip(targets, outcomes, strict=True):
-            if isinstance(outcome, Exception):
-                errors.append(f"{eid}: {outcome}")
-            else:
-                applied += 1
-        return {"room_id": room.id, "applied": applied, "errors": errors}
+            result = await self.rooms.async_test_light(room, brightness_pct, kelvin)
+        waiting = self.delivery.pending_for_scope(room.id)
+        return {
+            "room_id": room.id,
+            "applied": result.applied,
+            "waiting": [self._entity_name(eid) or eid for eid in waiting],
+            "errors": result.errors,
+        }
