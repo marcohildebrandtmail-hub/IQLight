@@ -8,9 +8,17 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 
 from .activity_log import SOURCES
+from .combined_lights import BRIGHTNESS_MODES, LightCalibration
 from .const import DOMAIN
 from .runtime import IQLightRuntime
 from .snapshot import async_build_catalog, capture_live_items
+
+# Without these fields (an older page) the factor `brightness_scale` applies.
+_BRIGHTNESS_POINTS = {
+    vol.Optional("brightness_mode"): vol.In(BRIGHTNESS_MODES),
+    vol.Optional("brightness_low"): vol.Coerce(int),
+    vol.Optional("brightness_high"): vol.Coerce(int),
+}
 
 
 def get_runtime(hass: HomeAssistant) -> IQLightRuntime:
@@ -686,6 +694,7 @@ async def ws_delete_combined_light(
         vol.Required("entity_id"): str,
         vol.Required("kelvin_offset"): vol.Coerce(int),
         vol.Required("brightness_scale"): vol.Coerce(int),
+        **_BRIGHTNESS_POINTS,
     }
 )
 @websocket_api.require_admin
@@ -698,7 +707,7 @@ async def ws_save_calibration(
     try:
         rt = get_runtime(hass)
         cal = await rt.save_light_calibration(
-            msg["entity_id"], msg["kelvin_offset"], msg["brightness_scale"]
+            msg["entity_id"], LightCalibration.from_dict(msg)
         )
         connection.send_result(
             msg["id"],
@@ -720,6 +729,7 @@ async def ws_save_calibration(
         vol.Optional("test_brightness_pct", default=80): vol.Coerce(int),
         vol.Optional("kelvin_offset", default=0): vol.Coerce(int),
         vol.Optional("brightness_scale", default=100): vol.Coerce(int),
+        **_BRIGHTNESS_POINTS,
     }
 )
 @websocket_api.require_admin
@@ -735,8 +745,7 @@ async def ws_preview_calibration(
             msg["entity_id"],
             test_kelvin=msg["test_kelvin"],
             test_brightness_pct=msg.get("test_brightness_pct", 80),
-            kelvin_offset=msg.get("kelvin_offset", 0),
-            brightness_scale=msg.get("brightness_scale", 100),
+            cal=LightCalibration.from_dict(msg),
         )
         connection.send_result(msg["id"], res)
     except (ValueError, TypeError, HomeAssistantError) as err:

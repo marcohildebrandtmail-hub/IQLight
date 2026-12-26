@@ -1,19 +1,35 @@
-/* IQLight 0.42.0 · combined CCT lights tab · zero dependencies */
+/* IQLight 0.43.0 · combined CCT lights tab · zero dependencies */
 import {
+  HIGH_POINT,
+  LOW_POINT,
   brightnessToPercent,
+  calibrationOf,
   escapeHtml,
   itemSwatchColor,
-} from "./iqlight-utils.js?v=0.42.0";
+  lampPercent,
+} from "./iqlight-utils.js?v=0.43.0";
 
 const CAL_TEST_KELVINS = [2700, 3500, 4000, 5000, 6500];
 
-export function formatCalibrationBadge(kelvinOffset, brightnessScale) {
-  const k = Math.round(Number(kelvinOffset) || 0);
-  const b = Math.round(Number(brightnessScale ?? 100) || 100);
+/** Short text for a correction, "" if the lamp simply gets the light of the room. */
+export function formatCalibrationBadge(raw) {
+  const cal = calibrationOf(raw);
   const parts = [];
-  if (k !== 0) parts.push(`${k > 0 ? "+" : ""}${k} K`);
-  if (b !== 100) parts.push(`${b} %`);
+  if (cal.kelvin_offset !== 0) parts.push(formatOffset(cal.kelvin_offset));
+  if (cal.brightness_mode === "points") {
+    if (cal.brightness_low !== LOW_POINT || cal.brightness_high !== HIGH_POINT) {
+      parts.push(`${cal.brightness_low}–${cal.brightness_high} %`);
+    }
+  } else if (cal.brightness_scale !== 100) {
+    parts.push(`${cal.brightness_scale} %`);
+  }
   return parts.join(" · ");
+}
+
+/** „Zweipunkt“ is set in the room, next to the test light it needs. */
+function pointsNote(raw) {
+  const cal = calibrationOf(raw);
+  return `<div class="item-meta"><b>Helligkeit: Zweipunkt.</b> Bei ${LOW_POINT} % bekommt die Leuchte ${cal.brightness_low} %, bei ${HIGH_POINT} % ${cal.brightness_high} %. Ändern unter Räume → ⋯ → Bearbeiten → Helligkeit je Lampe angleichen.</div>`;
 }
 
 function formatOffset(val) {
@@ -39,8 +55,7 @@ function scheduleCalPreview(panel, eid, draft) {
         entity_id: eid,
         test_kelvin: Number(draft.test_kelvin || 5000),
         test_brightness_pct: Number(draft.test_brightness_pct || 80),
-        kelvin_offset: Math.round(Number(draft.kelvin_offset || 0)),
-        brightness_scale: Math.round(Number(draft.brightness_scale ?? 100)),
+        ...calibrationOf(draft),
       });
     } catch (err) {
       panel._showToast(`Live-Vorschau fehlgeschlagen: ${err?.message || err}`, true);
@@ -164,10 +179,10 @@ function renderEditorCard(panel) {
           <input type="range" class="cal-range" id="cl-k-off" min="-1500" max="1500" step="50" value="${ed.kelvin_offset ?? 0}" />
           <span class="item-meta">− wärmer · + kälter</span>
         </label>
-        <label class="field">Helligkeits-Faktor (<span id="cl-b-scale-val">${ed.brightness_scale ?? 100} %</span>)
+        ${ed.brightness_mode === "points" ? pointsNote(ed) : `<label class="field">Helligkeits-Faktor (<span id="cl-b-scale-val">${ed.brightness_scale ?? 100} %</span>)
           <input type="range" class="cal-range" id="cl-b-scale" min="25" max="200" step="5" value="${ed.brightness_scale ?? 100}" />
           <span class="item-meta">100 % = unverändert</span>
-        </label>
+        </label>`}
       </div>
       <label class="check-row" style="margin-top:10px;">
         <input type="checkbox" id="cl-replace" ${panel._clReplaceInRooms !== false ? "checked" : ""} />
@@ -253,7 +268,7 @@ export function renderCombinedTab(panel) {
                 .map((cl) => {
                   const eid = cl.entity_id || `light.iqlight_${cl.id}`;
                   const live = renderLiveSummary(hassStates[eid]);
-                  const calBadge = formatCalibrationBadge(cl.kelvin_offset || 0, cl.brightness_scale ?? 100);
+                  const calBadge = formatCalibrationBadge(cl);
                   const draft = panel._calDrafts?.[eid];
                   const calOpen = Boolean(draft?.open);
                   const matchRoom = findMatchingRoom(st.rooms, eid, cl.area_id);
@@ -262,10 +277,7 @@ export function renderCombinedTab(panel) {
                     cl.min_kelvin || 2700,
                     Math.min(cl.max_kelvin || 6500, testK + Math.round(Number(draft?.kelvin_offset || 0)))
                   );
-                  const effBri = Math.max(
-                    1,
-                    Math.min(100, Math.round((Number(draft?.test_brightness_pct || 80) * Number(draft?.brightness_scale ?? 100)) / 100))
-                  );
+                  const effBri = lampPercent(draft, Number(draft?.test_brightness_pct || 80));
                   return `
                   <div class="card">
                     <div class="card-head">
@@ -334,11 +346,11 @@ export function renderCombinedTab(panel) {
                               <input type="range" class="cal-range" min="-1500" max="1500" step="50" value="${draft.kelvin_offset ?? 0}" data-cal-koff="${escapeHtml(eid)}" />
                               <span class="cal-val" data-cal-koff-val="${escapeHtml(eid)}">${formatOffset(draft.kelvin_offset || 0)}</span>
                             </div>
-                            <div class="cal-slider-row">
+                            ${draft.brightness_mode === "points" ? pointsNote(draft) : `<div class="cal-slider-row">
                               <span>Helligkeit</span>
                               <input type="range" class="cal-range" min="25" max="200" step="5" value="${draft.brightness_scale ?? 100}" data-cal-bscale="${escapeHtml(eid)}" />
                               <span class="cal-val" data-cal-bscale-val="${escapeHtml(eid)}">${draft.brightness_scale ?? 100} %</span>
-                            </div>
+                            </div>`}
                             <div class="item-meta" data-cal-eff="${escapeHtml(eid)}">Test ${testK} K / ${draft.test_brightness_pct || 80} % → gesendet: <b>${effK} K</b> · <b>${effBri} %</b> (− wärmer, + kälter)</div>
                             <div class="card-actions">
                               <button type="button" class="btn btn-sm btn-primary" data-cal-save="${escapeHtml(eid)}"><ha-icon icon="mdi:content-save"></ha-icon> Korrektur speichern</button>
@@ -603,10 +615,7 @@ export function bindCombinedTab(panel) {
         cl?.min_kelvin || 2700,
         Math.min(cl?.max_kelvin || 6500, testK + Math.round(Number(draft.kelvin_offset || 0)))
       );
-      const effBri = Math.max(
-        1,
-        Math.min(100, Math.round((Number(draft.test_brightness_pct || 80) * Number(draft.brightness_scale ?? 100)) / 100))
-      );
+      const effBri = lampPercent(draft, Number(draft.test_brightness_pct || 80));
       eff.innerHTML = `Test ${testK} K / ${draft.test_brightness_pct || 80} % → gesendet: <b>${effK} K</b> · <b>${effBri} %</b> (− wärmer, + kälter)`;
     }
   };
@@ -619,8 +628,7 @@ export function bindCombinedTab(panel) {
       } else {
         const cl = findClByEid(eid);
         panel._calDrafts[eid] = {
-          kelvin_offset: cl?.kelvin_offset ?? 0,
-          brightness_scale: cl?.brightness_scale ?? 100,
+          ...calibrationOf(cl),
           test_kelvin: panel._calDrafts[eid]?.test_kelvin || 5000,
           test_brightness_pct: panel._calDrafts[eid]?.test_brightness_pct || 80,
           open: true,
@@ -692,8 +700,7 @@ export function bindCombinedTab(panel) {
         {
           type: "iqlight/calibration/save",
           entity_id: eid,
-          kelvin_offset: Math.round(Number(draft.kelvin_offset || 0)),
-          brightness_scale: Math.round(Number(draft.brightness_scale ?? 100)),
+          ...calibrationOf(draft),
         },
         null
       );
@@ -712,8 +719,7 @@ export function bindCombinedTab(panel) {
         {
           type: "iqlight/calibration/save",
           entity_id: eid,
-          kelvin_offset: 0,
-          brightness_scale: 100,
+          ...calibrationOf(),
         },
         null
       );
@@ -721,8 +727,6 @@ export function bindCombinedTab(panel) {
         scheduleCalPreview(panel, eid, {
           test_kelvin: testK,
           test_brightness_pct: 80,
-          kelvin_offset: 0,
-          brightness_scale: 100,
         });
         delete panel._calDrafts[eid];
         panel._showToast(`Korrektur für „${findClByEid(eid)?.name || eid}“ zurückgesetzt`);

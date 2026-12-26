@@ -742,9 +742,7 @@ class Configuration:
             "rooms": {rid: r.to_dict() for rid, r in self.rooms.items()},
             "combined_lights": {cid: cl.to_dict() for cid, cl in self.combined_lights.items()},
             "light_calibrations": {
-                eid: cal.to_dict()
-                for eid, cal in self.light_calibrations.items()
-                if not cal.is_identity()
+                eid: cal.to_dict() for eid, cal in self.light_calibrations.items()
             },
             "daylight": self.daylight.to_dict(),
             "seed_version": self.seed_version,
@@ -791,7 +789,7 @@ class Configuration:
                 if not isinstance(cdata, dict):
                     continue
                 cal = LightCalibration.from_dict(cdata)
-                if not cal.is_identity():
+                if cal != LightCalibration():
                     light_calibrations[eid] = cal
         try:
             seed_version = int(raw.get("seed_version", 0))

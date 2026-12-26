@@ -750,7 +750,7 @@ class RoomEngine:
             is_combined = "iqlight_combined_id" in attrs or eid.startswith("light.iqlight_")
             if cal is not None and not is_combined:
                 if target_pct is not None:
-                    target_pct = max(1, min(100, round(target_pct * cal.brightness_scale / 100)))
+                    target_pct = cal.lamp_brightness(target_pct, full=100)
                 target_kelvin = calibrate_profile_item(item, cal).color_temp_kelvin
             if onoff:
                 onoff_lights.append(eid)

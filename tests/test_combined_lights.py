@@ -322,7 +322,16 @@ class TestCombinedLights(unittest.TestCase):
     def test_light_calibration_model_and_clamping(self) -> None:
         ident = combined.LightCalibration()
         self.assertTrue(ident.is_identity())
-        self.assertEqual(ident.to_dict(), {"kelvin_offset": 0, "brightness_scale": 100})
+        self.assertEqual(
+            ident.to_dict(),
+            {
+                "kelvin_offset": 0,
+                "brightness_scale": 100,
+                "brightness_mode": "percent",
+                "brightness_low": 10,
+                "brightness_high": 100,
+            },
+        )
 
         clamped = combined.LightCalibration.from_dict(
             {"kelvin_offset": 2500, "brightness_scale": 10}
@@ -338,14 +347,15 @@ class TestCombinedLights(unittest.TestCase):
         self.assertEqual(clamped_neg.brightness_scale, 200)
 
     def test_cct_calibration_roundtrips_and_clamping(self) -> None:
+        cal = combined.LightCalibration
         # +500 K shift and 50 % brightness scaling
         w, c = combined.cct_to_channels(
-            200, 4600, 2700, 6500, kelvin_offset=500, brightness_scale=50
+            200, 4600, 2700, 6500, cal(kelvin_offset=500, brightness_scale=50)
         )
         self.assertEqual(w + c, 100)
         self.assertGreater(c, w)
         is_on, bri, k = combined.channels_to_cct(
-            w > 0, w, c > 0, c, 2700, 6500, kelvin_offset=500, brightness_scale=50
+            w > 0, w, c > 0, c, 2700, 6500, cal(kelvin_offset=500, brightness_scale=50)
         )
         self.assertTrue(is_on)
         self.assertEqual(bri, 200)
@@ -353,12 +363,12 @@ class TestCombinedLights(unittest.TestCase):
 
         # -500 K shift and 150 % brightness scaling
         w2, c2 = combined.cct_to_channels(
-            100, 4600, 2700, 6500, kelvin_offset=-500, brightness_scale=150
+            100, 4600, 2700, 6500, cal(kelvin_offset=-500, brightness_scale=150)
         )
         self.assertEqual(w2 + c2, 150)
         self.assertGreater(w2, c2)
         is_on2, bri2, k2 = combined.channels_to_cct(
-            w2 > 0, w2, c2 > 0, c2, 2700, 6500, kelvin_offset=-500, brightness_scale=150
+            w2 > 0, w2, c2 > 0, c2, 2700, 6500, cal(kelvin_offset=-500, brightness_scale=150)
         )
         self.assertTrue(is_on2)
         self.assertEqual(bri2, 100)
@@ -366,7 +376,7 @@ class TestCombinedLights(unittest.TestCase):
 
         # High brightness + 150 % clamps PWM sum to 255; kelvin offset clamps to range
         wc, cc = combined.cct_to_channels(
-            200, 6400, 2700, 6500, kelvin_offset=500, brightness_scale=150
+            200, 6400, 2700, 6500, cal(kelvin_offset=500, brightness_scale=150)
         )
         self.assertEqual((wc, cc), (0, 255))
 

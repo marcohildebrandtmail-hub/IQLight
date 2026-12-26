@@ -735,9 +735,7 @@ class IQLightRuntime:
                 for cl in self.config.ordered_combined_lights()
             ],
             "light_calibrations": {
-                eid: cal.to_dict()
-                for eid, cal in self.config.light_calibrations.items()
-                if not cal.is_identity()
+                eid: cal.to_dict() for eid, cal in self.config.light_calibrations.items()
             },
             "room_status": {
                 r.id: self.rooms.room_status(r) for r in self.config.ordered_rooms()
@@ -1518,21 +1516,17 @@ class IQLightRuntime:
         return None
 
     async def save_light_calibration(
-        self, entity_id: str, kelvin_offset: int, brightness_scale: int
-    ) -> dict[str, int]:
-        """Persist kelvin offset and brightness scale for a combined or regular light."""
+        self, entity_id: str, cal: LightCalibration
+    ) -> dict[str, Any]:
+        """Persist the correction of a combined or regular light."""
         eid = str(entity_id or "").strip()
         if entity_domain(eid) != "light":
             raise ValueError(f"Ungültige Licht-Entität: {eid}")
-        cal = LightCalibration.from_dict(
-            {"kelvin_offset": kelvin_offset, "brightness_scale": brightness_scale}
-        )
         cl = self.combined_light_for_entity(eid)
         if cl is not None:
-            cl.kelvin_offset = cal.kelvin_offset
-            cl.brightness_scale = cal.brightness_scale
+            cl.calibration = cal
             self.config.light_calibrations.pop(eid, None)
-        elif cal.is_identity():
+        elif cal == LightCalibration():
             self.config.light_calibrations.pop(eid, None)
         else:
             self.config.light_calibrations[eid] = cal
@@ -1546,8 +1540,7 @@ class IQLightRuntime:
         *,
         test_kelvin: int,
         test_brightness_pct: int = 80,
-        kelvin_offset: int = 0,
-        brightness_scale: int = 100,
+        cal: LightCalibration | None = None,
     ) -> dict[str, Any]:
         """Apply temporary calibration values live without modifying stored config."""
         with self.log.action("manual", text="Licht-Korrektur getestet"):
@@ -1555,8 +1548,7 @@ class IQLightRuntime:
                 entity_id,
                 test_kelvin=test_kelvin,
                 test_brightness_pct=test_brightness_pct,
-                kelvin_offset=kelvin_offset,
-                brightness_scale=brightness_scale,
+                cal=cal or LightCalibration(),
             )
 
     async def _preview_calibration(
@@ -1565,8 +1557,7 @@ class IQLightRuntime:
         *,
         test_kelvin: int,
         test_brightness_pct: int,
-        kelvin_offset: int,
-        brightness_scale: int,
+        cal: LightCalibration,
     ) -> dict[str, Any]:
         eid = str(entity_id or "").strip()
         if entity_domain(eid) != "light":
@@ -1577,9 +1568,6 @@ class IQLightRuntime:
         bri_pct = max(1, min(100, int(round(float(test_brightness_pct)))))
         bri_255 = max(1, min(255, int(round(bri_pct * 255 / 100.0))))
         kelvin = max(1500, min(10000, int(round(float(test_kelvin)))))
-        cal = LightCalibration.from_dict(
-            {"kelvin_offset": kelvin_offset, "brightness_scale": brightness_scale}
-        )
         cl = self.combined_light_for_entity(eid)
         if cl is not None:
             channels = (cl.warm_entity_id, cl.cold_entity_id)
@@ -1590,10 +1578,12 @@ class IQLightRuntime:
                 kelvin,
                 cl.min_kelvin,
                 cl.max_kelvin,
-                kelvin_offset=cal.kelvin_offset,
-                brightness_scale=cal.brightness_scale,
+                cal=cal,
                 mix_mode=cl.mix_mode,
             )
+            # The channels are set directly now. With the saved correction the light
+            # itself seems to show something else, and that must not be "corrected".
+            self.target_check.release([eid])
 
             async def _push_ch(ch_eid: str, ch_bri: int) -> None:
                 ch_st = self.hass.states.get(ch_eid)
@@ -1615,7 +1605,7 @@ class IQLightRuntime:
                 if isinstance(res, Exception):
                     _LOGGER.warning("IQLight Vorschau %s (%s) Fehler: %s", cl.name, ch_eid, res)
             eff_k = max(cl.min_kelvin, min(cl.max_kelvin, kelvin + cal.kelvin_offset))
-            eff_pct = max(1, min(100, int(round(bri_pct * cal.brightness_scale / 100.0))))
+            eff_pct = cal.lamp_brightness(bri_pct, full=100)
             return {
                 "entity_id": eid,
                 "warm_bri": warm_bri,
@@ -1630,7 +1620,7 @@ class IQLightRuntime:
         attrs = getattr(st, "attributes", None) or {}
         modes = {str(m).lower() for m in (attrs.get("supported_color_modes") or ())}
         data: dict[str, Any] = {"entity_id": eid}
-        eff_bri = max(1, min(255, int(round(bri_255 * cal.brightness_scale / 100.0))))
+        eff_bri = cal.lamp_brightness(bri_255)
         if modes != {"onoff"}:
             data["brightness"] = eff_bri
         if self.rooms.supports_kelvin(eid):

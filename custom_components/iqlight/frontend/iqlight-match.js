@@ -1,28 +1,48 @@
-/* IQLight 0.42.0 · brightness and white per lamp in the room editor · zero dependencies */
-import { escapeHtml } from "./iqlight-utils.js?v=0.42.0";
-import { formatCalibrationBadge } from "./iqlight-combined.js?v=0.42.0";
-import { findEntry, isRelayTarget, kindTagHtml, nameOf } from "./iqlight-rooms.js?v=0.42.0";
+/* IQLight 0.43.0 · brightness and white per lamp in the room editor · zero dependencies */
+import { HIGH_POINT, LOW_POINT, calibrationOf, escapeHtml, lampPercent } from "./iqlight-utils.js?v=0.43.0";
+import { formatCalibrationBadge } from "./iqlight-combined.js?v=0.43.0";
+import { findEntry, isRelayTarget, kindTagHtml, nameOf } from "./iqlight-rooms.js?v=0.43.0";
 
 const TEST_KELVINS = [2700, 3500, 4000, 5000, 6500];
-const TEST_LEVELS = [10, 40, 80];
+const TEST_LEVELS = [LOW_POINT, 40, 80, HIGH_POINT];
 // The backend holds the test light for 2 minutes after the last step.
 const TEST_FRESH_MS = 110_000;
-const NEUTRAL = { kelvin_offset: 0, brightness_scale: 100 };
+// Brightness sliders of each mode. The ranges have to fit the ones in combined_lights.py.
+const LEVEL_SLIDERS = {
+  percent: [{ field: "brightness_scale", label: "Helligkeit", min: 25, max: 200, step: 5 }],
+  points: [
+    { field: "brightness_low", label: `Bei ${LOW_POINT} %`, min: 1, max: 20, step: 1, level: LOW_POINT },
+    { field: "brightness_high", label: `Bei ${HIGH_POINT} %`, min: 25, max: 100, step: 5, level: HIGH_POINT },
+  ],
+};
+const MODE_LABELS = { percent: "Prozent", points: "Zweipunkt" };
 
 /** Stored correction of a lamp; Kombi-Leuchten keep it in their own settings. */
 export function savedCalibration(state, eid) {
   const cl = (state?.combined_lights || []).find(
     (x) => (x.entity_id || `light.iqlight_${x.id}`) === eid
   );
-  const cal = cl || state?.light_calibrations?.[eid];
-  return {
-    kelvin_offset: Math.round(Number(cal?.kelvin_offset || 0)),
-    brightness_scale: Math.round(Number(cal?.brightness_scale ?? 100)),
-  };
+  return calibrationOf(cl || state?.light_calibrations?.[eid]);
 }
 
+// Values of the mode that is not in use do not count: they change nothing on the lamp.
 const same = (a, b) =>
-  a.kelvin_offset === b.kelvin_offset && a.brightness_scale === b.brightness_scale;
+  a.brightness_mode === b.brightness_mode &&
+  a.kelvin_offset === b.kelvin_offset &&
+  LEVEL_SLIDERS[a.brightness_mode].every(({ field }) => a[field] === b[field]);
+const neutral = (cal) => calibrationOf({ brightness_mode: cal.brightness_mode });
+
+/** The other way of setting the brightness, starting with the light the lamp has now. */
+export function withLevelMode(cal, mode) {
+  const next = { ...cal, brightness_mode: mode };
+  const untouched = cal.brightness_low === LOW_POINT && cal.brightness_high === HIGH_POINT;
+  if (mode === "points" && untouched) {
+    for (const { field, min, max, level } of LEVEL_SLIDERS.points) {
+      next[field] = Math.max(min, Math.min(max, Math.round((level * cal.brightness_scale) / 100)));
+    }
+  }
+  return next;
+}
 
 /** Lamps of the room that can be dimmed, with the entity their correction belongs to. */
 export function matchLamps(room, cat) {
@@ -50,9 +70,8 @@ const offsetLabel = (n) => (n === 0 ? "0 K" : `${n > 0 ? "+" : ""}${n} K`);
 function sentText(panel, lamp) {
   const { kelvin, brightness } = testLevel(panel);
   const draft = draftOf(panel, lamp.eid);
-  const pct = Math.max(1, Math.min(100, Math.round((brightness * draft.brightness_scale) / 100)));
   const white = lamp.white ? ` · ${kelvin + draft.kelvin_offset} K` : "";
-  return `Bei ${brightness} % bekommt diese Lampe ${pct} %${white}`;
+  return `Bei ${brightness} % bekommt diese Lampe ${lampPercent(draft, brightness)} %${white}`;
 }
 
 /** Small button on a lamp in the list: shows its correction and opens the sliders. */
@@ -60,7 +79,7 @@ export function renderLampLevel(panel, target, cat) {
   const [lamp] = matchLamps({ lights: [target] }, cat);
   if (!lamp) return "";
   const saved = savedCalibration(panel._state, lamp.eid);
-  const label = formatCalibrationBadge(saved.kelvin_offset, saved.brightness_scale);
+  const label = formatCalibrationBadge(saved);
   return `<button type="button" class="device-level ${label ? "own" : ""}" data-rcal-open="${escapeHtml(lamp.eid)}" title="Helligkeit dieser Lampe anpassen" aria-label="Helligkeit von ${escapeHtml(lamp.name)} anpassen">
     <ha-icon icon="mdi:brightness-6"></ha-icon> ${escapeHtml(label || "100 %")}
   </button>`;
@@ -71,14 +90,23 @@ function renderLamp(panel, lamp, cat) {
   const draft = draftOf(panel, lamp.eid);
   const eid = escapeHtml(lamp.eid);
   const name = escapeHtml(lamp.name);
+  const modes = Object.entries(MODE_LABELS).map(([mode, label]) => {
+    const active = mode === draft.brightness_mode;
+    return `<button type="button" class="seg-btn ${active ? "active" : ""}" aria-pressed="${active}" data-rcal-mode="${eid}|${mode}">${label}</button>`;
+  });
+  const levels = LEVEL_SLIDERS[draft.brightness_mode].map(
+    ({ field, label, min, max, step }) => `<label class="cal-slider-row">
+        <span>${label}</span>
+        <input type="range" class="cal-range" min="${min}" max="${max}" step="${step}" value="${draft[field]}" data-rcal="${eid}|${field}" aria-label="Helligkeit von ${name}${label === "Helligkeit" ? "" : `, ${label.toLowerCase()} im Raum`}" />
+        <span class="cal-val" data-rcal-val="${eid}|${field}">${draft[field]} %</span>
+      </label>`
+  );
   return `
     <div class="cal-row" data-rcal-row="${eid}">
-      <div class="cal-name">${kindTagHtml(lamp.target, cat)} <span>${name}</span></div>
-      <label class="cal-slider-row">
-        <span>Helligkeit</span>
-        <input type="range" class="cal-range" min="25" max="200" step="5" value="${draft.brightness_scale}" data-rcal="${eid}|brightness_scale" aria-label="Helligkeit von ${name}" />
-        <span class="cal-val" data-rcal-val="${eid}|brightness_scale">${draft.brightness_scale} %</span>
-      </label>
+      <div class="cal-name">${kindTagHtml(lamp.target, cat)} <span>${name}</span>
+        <div class="seg-toggle" role="group" aria-label="Helligkeit von ${name} einstellen">${modes.join("")}</div>
+      </div>
+      ${levels.join("")}
       ${lamp.white ? `<label class="cal-slider-row">
         <span>Weißton</span>
         <input type="range" class="cal-range" min="-1500" max="1500" step="50" value="${draft.kelvin_offset}" data-rcal="${eid}|kelvin_offset" aria-label="Weißton von ${name}, links wärmer, rechts kälter" />
@@ -87,7 +115,7 @@ function renderLamp(panel, lamp, cat) {
       <div class="item-meta" data-rcal-sent="${eid}">${sentText(panel, lamp)}</div>
       <div class="card-actions">
         <button type="button" class="btn btn-sm btn-primary" data-rcal-save="${eid}" ${same(draft, saved) ? "hidden" : ""}><ha-icon icon="mdi:content-save"></ha-icon> Speichern</button>
-        <button type="button" class="btn btn-sm" data-rcal-reset="${eid}" ${same(draft, saved) && same(saved, NEUTRAL) ? "hidden" : ""}>Zurücksetzen</button>
+        <button type="button" class="btn btn-sm" data-rcal-reset="${eid}" ${same(draft, saved) && same(saved, neutral(saved)) ? "hidden" : ""}>Zurücksetzen</button>
       </div>
     </div>`;
 }
@@ -106,7 +134,7 @@ export function renderLampMatch(panel, room, cat) {
         <ha-icon class="lamp-match-arrow" icon="mdi:chevron-down"></ha-icon>
       </summary>
       <div class="room-box-body">
-        <div class="item-meta">Leuchtet eine Lampe heller als die anderen? Schalte das Testlicht an und schiebe die hellere herunter, bis alle gleich aussehen. Die Lampe ändert sich sofort mit.</div>
+        <div class="item-meta">Leuchtet eine Lampe heller als die anderen? Schalte das Testlicht an und schiebe die hellere herunter, bis alle gleich aussehen. Die Lampe ändert sich sofort mit.<br /><b>Prozent</b> ändert die Lampe überall gleich stark. Mit <b>Zweipunkt</b> stellst du dunkel und hell getrennt ein, alles dazwischen und darunter rechnet IQLight aus.</div>
         <div class="lamp-match-test">
           <b>Testlicht für den ganzen Raum</b>
           <div class="chips">${TEST_LEVELS.map((v) => chip("data-rcal-level", v, "%", v === test.brightness)).join("")}</div>
@@ -122,8 +150,7 @@ export function renderLampMatch(panel, room, cat) {
 const saveMsg = (eid, cal) => ({
   type: "iqlight/calibration/save",
   entity_id: eid,
-  kelvin_offset: cal.kelvin_offset,
-  brightness_scale: cal.brightness_scale,
+  ...calibrationOf(cal),
 });
 
 /** Save what was moved but not saved yet: „Speichern“ of the room covers its lamps too. */
@@ -155,24 +182,24 @@ export function bindLampMatch(panel, room, r, call) {
 
   const preview = (eid) => {
     const { kelvin, brightness } = testLevel(panel);
-    const draft = draftOf(panel, eid);
     return panel._hass.callWS({
       type: "iqlight/calibration/preview",
       entity_id: eid,
       test_kelvin: kelvin,
       test_brightness_pct: brightness,
-      kelvin_offset: draft.kelvin_offset,
-      brightness_scale: draft.brightness_scale,
+      ...calibrationOf(draftOf(panel, eid)),
     });
   };
   const testRunning = () =>
-    panel._roomTest?.id === room.id && Date.now() - panel._roomTest.at < TEST_FRESH_MS;
+    panel._roomTest?.id === room.id &&
+    panel._roomTest.brightness === testLevel(panel).brightness &&
+    Date.now() - panel._roomTest.at < TEST_FRESH_MS;
 
   // All lamps on the same light. The room knows only saved values and saved lamps, so
   // what is still open in this editor follows one by one.
   const startTest = async () => {
     const { kelvin, brightness } = testLevel(panel);
-    const test = (panel._roomTest = { id: room.id, at: Date.now(), note: "" });
+    const test = (panel._roomTest = { id: room.id, at: Date.now(), brightness, note: "" });
     try {
       const res = await panel._hass.callWS({
         type: "iqlight/room/test_kelvin",
@@ -234,20 +261,45 @@ export function bindLampMatch(panel, room, r, call) {
   testChip("data-rcal-level", "_roomCalLevel", "rcalLevel");
   testChip("data-rcal-kelvin", "_roomCalKelvin", "rcalKelvin");
 
+  // Update in place: a new render would tear the slider out of the finger.
+  const showSent = () => {
+    for (const lamp of lamps) find("data-rcal-sent", lamp.eid).textContent = sentText(panel, lamp);
+  };
+  const setLevel = (level) => {
+    panel._roomCalLevel = level;
+    r.querySelectorAll("[data-rcal-level]").forEach((chip) => {
+      const selected = Number(chip.dataset.rcalLevel) === level;
+      chip.classList.toggle("selected", selected);
+      chip.setAttribute("aria-pressed", String(selected));
+    });
+  };
+
   r.querySelectorAll("[data-rcal]").forEach((el) =>
     el.addEventListener("input", () => {
       const [eid, field] = el.dataset.rcal.split("|");
-      const saved = savedCalibration(panel._state, eid);
       panel._calDrafts ||= {};
-      const draft = (panel._calDrafts[eid] ||= saved);
+      const draft = (panel._calDrafts[eid] ||= savedCalibration(panel._state, eid));
       draft[field] = Math.round(Number(el.value));
-      // Update in place: a new render would tear the slider out of the finger.
+      // Each point belongs to one brightness, so the test light of the room goes there.
+      const { level } = LEVEL_SLIDERS[draft.brightness_mode].find((x) => x.field === field) || {};
+      if (level) setLevel(level);
       find("data-rcal-val", el.dataset.rcal).textContent =
         field === "kelvin_offset" ? offsetLabel(draft[field]) : `${draft[field]} %`;
-      find("data-rcal-sent", eid).textContent = sentText(panel, lampBy(eid));
+      showSent();
       find("data-rcal-save", eid).hidden = !isChanged(panel, eid);
-      find("data-rcal-reset", eid).hidden = same(draft, NEUTRAL) && !isChanged(panel, eid);
+      find("data-rcal-reset", eid).hidden = same(draft, neutral(draft)) && !isChanged(panel, eid);
       showSoon(eid);
+    })
+  );
+  r.querySelectorAll("[data-rcal-mode]").forEach((el) =>
+    el.addEventListener("click", async () => {
+      const [eid, mode] = el.dataset.rcalMode.split("|");
+      const draft = draftOf(panel, eid);
+      if (draft.brightness_mode === mode) return;
+      panel._calDrafts ||= {};
+      panel._calDrafts[eid] = withLevelMode(draft, mode);
+      panel._render();
+      if (testRunning()) await show(eid);
     })
   );
   r.querySelectorAll("[data-rcal-save]").forEach((el) =>
@@ -261,9 +313,9 @@ export function bindLampMatch(panel, room, r, call) {
   r.querySelectorAll("[data-rcal-reset]").forEach((el) =>
     el.addEventListener("click", async () => {
       const eid = el.dataset.rcalReset;
-      if (!same(savedCalibration(panel._state, eid), NEUTRAL) && !(await call(saveMsg(eid, NEUTRAL)))) {
-        return;
-      }
+      const saved = savedCalibration(panel._state, eid);
+      const reset = neutral(draftOf(panel, eid));
+      if (!same(saved, reset) && !(await call(saveMsg(eid, reset)))) return;
       forget(eid);
       panel._render();
       if (testRunning()) await show(eid);

@@ -4,6 +4,16 @@ Lokale Home-Assistant-Integration für **Lichtprofile, Live-Snapshots und Automa
 
 > **Wichtig:** IQLight greift nach der Installation **nicht** in bestehende Home-Assistant-Automatisierungen ein. Alles läuft vollständig lokal und opt-in.
 
+## Helligkeit je Lampe mit zwei Punkten (v0.43.0)
+
+Ein Prozentwert bremst eine Lampe überall gleich stark. Manche Lampe ist aber nur im Dunkeln zu hell und darf bei vollem Licht ruhig voll leuchten. Dafür hat jetzt jede Lampe unter **Räume → ⋯ → Bearbeiten → Helligkeit je Lampe angleichen** einen Umschalter **Prozent | Zweipunkt**.
+
+- **Zweipunkt:** Du stellst ein, was die Lampe bekommt, wenn der Raum auf 10 % steht (1 bis 20 %), und was bei 100 % (25 bis 100 %). Dazwischen steigt sie gleichmäßig an, unter 10 % geht sie im selben Verhältnis mit herunter, aber nie unter 1 %.
+- **Beispiel:** Wandlampe bei 10 % auf 1 % und bei 100 % auf 100 %. Bei 40 % bekommt sie dann 34 %, bei 70 % sind es 67 %.
+- Schiebst du einen der beiden Regler, geht das Testlicht des ganzen Raums von selbst auf 10 oder 100 %. Mit 40 und 80 % prüfst du danach die Mitte.
+- **Prozent** bleibt die Voreinstellung, gespeicherte Werte gelten weiter. Beim ersten Umschalten beginnt Zweipunkt mit dem bisherigen Licht. Beide Einstellungen bleiben gespeichert, du kannst also hin und her schalten.
+- Der Abgleich zwischen Soll und Ist rechnet mit den zwei Punkten. Bei Kombi-Leuchten kommt er außerdem nicht mehr dazwischen, während du ihren Regler schiebst.
+
 ## IQLight prüft, ob das Licht wirklich stimmt (v0.42.0)
 
 Nach jedem Schalten vergleicht IQLight, was die Lampen zeigen sollen, mit dem, was sie wirklich zeigen: an oder aus, Helligkeit und Lichtfarbe. Hat eine Lampe den Befehl nicht oder nur zum Teil übernommen, bekommt sie ihn noch einmal. Das gilt für alle Lampen und Relais und für alles, was IQLight schaltet: Bewegung, Schalter, Grundlicht, Tagesverlauf und Modi. Einstellen musst du nichts.
