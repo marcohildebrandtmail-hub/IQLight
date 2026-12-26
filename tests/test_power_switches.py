@@ -76,7 +76,7 @@ class PoweredHome:
 
         self.clock.call_later(BOOT_SECONDS, _ready)
 
-    async def async_call(self, domain, service, data, blocking=False) -> None:
+    async def async_call(self, domain, service, data, blocking=False, context=None) -> None:
         self.calls.append((domain, service, dict(data)))
         if service not in ("turn_on", "turn_off"):
             return

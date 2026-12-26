@@ -18,6 +18,8 @@ from typing import Any
 
 from homeassistant.core import HomeAssistant
 
+from .const import DOMAIN
+
 _LOGGER = logging.getLogger(__name__)
 
 RETENTION_DAYS = 7
@@ -137,10 +139,25 @@ def record_failure(entity_id: str, error: str) -> None:
 
 
 async def async_switch(
-    hass: HomeAssistant, domain: str, service: str, data: dict[str, Any]
+    hass: HomeAssistant,
+    domain: str,
+    service: str,
+    data: dict[str, Any],
+    *,
+    context: Any = None,
 ) -> None:
-    """Call a Home Assistant service that switches something, and log it."""
+    """Call a Home Assistant service that switches something, and log it.
+
+    The Soll-Ist-Abgleich (target_check.py) learns here what the lamps should show now.
+    It passes its own `context` when it repeats a command itself.
+    """
     items: list[dict[str, Any]] = []
+    check = (getattr(hass, "data", None) or {}).get(DOMAIN, {}).get("target_check")
+    if context is None and check is not None:
+        try:
+            context = check.sending(domain, service, data, current_action())
+        except Exception:  # the light matters more than its check
+            _LOGGER.exception("IQLight Abgleich nicht möglich")
     if (action := current_action()) is not None:
         items = describe_call(service, data)
         for item in items:
@@ -149,7 +166,8 @@ async def async_switch(
                 item["error"] = "nicht erreichbar"
         action.add(items)
     try:
-        await hass.services.async_call(domain, service, data, blocking=True)
+        extra = {} if context is None else {"context": context}
+        await hass.services.async_call(domain, service, data, blocking=True, **extra)
     except Exception as err:
         for item in items:
             item["error"] = str(err) or type(err).__name__
