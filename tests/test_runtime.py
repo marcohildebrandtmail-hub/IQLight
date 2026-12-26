@@ -8,7 +8,7 @@ from datetime import datetime
 from types import SimpleNamespace
 from typing import Any
 
-from tests._ha_stub import load_submodule
+from tests._ha_stub import FakeBus, load_submodule
 from tests.test_rooms import FakeServices, FakeStates
 
 load_submodule("const")
@@ -49,6 +49,7 @@ class FakeHass:
         self.states = FakeStates()
         self.services = FakeServices(self.states)
         self.data: dict[str, Any] = {}
+        self.bus = FakeBus()
         self.config = SimpleNamespace(latitude=None, longitude=None)
         self._ent_reg = FakeEntityRegistry()
         self._dev_reg = self._area_reg = SimpleNamespace(async_get=lambda _key: None)
@@ -68,6 +69,7 @@ class FakeHass:
 
     async def fire(self, eid: str, old: Any, new: Any) -> None:
         event = SimpleNamespace(data={"entity_id": eid, "old_state": old, "new_state": new})
+        self.bus.fire("state_changed", event.data)
         for ids, cb in list(self._trackers):
             if eid in ids:
                 cb(event)

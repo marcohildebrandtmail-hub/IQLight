@@ -37,7 +37,7 @@ class FakeServices:
         self.calls: list[tuple[str, str, dict[str, Any]]] = []
         self._states = states
 
-    async def async_call(self, domain, service, data, blocking=False) -> None:
+    async def async_call(self, domain, service, data, blocking=False, context=None) -> None:
         self.calls.append((domain, service, dict(data)))
         # Mirror light/switch on/off so the engine sees the result.
         if domain in ("light", "switch") and service in ("turn_on", "turn_off"):

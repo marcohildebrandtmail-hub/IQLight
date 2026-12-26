@@ -4,6 +4,18 @@ Lokale Home-Assistant-Integration für **Lichtprofile, Live-Snapshots und Automa
 
 > **Wichtig:** IQLight greift nach der Installation **nicht** in bestehende Home-Assistant-Automatisierungen ein. Alles läuft vollständig lokal und opt-in.
 
+## IQLight prüft, ob das Licht wirklich stimmt (v0.42.0)
+
+Nach jedem Schalten vergleicht IQLight, was die Lampen zeigen sollen, mit dem, was sie wirklich zeigen: an oder aus, Helligkeit und Lichtfarbe. Hat eine Lampe den Befehl nicht oder nur zum Teil übernommen, bekommt sie ihn noch einmal. Das gilt für alle Lampen und Relais und für alles, was IQLight schaltet: Bewegung, Schalter, Grundlicht, Tagesverlauf und Modi. Einstellen musst du nichts.
+
+- **Nur bei Abweichung:** Lampen, die folgen, bekommen keinen zweiten Befehl. Verglichen wird kurz nach dem Schalten und danach noch etwa 4 Minuten lang bei jeder neuen Meldung der Lampe.
+- **Im Protokoll steht es:** „Abgleich: Stehlampe zeigt 98 %, 4400 K statt 1 %, 2200 K → erneut gesendet“. Nach drei vergeblichen Versuchen steht dort „reagiert nicht“.
+- **Von Hand gewinnt:** Schaltet jemand anderes die Lampe, zum Beispiel per App, Sprache, Schalter oder eine andere Automatisierung, lässt IQLight sie in Ruhe. Das gilt auch für die Hue-App und Schalter direkt an der Bridge.
+- **Eine Ausnahme:** Hue-Lampen gehen manchmal mit ihrem alten Licht an. Stellt jemand in den ersten 4 Minuten nach dem Einschalten an Home Assistant vorbei bei einer einzelnen Lampe genau dieses alte Licht ein, sieht das genauso aus. Dann sendet IQLight einmal erneut und danach nicht mehr. Nach einem Neustart von Home Assistant kennt es das alte Licht noch nicht, dann gilt das einmal für jedes andere Licht.
+- **Hue meldet spät:** Die Hue-Bridge meldet zuerst, was die Lampe zeigen sollte, und bemerkt einen Fehler oft erst nach bis zu 2 Minuten. So lange kann auch die Korrektur dauern.
+- **Grenzen:** Szenen verraten ihre Werte nicht. IQLight wiederholt sie deshalb nur, wenn eine Lampe auf ihr altes Licht zurückfällt. WLED-Presets werden nicht geprüft.
+- Kombi-Leuchten hinter einem Vorschalt-Schalter bekamen warmes Licht bisher mehrfach hintereinander gesendet, wenn sie so warm gar nicht leuchten können. Das ist behoben.
+
 ## Helligkeit je Lampe angleichen (v0.41.0)
 
 Leuchten manche LED-Streifen bei gleicher Einstellung heller als andere, gleichst du sie jetzt direkt bei den Lampen des Raums an: **Räume → ⋯ → Bearbeiten → Lichter**. Neben jeder Lampe steht ihre Helligkeit, ein Tipp darauf öffnet die Regler.

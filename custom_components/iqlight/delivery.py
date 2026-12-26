@@ -110,9 +110,12 @@ def _item_matches_state(item: ProfileItem, state_obj: Any) -> bool:
         if item.color_temp_kelvin is not None and attrs.get("color_temp_kelvin") is not None:
             try:
                 cur_kelvin = int(round(float(attrs["color_temp_kelvin"])))
+                # The lamp cannot show more than its own range, e.g. 2700 K instead of 2200 K.
+                want = max(item.color_temp_kelvin, attrs.get("min_color_temp_kelvin") or 0)
+                want = min(want, attrs.get("max_color_temp_kelvin") or want)
             except (TypeError, ValueError):
                 return False
-            if abs(cur_kelvin - item.color_temp_kelvin) > KELVIN_TOLERANCE:
+            if abs(cur_kelvin - want) > KELVIN_TOLERANCE:
                 return False
         if item.effect is not None and attrs.get("effect") is not None:
             if str(attrs["effect"]) != item.effect:

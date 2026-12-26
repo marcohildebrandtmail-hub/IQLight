@@ -264,6 +264,11 @@ class IQLightCombinedLight(IQLightEntity, RestoreEntity, LightEntity):
             action.add(describe_call(service, {"entity_id": self.entity_id, **kwargs}))
             yield
 
+    def _own_call(self) -> dict[str, Any]:
+        """Tells who switches the channels: the same as this light (IQLight or someone else)."""
+        context = getattr(self, "_context", None)
+        return {} if context is None else {"context": context}
+
     async def _set_channel(
         self, entity_id: str, bri: int, transition: float | None
     ) -> None:
@@ -276,14 +281,18 @@ class IQLightCombinedLight(IQLightEntity, RestoreEntity, LightEntity):
                 # 0 must be forwarded too: without it the dimmer uses its own
                 # configured fade (e.g. Shelly), which "ohne Fade" must override.
                 data["transition"] = max(0.0, float(transition))
-            await self.hass.services.async_call("light", "turn_on", data, blocking=True)
+            await self.hass.services.async_call(
+                "light", "turn_on", data, blocking=True, **self._own_call()
+            )
         else:
             data = {"entity_id": entity_id}
             if transition is not None:
                 # 0 must be forwarded too: without it the dimmer uses its own
                 # configured fade (e.g. Shelly), which "ohne Fade" must override.
                 data["transition"] = max(0.0, float(transition))
-            await self.hass.services.async_call("light", "turn_off", data, blocking=True)
+            await self.hass.services.async_call(
+                "light", "turn_off", data, blocking=True, **self._own_call()
+            )
 
     async def async_turn_on(self, **kwargs: Any) -> None:
         with self._logged("turn_on", kwargs):

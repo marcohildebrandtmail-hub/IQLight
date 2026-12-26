@@ -35,6 +35,34 @@ class _MemoryStore:
         self.data = None
 
 
+class FakeContext:
+    """Tells which service call caused what."""
+
+    _count = 0
+
+    def __init__(self) -> None:
+        FakeContext._count += 1
+        self.id = f"context-{FakeContext._count}"
+
+
+class FakeBus:
+    """Home Assistant's event bus: calls the listeners at once."""
+
+    def __init__(self) -> None:
+        self._listeners: list[tuple[str, Any, Any]] = []
+
+    def async_listen(self, event_type: str, cb: Any, event_filter: Any = None) -> Any:
+        entry = (event_type, cb, event_filter)
+        self._listeners.append(entry)
+        return lambda: self._listeners.remove(entry)
+
+    def fire(self, event_type: str, data: dict[str, Any], context: Any = None) -> None:
+        event = types.SimpleNamespace(data=data, context=context)
+        for listen_to, cb, event_filter in list(self._listeners):
+            if listen_to == event_type and (event_filter is None or event_filter(data)):
+                cb(event)
+
+
 def _color_temperature_to_rgb(kelvin: float) -> tuple[float, float, float]:
     """Home Assistant's formula for the warm range (up to 6600 K)."""
     t = min(kelvin, 6600) / 100
@@ -63,6 +91,7 @@ def install_ha_stubs() -> None:
     core.HomeAssistant = object
     core.State = FakeState
     core.CALLBACK_TYPE = Any
+    core.Context = FakeContext
     core.Event = Any
     core.callback = lambda func: func
 
@@ -82,6 +111,8 @@ def install_ha_stubs() -> None:
     util.yaml.load_yaml_dict = lambda path: yaml.safe_load(Path(path).read_text(encoding="utf-8"))
     const = types.ModuleType("homeassistant.const")
     const.EVENT_SERVICE_REGISTERED = "service_registered"
+    const.EVENT_CALL_SERVICE = "call_service"
+    const.EVENT_STATE_CHANGED = "state_changed"
     service = types.ModuleType("homeassistant.helpers.service")
     service.async_set_service_schema = lambda hass, domain, name, schema: (
         hass.service_schemas.__setitem__((domain, name), schema)

@@ -9,7 +9,8 @@ from collections.abc import Callable
 from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.core import CALLBACK_TYPE, Event, HomeAssistant, callback
+from homeassistant.const import EVENT_CALL_SERVICE, EVENT_STATE_CHANGED
+from homeassistant.core import CALLBACK_TYPE, Context, Event, HomeAssistant, callback
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.event import (
@@ -60,6 +61,7 @@ from .room_engine import OFF_SOON_SECONDS, RoomEngine
 from .room_models import ModeRoomSettings, Room, new_room_id
 from .snapshot import _resolve_area_id, affected_entities, capture_live_items
 from .store import IQLightStore, make_base_store, make_log_store
+from .target_check import TargetCheck
 from .wled_devices import expand_targets
 
 _LOGGER = logging.getLogger(__name__)
@@ -106,6 +108,14 @@ class IQLightRuntime:
             get_day=self._day_clock,
             log=self.log,
         )
+        # Compares after every command whether the lamps really followed.
+        self.target_check = TargetCheck(
+            hass,
+            new_context=Context,
+            on_note=self.rooms.record_delivery_note,
+            area_of=lambda eid: _resolve_area_id(eid, er.async_get(hass), dr.async_get(hass)),
+        )
+        self._check_unsubs: list[CALLBACK_TYPE] = []
         self._base_store = make_base_store(hass)
         self.rooms.base.on_handled = lambda: self._base_store.async_delay_save(
             lambda: dict(self.rooms.base.handled), BASE_SAVE_DELAY
@@ -210,6 +220,17 @@ class IQLightRuntime:
             if not self.partial_mode:
                 self._cancel_repeat()
             self.rooms.reset_disabled(room_id)
+            # What IQLight no longer controls, it does not correct any more either.
+            self.target_check.release(
+                [
+                    eid
+                    for room in self.config.ordered_rooms()
+                    if not self.rooms.is_enabled(room.id)
+                    for eid in expand_targets(self.hass, room.lights)
+                ]
+                if self.partial_mode
+                else None
+            )
             self._refresh_auto_reset_listener()
         else:
             self._refresh_auto_reset_listener()
@@ -268,6 +289,7 @@ class IQLightRuntime:
         await self.store.async_load()
         await self.log.async_load()
         self.rooms.base.load(await self._base_store.async_load())
+        self._start_target_check()
         self._refresh_auto_reset_listener()
         self._refresh_room_listener()
         self._last_phase_id = (phase := self.current_phase()) and phase.id
@@ -446,9 +468,51 @@ class IQLightRuntime:
             self._phase_unsub = None
         self.delivery.stop()
         self.rooms.stop()
+        self._stop_target_check()
         self._listeners.clear()
         await self.log.async_flush()
         await self._base_store.async_save(dict(self.rooms.base.handled))
+
+    def _start_target_check(self) -> None:
+        check = self.target_check
+
+        @callback
+        def _relevant(data: dict[str, Any]) -> bool:
+            return check.wants_state(
+                data.get("entity_id", ""), data.get("old_state"), data.get("new_state")
+            )
+
+        @callback
+        def _on_state(event: Event) -> None:
+            check.state_changed(
+                event.data.get("entity_id", ""),
+                event.data.get("old_state"),
+                event.data.get("new_state"),
+            )
+
+        @callback
+        def _on_service(event: Event) -> None:
+            check.service_called(
+                event.data.get("domain", ""),
+                event.data.get("service", ""),
+                event.data.get("service_data") or {},
+                event.context,
+            )
+
+        self._check_unsubs = [
+            self.hass.bus.async_listen(EVENT_STATE_CHANGED, _on_state, event_filter=_relevant),
+            self.hass.bus.async_listen(EVENT_CALL_SERVICE, _on_service),
+        ]
+        self.hass.data.setdefault(DOMAIN, {})["target_check"] = check
+
+    def _stop_target_check(self) -> None:
+        for unsub in self._check_unsubs:
+            unsub()
+        self._check_unsubs.clear()
+        self.target_check.release()
+        data = self.hass.data.get(DOMAIN, {})
+        if data.get("target_check") is self.target_check:
+            del data["target_check"]
 
     def _clear_device_triggers(self) -> None:
         self._device_trigger_gen += 1
