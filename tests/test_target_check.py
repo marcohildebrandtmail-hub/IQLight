@@ -176,11 +176,7 @@ class TargetCheckTests(unittest.IsolatedAsyncioTestCase):
             home.report(eid, **DAY)
         await home.send(**BASE_LIGHT)
         home.report(CORNER, **WARM)
-        for _ in range(6):
-            home.report(SPOT, **WARM)
-            await home.wait(90)
-            home.report(SPOT, **DAY)
-            await home.wait(3)
+        await home.wait(600)
         self.assertEqual([c[2]["entity_id"] for c in home.repeats], [[SPOT]] * 3)
         entry = home.log.query()["entries"][0]
         self.assertIn("Deckenlampe zeigt 98 %, 4400 K statt 1 %, 2200 K → reagiert", entry["text"])
@@ -255,6 +251,7 @@ class TargetCheckTests(unittest.IsolatedAsyncioTestCase):
         home = self.home
         home.areas.update({SPOT: "wohnzimmer", CORNER: "wohnzimmer"})
         home.report(SPOT, **DAY)
+        home.report(SPOT, "off")
         await home.send(**BASE_LIGHT)
         home.report(SPOT, **WARM)
         home.report(CORNER, **WARM)
@@ -291,20 +288,37 @@ class TargetCheckTests(unittest.IsolatedAsyncioTestCase):
         await home.wait(600)
         self.assertEqual(home.repeats, [])
 
-    async def test_single_lamp_that_differs_from_its_group(self) -> None:
-        home = self.home
-        await home.send(**BASE_LIGHT)
-        for eid in (SPOT, CORNER):
-            home.report(eid, **WARM)
-        await home.wait(40)
-        home.report(SPOT, "off")
-        await home.wait(3)
-        self.assertEqual([c[2]["entity_id"] for c in home.repeats], [[SPOT]])
-        home.report(SPOT, **WARM)
-        await home.wait(40)
-        home.report(SPOT, "off")  # again: then somebody wants it that way
-        await home.wait(600)
-        self.assertEqual(len(home.repeats), 1)
+    async def test_single_lamp_switched_off_elsewhere_stays_off(self) -> None:
+        for seconds in (2, 40):  # also right after the command
+            with self.subTest(seconds):
+                home = Home()
+                await home.send(**BASE_LIGHT)
+                for eid in (SPOT, CORNER):
+                    home.report(eid, **WARM)
+                await home.wait(seconds)
+                home.report(SPOT, "off")
+                await home.wait(600)
+                self.assertEqual(home.repeats, [])
+
+    async def test_earlier_light_chosen_elsewhere_stays(self) -> None:
+        """In the Hue app or at a switch of the bridge: Home Assistant only sees the result."""
+        cases = {"one lamp that was on": (False, (SPOT,)), "all lamps": (True, (SPOT, CORNER))}
+        for name, (off_before, changed) in cases.items():
+            with self.subTest(name):
+                home = Home()
+                for eid in (SPOT, CORNER):
+                    home.report(eid, **DAY)
+                    if off_before:
+                        home.report(eid, "off")
+                await home.send(**BASE_LIGHT)
+                for eid in (SPOT, CORNER):
+                    home.report(eid, **WARM)
+                await home.wait(20)
+                for eid in changed:
+                    home.report(eid, **DAY)
+                    await home.wait(1)
+                await home.wait(600)
+                self.assertEqual(home.repeats, [])
 
     async def test_lamp_that_rounds_is_accepted(self) -> None:
         home = self.home
@@ -375,6 +389,7 @@ class TargetCheckTests(unittest.IsolatedAsyncioTestCase):
         home = self.home
         for eid in (SPOT, CORNER):
             home.report(eid, **DAY)
+            home.report(eid, "off")
         await home.send(**BASE_LIGHT)
         for eid in (SPOT, CORNER):
             home.report(eid, **WARM)
@@ -405,12 +420,12 @@ class TargetCheckTests(unittest.IsolatedAsyncioTestCase):
         await home.send(**BASE_LIGHT)
         for eid in (SPOT, CORNER):
             home.report(eid, **WARM)
-        for _ in range(2):  # more than once, because it is certain what this value means
+        for _ in range(3):  # only once: after that somebody wants it that way
             await home.wait(60)
             home.report(SPOT, **DAY)
             await home.wait(3)
             home.report(SPOT, **WARM)
-        self.assertEqual([c[2]["entity_id"] for c in home.repeats], [[SPOT]] * 2)
+        self.assertEqual([c[2]["entity_id"] for c in home.repeats], [[SPOT]])
 
     async def test_relay(self) -> None:
         home = self.home
@@ -446,6 +461,7 @@ class SceneTests(unittest.IsolatedAsyncioTestCase):
         self.home.states.set(SCENE, "unknown", entity_id=[ZONE])
         for eid in (SPOT, CORNER):
             self.home.report(eid, **DAY)
+            self.home.report(eid, "off")
 
     async def _scene(self) -> None:
         await self.home.send(domain="scene", entity_id=SCENE)

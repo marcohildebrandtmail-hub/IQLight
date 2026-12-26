@@ -13,10 +13,11 @@ later change only counts as "did not follow" when nobody else can have caused it
 
 - Any other service call for the lamp in Home Assistant (dashboard, voice, automation)
   ends the check for it at once.
-- A lamp that goes back to the brightness or colour it had before the command never got
-  that part of it. Other new values were set by someone, e.g. in the Hue app.
-- On/off: a whole group that changes was switched by someone. A single lamp that differs
-  from the rest of its group missed the command.
+- Lamps lose brightness and colour when they are switched on: they come on with the light
+  they had when they were last on. Only this fall back gets the command again, and only
+  once, because a lamp that is on follows. A lamp that was on before is left alone.
+- Bridges notice this lamp by lamp. If a whole group goes back at once, or a lamp changes
+  to anything else, on and off included, it was someone, e.g. in the Hue app.
 """
 
 from __future__ import annotations
@@ -207,9 +208,12 @@ class Target:
     before: list[Look]  # what it showed earlier and may fall back to
     # False if it was off and nobody knows what it showed when it was last on.
     before_known: bool
+    # It was off (or not reachable), so it may have come on with its old light.
+    fresh: bool
     # Wrong values it has reported since the command, often what it showed earlier.
     reported: list[Look] = field(default_factory=list)
     seen: bool = False  # it has shown the wanted state since the command
+    settled: bool = False  # and still did when it was compared
     tries: int = 0
     last_try: Look | None = None  # what it showed when the command was sent again
 
@@ -303,15 +307,16 @@ class TargetCheck:
     def _new_target(self, entity_id: str, want: Look | None) -> Target:
         look = look_of(self.hass.states.get(entity_id))
         if look is not None and look.on:
-            before, known = [look], True
+            before, known, fresh = [look], True, False
         else:
-            before, known = self._last_on.get(entity_id, ([], False))
+            (before, known), fresh = self._last_on.get(entity_id, ([], False)), True
         if (command := self._commands.get(entity_id)) is not None:
             # The last command may have got lost too: the lamp still shows older values.
             last = command.targets[entity_id]
             before = [*before, *last.reported, *last.before]
             known = known and last.before_known
-        return Target(entity_id, want, list(dict.fromkeys(before))[:MAX_BEFORE], known)
+            fresh = fresh or last.fresh
+        return Target(entity_id, want, list(dict.fromkeys(before))[:MAX_BEFORE], known, fresh)
 
     def _start(self, command: Command) -> None:
         for eid in command.targets:
@@ -486,7 +491,7 @@ class TargetCheck:
                 continue
             diff = differences(target.want, look)
             if not diff:
-                target.seen = True
+                target.seen = target.settled = True
             elif self._now() < command.faded_at and _on_its_way(target, look, diff):
                 fading = True
             elif not self._missed(command, target, look, diff):
@@ -495,8 +500,11 @@ class TargetCheck:
                 failed[eid] = (target, look, diff)
             else:
                 again[eid] = (target, look, diff)
-        if command.is_scene and not command.complete:
+        everyone = len(again) > 1 and len(again) == len(command.targets)
+        if (everyone and all(target.settled for target, _look, _diff in again.values())) or (
             # Somebody has changed a lamp since: the scene would overwrite it.
+            command.is_scene and not command.complete
+        ):
             for eid in again:
                 self._release(eid)
             again = {}
@@ -510,7 +518,7 @@ class TargetCheck:
             for target, look, _diff in again.values():
                 target.tries += 1
                 target.last_try = look
-                target.seen = False
+                target.seen = target.settled = False
                 if look.on and look not in target.reported:
                     target.reported.append(look)
             if command.data.get("transition"):
@@ -529,44 +537,37 @@ class TargetCheck:
             del command.targets[target.entity_id]
             return
         target.want = look
-        target.seen = True
+        target.seen = target.settled = True
 
     def _missed(self, command: Command, target: Target, look: Look, diff: set[str]) -> bool:
         """True if the command did not reach the lamp, False if someone else changed it."""
-        if command.is_scene:
-            return _went_back(look, target.before, diff)
-        if not target.seen:
-            if "on" in diff:
-                return True
-            accepted = self._accepted.setdefault(target.entity_id, deque(maxlen=10))
-            if any(
-                not differences(want, target.want) and not differences(shown, look)
-                for want, shown in accepted
-            ):
-                return False
-            if (
-                target.tries
-                and not differences(target.last_try, look)
-                and not _went_back(look, target.before, diff)
-            ):
-                # It answered, just not with our value: that is the best it can do.
-                accepted.append((target.want, look))
-                return False
-            return True
-        if "on" in diff:
+        if target.seen or command.is_scene:
             return (
-                not target.tries
-                and command.domain == "light"
-                and any(
-                    (other := look_of(self.hass.states.get(eid))) is not None
-                    and other.on == target.want.on
-                    for eid in command.targets
-                    if eid != target.entity_id
+                target.fresh
+                and not target.tries
+                and "on" not in diff
+                and (
+                    _went_back(look, [*target.reported, *target.before], diff)
+                    or not (command.is_scene or target.before_known)
                 )
             )
-        return _went_back(look, [*target.reported, *target.before], diff) or (
-            not target.before_known and not target.tries
-        )
+        if "on" in diff:
+            return True
+        accepted = self._accepted.setdefault(target.entity_id, deque(maxlen=10))
+        if any(
+            not differences(want, target.want) and not differences(shown, look)
+            for want, shown in accepted
+        ):
+            return False
+        if (
+            target.tries
+            and not differences(target.last_try, look)
+            and not _went_back(look, target.before, diff)
+        ):
+            # It answered, just not with our value: that is the best it can do.
+            accepted.append((target.want, look))
+            return False
+        return True
 
     async def _report(
         self,
