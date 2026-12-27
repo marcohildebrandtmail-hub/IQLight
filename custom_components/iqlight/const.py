@@ -2,7 +2,7 @@
 
 DOMAIN = "iqlight"
 NAME = "IQLight"
-VERSION = "0.43.3"
+VERSION = "0.44.0"
 PANEL_WEBCOMPONENT = f"iqlight-panel-{VERSION.replace('.', '-')}"
 STORAGE_VERSION = 1
 # Bump to add new starter modes to existing installations once.

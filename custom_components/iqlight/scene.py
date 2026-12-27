@@ -6,15 +6,16 @@ IQLight has to be learned there: "activate scene" is enough.
 
 from __future__ import annotations
 
+from functools import partial
 from typing import Any
 
 from homeassistant.components.scene import ATTR_TRANSITION, Scene
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.core import HomeAssistant, callback
+from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
-from .entity import IQLightEntity
+from .entity import IQLightRoomEntity, async_sync_entities
 from .room_models import Room
 from .runtime import IQLightRuntime
 
@@ -25,41 +26,26 @@ async def async_setup_entry(
     async_add_entities: AddEntitiesCallback,
 ) -> None:
     runtime: IQLightRuntime = entry.runtime_data
-    known: set[str] = set()
-
-    def _new_rooms() -> list[IQLightNaturalLightScene]:
-        # A deleted room may come back under the same name (and so the same id).
-        known.intersection_update(runtime.config.rooms)
-        new = []
-        for room in runtime.config.ordered_rooms():
-            if room.lights and room.id not in known:
-                known.add(room.id)
-                new.append(IQLightNaturalLightScene(runtime, room))
-        return new
-
-    async_add_entities(_new_rooms())
-
-    @callback
-    def _on_update() -> None:
-        if new := _new_rooms():
-            async_add_entities(new)
-
-    entry.async_on_unload(runtime.subscribe(_on_update))
+    async_sync_entities(
+        hass,
+        entry,
+        "scene",
+        async_add_entities,
+        lambda: {
+            f"natural_light_{room.id}": partial(IQLightNaturalLightScene, runtime, room)
+            for room in runtime.config.ordered_rooms()
+            if room.lights
+        },
+    )
 
 
-class IQLightNaturalLightScene(IQLightEntity, Scene):
+class IQLightNaturalLightScene(IQLightRoomEntity, Scene):
     """Puts the lights of one room on the Tagesverlauf, in every mode."""
 
     _attr_icon = "mdi:weather-sunset"
 
     def __init__(self, runtime: IQLightRuntime, room: Room) -> None:
-        super().__init__(runtime, f"natural_light_{room.id}", f"Natürliches Licht {room.name}")
-        self._room_id = room.id
-
-    @property
-    def name(self) -> str:
-        room = self.runtime.config.rooms.get(self._room_id)
-        return f"Natürliches Licht {room.name}" if room else self._attr_name
+        super().__init__(runtime, f"natural_light_{room.id}", room, "Natürliches Licht")
 
     @property
     def available(self) -> bool:

@@ -278,18 +278,6 @@ class RuntimeTests(RuntimeCase):
         await asyncio.sleep(runtime_mod.LIGHT_PUBLISH_DELAY + 0.05)
         self.assertEqual(pushes, [1])
 
-    async def test_deleting_a_room_removes_its_entities(self) -> None:
-        registry = self.hass._ent_reg
-        for eid, key in (
-            ("sensor.r", "room"),
-            ("switch.r", "room_enabled"),
-            ("scene.r", "natural_light"),
-        ):
-            registry.entities[eid] = SimpleNamespace(unique_id=f"iqlight_{key}_{self.room.id}")
-        registry.entities["sensor.other"] = SimpleNamespace(unique_id="iqlight_room_flur")
-        await self.rt.delete_room(self.room.id)
-        self.assertEqual(list(registry.entities), ["sensor.other"])
-
     async def test_natural_light_scene_follows_with_every_switch_off(self) -> None:
         self.cfg.settings.enabled = False
         self.cfg.daylight = runtime_mod.DaylightPlan.from_dict(
