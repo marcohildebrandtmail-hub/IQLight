@@ -18,6 +18,7 @@ from homeassistant.components.light import (
 )
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import Event, HomeAssistant, callback
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.event import async_track_state_change_event
@@ -32,6 +33,9 @@ _LOGGER = logging.getLogger(__name__)
 _UNAVAILABLE = ("unavailable", "unknown")
 # Shelly dimmers only know whole percents and report a brightness up to 2 of 255 off.
 CHANNEL_ROUNDING = 2
+# The two channels follow a command one after the other. Until both are done, their mix
+# says nothing about the colour to come back with.
+CHANNEL_SETTLE_SECONDS = 5.0
 
 
 async def async_setup_entry(
@@ -76,12 +80,9 @@ class IQLightCombinedLight(IQLightEntity, RestoreEntity, LightEntity):
         self._light_id = light_id
         self._last_brightness: int = 255
         self._last_kelvin: int = 3000
+        self._settling_until = 0.0
         self._channel_unsub: Callable[[], None] | None = None
         self._tracked_channels: tuple[str, str] | None = None
-
-    @property
-    def suggested_object_id(self) -> str | None:
-        return f"iqlight_{self._light_id}"
 
     def _cfg(self) -> CombinedLight | None:
         return self.runtime.config.combined_lights.get(self._light_id)
@@ -136,7 +137,7 @@ class IQLightCombinedLight(IQLightEntity, RestoreEntity, LightEntity):
             cal=cfg.calibration,
             mix_mode=cfg.mix_mode,
         )
-        if is_on:
+        if is_on and self.hass.loop.time() >= self._settling_until:
             if bri is not None:
                 self._last_brightness = bri
             if kelvin is not None:
@@ -268,6 +269,23 @@ class IQLightCombinedLight(IQLightEntity, RestoreEntity, LightEntity):
         context = getattr(self, "_context", None)
         return {} if context is None else {"context": context}
 
+    def _expect_settling(self, transition: float | None) -> None:
+        self._settling_until = (
+            self.hass.loop.time() + max(0.0, float(transition or 0.0)) + CHANNEL_SETTLE_SECONDS
+        )
+
+    def _report_failures(
+        self, cfg: CombinedLight, what: str, results: list[BaseException | None]
+    ) -> list[Exception]:
+        """Log every channel that did not follow and return the errors."""
+        failed: list[Exception] = []
+        for eid, res in zip((cfg.warm_entity_id, cfg.cold_entity_id), results, strict=True):
+            if isinstance(res, Exception):
+                failed.append(res)
+                record_failure(eid, str(res))
+                _LOGGER.warning("IQLight Kombi-Leuchte %s (%s) %s: %s", cfg.name, eid, what, res)
+        return failed
+
     async def _set_channel(
         self, entity_id: str, bri: int, transition: float | None
     ) -> None:
@@ -333,32 +351,37 @@ class IQLightCombinedLight(IQLightEntity, RestoreEntity, LightEntity):
             mix_mode=cfg.mix_mode,
         )
         transition = kwargs.get(ATTR_TRANSITION)
+        self._expect_settling(transition)
         results = await asyncio.gather(
             self._set_channel(cfg.warm_entity_id, warm_bri, transition),
             self._set_channel(cfg.cold_entity_id, cold_bri, transition),
             return_exceptions=True,
         )
-        for eid, res in zip((cfg.warm_entity_id, cfg.cold_entity_id), results, strict=True):
-            if isinstance(res, Exception):
-                record_failure(eid, str(res))
-                _LOGGER.warning("IQLight Kombi-Leuchte %s (%s) Fehler: %s", cfg.name, eid, res)
+        failed = self._report_failures(cfg, "Fehler", results)
         self.async_write_ha_state()
+        # One channel alone still gives light, so that is only a warning.
+        if failed and all(
+            isinstance(res, Exception)
+            for res, bri in zip(results, (warm_bri, cold_bri), strict=True)
+            if bri > 0
+        ):
+            raise HomeAssistantError(f"{cfg.name} geht nicht an: {failed[0]}") from failed[0]
 
     async def _turn_off(self, **kwargs: Any) -> None:
         cfg = self._cfg()
         if cfg is None:
             return
         transition = kwargs.get(ATTR_TRANSITION)
+        self._expect_settling(transition)
         results = await asyncio.gather(
             self._set_channel(cfg.warm_entity_id, 0, transition),
             self._set_channel(cfg.cold_entity_id, 0, transition),
             return_exceptions=True,
         )
-        for eid, res in zip((cfg.warm_entity_id, cfg.cold_entity_id), results, strict=True):
-            if isinstance(res, Exception):
-                record_failure(eid, str(res))
-                _LOGGER.warning("IQLight Kombi-Leuchte %s (%s) Aus-Fehler: %s", cfg.name, eid, res)
+        failed = self._report_failures(cfg, "Aus-Fehler", results)
         self.async_write_ha_state()
+        if failed:
+            raise HomeAssistantError(f"{cfg.name} geht nicht aus: {failed[0]}") from failed[0]
 
     async def async_update(self) -> None:
         cfg = self._cfg()

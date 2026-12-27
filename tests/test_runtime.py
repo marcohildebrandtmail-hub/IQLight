@@ -39,6 +39,14 @@ class FakeEntityRegistry:
             None,
         )
 
+    def async_get_or_create(
+        self, domain: str, platform: str, unique_id: str, *, suggested_object_id: str, **_kw: Any
+    ) -> Any:
+        if (eid := self.async_get_entity_id(domain, platform, unique_id)) is None:
+            eid = f"{domain}.{suggested_object_id}"
+            self.entities[eid] = SimpleNamespace(entity_id=eid, unique_id=unique_id, area_id=None)
+        return self.entities[eid]
+
     def async_remove(self, entity_id: str) -> None:
         self.entities.pop(entity_id)
 

@@ -4,6 +4,13 @@ Lokale Home-Assistant-Integration für **Lichtprofile, Live-Snapshots und Automa
 
 > **Wichtig:** IQLight greift nach der Installation **nicht** in bestehende Home-Assistant-Automatisierungen ein. Alles läuft vollständig lokal und opt-in.
 
+## Kombi-Leuchten repariert (v0.43.1)
+
+- **Neue Kombi-Leuchten funktionieren wieder in Räumen.** Neuere Versionen von Home Assistant geben ihnen einen anderen Namen, als IQLight im Raum eingetragen hatte. Schon falsch eingetragene Räume und Modi berichtigt IQLight beim nächsten Start selbst.
+- Nach Aus und wieder An kommt eine Kombi-Leuchte mit ihrer letzten Farbe und Helligkeit zurück, auch wenn ihre beiden Kanäle nicht gleichzeitig schalten.
+- Lässt sich eine Kombi-Leuchte nicht schalten, sehen Automatisierungen und die Oberfläche jetzt den Fehler.
+- Ein Modus lässt sich auch dann noch kopieren, wenn eine Kombi-Leuchte mit eigenem Grundlicht gelöscht wurde.
+
 ## Helligkeit je Lampe mit zwei Punkten (v0.43.0)
 
 Ein Prozentwert bremst eine Lampe überall gleich stark. Manche Lampe ist aber nur im Dunkeln zu hell und darf bei vollem Licht ruhig voll leuchten. Dafür hat jetzt jede Lampe unter **Räume → ⋯ → Bearbeiten → Helligkeit je Lampe angleichen** einen Umschalter **Prozent | Zweipunkt**.
