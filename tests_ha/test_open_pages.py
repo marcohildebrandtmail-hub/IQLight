@@ -44,11 +44,15 @@ class Page:
 
 
 @pytest.fixture
-async def rt(hass: HomeAssistant, add_lights, add_iqlight) -> Any:
+async def rt(hass: HomeAssistant, add_lights, add_iqlight, monkeypatch) -> Any:
     await add_lights(*ROOMS)
     for name in ROOMS:
         hass.states.async_set(f"binary_sensor.{name}", "off")
-    return (await add_iqlight({"rooms": ROOMS})).runtime_data
+    runtime = (await add_iqlight({"rooms": ROOMS})).runtime_data
+    # The Tagesverlauf moves on every few seconds, that would be one more message now and then.
+    moment = runtime._moment()
+    monkeypatch.setattr(runtime, "_moment", lambda: moment)
+    return runtime
 
 
 async def test_motion_sends_one_message_with_only_that_room(
