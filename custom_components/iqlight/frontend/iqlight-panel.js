@@ -1,27 +1,32 @@
-/* IQLight 0.43.1 · native ES module sidebar panel · zero build step */
-import { DESIGN_CSS, LOGO, masterSwitch } from "./iqlight-design.js?v=0.43.1";
+/* IQLight 0.43.2 · native ES module sidebar panel · zero build step */
+import { DESIGN_CSS, LOGO, masterSwitch } from "./iqlight-design.js?v=0.43.2";
 import {
   PRESET_COLORS,
   PRESET_ICONS,
   brightnessToPercent,
+  callSave,
+  draftBase,
   escapeHtml,
   itemSummary,
   itemSwatchColor,
   liveSubscription,
+  openDraft,
   percentToBrightness,
   profileStatsText,
-} from "./iqlight-utils.js?v=0.43.1";
-import { bindCombinedTab, renderCombinedTab } from "./iqlight-combined.js?v=0.43.1";
+} from "./iqlight-utils.js?v=0.43.2";
+import { bindCombinedTab, renderCombinedTab } from "./iqlight-combined.js?v=0.43.2";
 import {
   bindModeRooms,
   bindRoomsTab,
+  closeRoomEditor,
   globalStartText,
   renderModeRooms,
   renderRoomsTab,
+  roomEditorDirty,
   setDaylightContext,
-} from "./iqlight-rooms.js?v=0.43.1";
-import { bindCardDrag } from "./iqlight-sort.js?v=0.43.1";
-import { bindDaylightTab, renderDaylightTab } from "./iqlight-daylight.js?v=0.43.1";
+} from "./iqlight-rooms.js?v=0.43.2";
+import { bindCardDrag } from "./iqlight-sort.js?v=0.43.2";
+import { bindDaylightTab, renderDaylightTab } from "./iqlight-daylight.js?v=0.43.2";
 import {
   OVERVIEW_CSS,
   bindOverviewTab,
@@ -30,11 +35,11 @@ import {
   litRooms,
   renderOverviewTab,
   tickOverview,
-} from "./iqlight-overview.js?v=0.43.1";
-import { LOG_CSS, bindLogTab, renderLogTab, tickLog } from "./iqlight-log.js?v=0.43.1";
+} from "./iqlight-overview.js?v=0.43.2";
+import { LOG_CSS, bindLogTab, renderLogTab, tickLog } from "./iqlight-log.js?v=0.43.2";
 
-const FRONTEND_VERSION = "0.43.1";
-const PANEL_TAG = "iqlight-panel-0-43-1";
+const FRONTEND_VERSION = "0.43.2";
+const PANEL_TAG = "iqlight-panel-0-43-2";
 
 // Lamps report their new state a moment after the command (Hue up to a few seconds).
 const LIGHTS_SETTLE_MS = 5000;
@@ -1300,11 +1305,18 @@ class IQLightPanel extends HTMLElement {
     const leavingRooms =
       this._tab === "rooms" &&
       targetTab !== "rooms" &&
-      (this._roomRulesDirty || this._roomsGlobalDirty);
+      (this._roomRulesDirty || this._roomsGlobalDirty || roomEditorDirty(this));
     const leavingEditor =
       this._tab === "editor" && targetTab !== "editor" && this._editProfileDirty;
     if (targetTab === null) {
-      if (!this._editProfileDirty && !this._roomRulesDirty && !this._roomsGlobalDirty) return true;
+      if (
+        !this._editProfileDirty &&
+        !this._roomRulesDirty &&
+        !this._roomsGlobalDirty &&
+        !roomEditorDirty(this)
+      ) {
+        return true;
+      }
       return window.confirm("Du hast ungespeicherte Änderungen. Wirklich verwerfen?");
     }
     if (!leavingRooms && !leavingEditor) return true;
@@ -1316,13 +1328,14 @@ class IQLightPanel extends HTMLElement {
       this._roomsGlobalDirty = false;
       this._roomsGlobalOpen = false;
       this._roomsGlobalDraft = null;
+      closeRoomEditor(this);
     }
     if (leavingEditor) {
       this._editProfileDirty = false;
       const saved = this._editProfile?.id
         ? (this._state?.profiles || []).find((x) => x.id === this._editProfile.id)
         : null;
-      this._editProfile = saved ? JSON.parse(JSON.stringify(saved)) : null;
+      this._editProfile = saved ? openDraft(saved) : null;
     }
     return true;
   }
@@ -1367,7 +1380,7 @@ class IQLightPanel extends HTMLElement {
         profile_id: profileId,
       });
       this._state = res.state;
-      this._editProfile = JSON.parse(JSON.stringify(res.profile));
+      this._editProfile = openDraft(res.profile);
       this._editProfileDirty = false;
       this._tab = "editor";
       this._scrollTo = ".tabs";
@@ -1404,7 +1417,7 @@ class IQLightPanel extends HTMLElement {
   _openEditor(profileId) {
     const prof = this._state?.profiles?.find((p) => p.id === profileId);
     if (!prof) return;
-    this._editProfile = JSON.parse(JSON.stringify(prof));
+    this._editProfile = openDraft(prof);
     this._editProfileDirty = false;
     this._tab = "editor";
     this._scrollTo = ".tabs";
@@ -1414,12 +1427,13 @@ class IQLightPanel extends HTMLElement {
   async _saveEditor() {
     if (!this._editProfile) return;
     try {
-      const res = await this._hass.callWS({
+      const res = await callSave(this._hass, {
         type: "iqlight/profile/save",
         profile: this._editProfile,
+        base: draftBase(this._editProfile),
       });
       this._state = res.state;
-      this._editProfile = JSON.parse(JSON.stringify(res.profile));
+      this._editProfile = openDraft(res.profile);
       this._editProfileDirty = false;
       this._showToast(`Modus „${res.profile.name}“ gespeichert`);
     } catch (err) {

@@ -1,7 +1,7 @@
-/* IQLight 0.43.1 · brightness and white per lamp in the room editor · zero dependencies */
-import { HIGH_POINT, LOW_POINT, calibrationOf, escapeHtml, lampPercent } from "./iqlight-utils.js?v=0.43.1";
-import { formatCalibrationBadge } from "./iqlight-combined.js?v=0.43.1";
-import { findEntry, isRelayTarget, kindTagHtml, nameOf } from "./iqlight-rooms.js?v=0.43.1";
+/* IQLight 0.43.2 · brightness and white per lamp in the room editor · zero dependencies */
+import { HIGH_POINT, LOW_POINT, calibrationOf, escapeHtml, lampPercent } from "./iqlight-utils.js?v=0.43.2";
+import { formatCalibrationBadge } from "./iqlight-combined.js?v=0.43.2";
+import { findEntry, isRelayTarget, kindTagHtml, nameOf } from "./iqlight-rooms.js?v=0.43.2";
 
 const TEST_KELVINS = [2700, 3500, 4000, 5000, 6500];
 const TEST_LEVELS = [LOW_POINT, 40, 80, HIGH_POINT];
@@ -145,6 +145,13 @@ export function renderLampMatch(panel, room, cat) {
         <div class="item-meta">Gilt in jedem Modus, wenn IQLight die Helligkeit vorgibt. Hue-Szenen und WLED-Presets bleiben, wie sie sind. Über 100 % hilft nur bei gedimmtem Licht, denn heller als voll kann keine Lampe.</div>
       </div>
     </details>`;
+}
+
+export const lampMatchChanged = (panel, room) =>
+  matchLamps(room, panel._catalog).some(({ eid }) => isChanged(panel, eid));
+
+export function dropLampMatch(panel, room) {
+  for (const { eid } of matchLamps(room, panel._catalog)) delete panel._calDrafts?.[eid];
 }
 
 const saveMsg = (eid, cal) => ({

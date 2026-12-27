@@ -1,16 +1,28 @@
-/* IQLight 0.43.1 · rooms tab and per-mode room rules · zero dependencies */
+/* IQLight 0.43.2 · rooms tab and per-mode room rules · zero dependencies */
 import {
   LIGHT_KIND_META,
   brightnessToPercent,
+  callSave,
+  clone,
+  draftBase,
   escapeHtml,
   formatTimestamp,
   itemSummary,
   itemSwatchColor,
+  moveDraft,
+  openDraft,
   percentToBrightness,
   roomKindMeta,
-} from "./iqlight-utils.js?v=0.43.1";
-import { bindLampMatch, renderLampLevel, renderLampMatch, saveLampMatch } from "./iqlight-match.js?v=0.43.1";
-import { bindCardDrag } from "./iqlight-sort.js?v=0.43.1";
+} from "./iqlight-utils.js?v=0.43.2";
+import {
+  bindLampMatch,
+  dropLampMatch,
+  lampMatchChanged,
+  renderLampLevel,
+  renderLampMatch,
+  saveLampMatch,
+} from "./iqlight-match.js?v=0.43.2";
+import { bindCardDrag } from "./iqlight-sort.js?v=0.43.2";
 import {
   EMPTY_BASE_LIGHT,
   activeBaseLight,
@@ -24,7 +36,7 @@ import {
   renderBaseStatus,
   renderGlobalBaseLight,
   usesGlobalBase,
-} from "./iqlight-base.js?v=0.43.1";
+} from "./iqlight-base.js?v=0.43.2";
 
 export const SWITCH_ACTIONS = [
   ["ignore", "Nichts tun (Schalter gesperrt)"],
@@ -678,7 +690,7 @@ export function emptyRoomSettings(defaults) {
     daylight_phases: {},
     motion_targets: {},
     switch_targets: {},
-    base_light: JSON.parse(JSON.stringify(EMPTY_BASE_LIGHT)),
+    base_light: clone(EMPTY_BASE_LIGHT),
   };
 }
 
@@ -1013,9 +1025,30 @@ export function isSubPanelOpen(openSubPanels, key, defaultOpen = false) {
   return defaultOpen;
 }
 
+const confirmDiscard = () =>
+  window.confirm("Du hast ungespeicherte Änderungen. Wirklich verwerfen?");
+
 function confirmDiscardIfDirty(panel, flag) {
-  if (!panel[flag]) return true;
-  return window.confirm("Du hast ungespeicherte Änderungen. Wirklich verwerfen?");
+  return !panel[flag] || confirmDiscard();
+}
+
+/** Has the open room editor anything that is not saved yet? */
+export function roomEditorDirty(panel) {
+  const room = panel._editRoom;
+  if (!room) return false;
+  return (
+    JSON.stringify(room) !== JSON.stringify(draftBase(room)) ||
+    Object.values(panel._targetDrafts || {}).some((draft) => draft.changed) ||
+    lampMatchChanged(panel, room)
+  );
+}
+
+export function closeRoomEditor(panel) {
+  if (!panel._editRoom) return;
+  dropLampMatch(panel, panel._editRoom);
+  panel._editRoom = null;
+  panel._targetDrafts = null;
+  panel._targetMode = null;
 }
 
 function showDirtyBadges(root, badgeKey) {
@@ -1065,7 +1098,7 @@ function renderRoomsGlobalCard(panel) {
   panel._roomsGlobalModeId = prof.id;
   const isOpen = Boolean(panel._roomsGlobalOpen);
   if (isOpen && (!panel._roomsGlobalDraft || panel._roomsGlobalDraft.id !== prof.id)) {
-    panel._roomsGlobalDraft = JSON.parse(JSON.stringify(prof));
+    panel._roomsGlobalDraft = openDraft(prof);
   }
   const defaults = {
     ...DEFAULT_BEHAVIOR,
@@ -2124,7 +2157,7 @@ export function bindRoomsTab(panel) {
   });
   const call = async (msg, okText) => {
     try {
-      const res = await panel._hass.callWS(msg);
+      const res = await callSave(panel._hass, msg);
       panel._state = res.state;
       if (okText) panel._showToast(okText);
       else panel._render();
@@ -2138,7 +2171,7 @@ export function bindRoomsTab(panel) {
   const guardOpenForms = () => {
     if (!confirmDiscardIfDirty(panel, "_roomRulesDirty")) return false;
     if (!confirmDiscardIfDirty(panel, "_roomsGlobalDirty")) return false;
-    return true;
+    return !roomEditorDirty(panel) || confirmDiscard();
   };
 
   r.getElementById("btn-room-sort")?.addEventListener("click", () => {
@@ -2198,9 +2231,8 @@ export function bindRoomsTab(panel) {
     panel._roomsGlobalOpen = false;
     panel._roomsGlobalDirty = false;
     const idx = (panel._state.rooms || []).length;
-    panel._targetDrafts = null;
-    panel._targetMode = null;
-    panel._editRoom = {
+    closeRoomEditor(panel);
+    panel._editRoom = openDraft({
       name: "",
       icon: "mdi:sofa-outline",
       color: guessRoomColor(idx),
@@ -2209,7 +2241,7 @@ export function bindRoomsTab(panel) {
       switches: [],
       motion_sensors: [],
       windows: [],
-    };
+    });
     panel._roomSlotFilters = {};
     panel._scrollTo = "#room-editor";
     panel._render();
@@ -2250,9 +2282,8 @@ export function bindRoomsTab(panel) {
       panel._roomRulesDirty = false;
       panel._roomsGlobalOpen = false;
       panel._roomsGlobalDirty = false;
-      panel._targetDrafts = null;
-      panel._targetMode = null;
-      panel._editRoom = JSON.parse(JSON.stringify(room));
+      closeRoomEditor(panel);
+      panel._editRoom = openDraft(room);
       panel._roomTest = null;
       panel._roomSlotFilters = {};
       panel._scrollTo = "#room-editor";
@@ -2268,12 +2299,12 @@ export function bindRoomsTab(panel) {
         (panel._state.profiles || []).find((x) => x.id === modeId) ||
         (panel._state.profiles || [])[0];
       if (!prof) return;
-      panel._editRoom = null;
+      closeRoomEditor(panel);
       panel._roomsGlobalOpen = false;
       panel._roomsGlobalDirty = false;
       panel._roomRulesId = rid;
       panel._roomRulesModeId = prof.id;
-      panel._roomRulesDraft = JSON.parse(JSON.stringify(prof));
+      panel._roomRulesDraft = openDraft(prof);
       panel._roomRulesDirty = false;
       panel._rrCopy = null;
       // The rules open right below the card; keep the card where the finger was,
@@ -2294,7 +2325,7 @@ export function bindRoomsTab(panel) {
       ) {
         return;
       }
-      if (panel._editRoom?.id === room.id) panel._editRoom = null;
+      if (panel._editRoom?.id === room.id) closeRoomEditor(panel);
       if (panel._roomRulesId === room.id) {
         panel._roomRulesId = null;
         panel._roomRulesDraft = null;
@@ -2335,9 +2366,9 @@ export function bindRoomsTab(panel) {
     panel._roomRulesId = null;
     panel._roomRulesDraft = null;
     panel._roomRulesDirty = false;
-    panel._editRoom = null;
+    closeRoomEditor(panel);
     panel._roomsGlobalModeId = prof.id;
-    panel._roomsGlobalDraft = JSON.parse(JSON.stringify(prof));
+    panel._roomsGlobalDraft = openDraft(prof);
     panel._roomsGlobalOpen = true;
     panel._roomsGlobalDirty = false;
     panel._scrollTo = "#rooms-global-defaults";
@@ -2363,7 +2394,7 @@ export function bindRoomsTab(panel) {
       const prof = (panel._state.profiles || []).find((x) => x.id === el.dataset.rgMode);
       if (!prof) return;
       panel._roomsGlobalModeId = prof.id;
-      panel._roomsGlobalDraft = panel._roomsGlobalOpen ? JSON.parse(JSON.stringify(prof)) : null;
+      panel._roomsGlobalDraft = panel._roomsGlobalOpen ? openDraft(prof) : null;
       panel._roomsGlobalDirty = false;
       panel._render();
     })
@@ -2372,24 +2403,23 @@ export function bindRoomsTab(panel) {
   const saveGlobalCard = async () => {
     const draft = panel._roomsGlobalDraft;
     if (!draft) return;
-    const current = (panel._state.profiles || []).find((x) => x.id === draft.id) || draft;
-    const merged = JSON.parse(JSON.stringify(current));
+    const base = draftBase(draft);
+    const merged = clone(base);
     merged.room_defaults = { ...DEFAULT_BEHAVIOR, ...(draft.room_defaults || {}) };
     merged.base_light = draft.base_light;
     const res = await call(
-      { type: "iqlight/profile/save", profile: merged },
+      { type: "iqlight/profile/save", profile: merged, base },
       `Globale Vorgaben für „${merged.name}“ gespeichert`
     );
     if (res?.profile) {
       panel._roomsGlobalDirty = false;
-      panel._roomsGlobalDraft = JSON.parse(JSON.stringify(res.profile));
+      panel._roomsGlobalDraft = openDraft(res.profile);
       if (panel._roomRulesDraft?.id === res.profile.id) {
-        panel._roomRulesDraft.room_defaults = JSON.parse(JSON.stringify(res.profile.room_defaults));
+        panel._roomRulesDraft.room_defaults = clone(res.profile.room_defaults);
         panel._roomRulesDraft.base_light = baseLight(res.profile);
       }
       if (panel._editProfile?.id === res.profile.id && !panel._editProfileDirty) {
-        panel._editProfile.room_defaults = JSON.parse(JSON.stringify(res.profile.room_defaults));
-        panel._editProfile.base_light = baseLight(res.profile);
+        panel._editProfile = openDraft(res.profile);
       }
       panel._render();
     }
@@ -2476,7 +2506,7 @@ export function bindRoomsTab(panel) {
         (panel._state.profiles || []).find((x) => x.id === panel._roomRulesDraft.id) ||
         panel._roomRulesDraft;
       panel._roomsGlobalModeId = prof.id;
-      panel._roomsGlobalDraft = JSON.parse(JSON.stringify(prof));
+      panel._roomsGlobalDraft = openDraft(prof);
       panel._roomsGlobalOpen = true;
       panel._roomsGlobalDirty = false;
       panel._roomRulesId = null;
@@ -2491,28 +2521,27 @@ export function bindRoomsTab(panel) {
         const prof = (panel._state.profiles || []).find((x) => x.id === el.dataset.rrMode);
         if (!prof) return;
         panel._roomRulesModeId = prof.id;
-        panel._roomRulesDraft = JSON.parse(JSON.stringify(prof));
+        panel._roomRulesDraft = openDraft(prof);
         panel._roomRulesDirty = false;
         panel._render();
       })
     );
-    // Only this room was edited here: keep everything saved elsewhere in the meantime.
-    const mergedDraft = () =>
-      mergeRoomRules(
-        (panel._state.profiles || []).find((x) => x.id === panel._roomRulesDraft.id),
-        panel._roomRulesDraft,
-        panel._roomRulesId
-      );
+    // Only this room was edited here: IQLight keeps everything saved elsewhere in the meantime.
+    const saveMsg = () => {
+      const base = draftBase(panel._roomRulesDraft);
+      const profile = mergeRoomRules(base, panel._roomRulesDraft, panel._roomRulesId);
+      return { type: "iqlight/profile/save", profile, base };
+    };
     const saveRoomRules = async () => {
       const res = await call(
-        { type: "iqlight/profile/save", profile: mergedDraft() },
+        saveMsg(),
         `Regeln für „${panel._roomRulesDraft.name}“ gespeichert`
       );
       if (res?.profile) {
         panel._roomRulesDirty = false;
-        panel._roomRulesDraft = JSON.parse(JSON.stringify(res.profile));
+        panel._roomRulesDraft = openDraft(res.profile);
         if (panel._editProfile?.id === res.profile.id && !panel._editProfileDirty) {
-          panel._editProfile = JSON.parse(JSON.stringify(res.profile));
+          panel._editProfile = openDraft(res.profile);
         }
         panel._render();
       }
@@ -2559,17 +2588,17 @@ export function bindRoomsTab(panel) {
       const what = msg.room_ids ? "die Regeln dieses Raums" : "die Regeln aller Räume und die Globalen Vorgaben";
       if (!window.confirm(`${what} aus „${draft.name}“ nach ${names.map((n) => `„${n}“`).join(", ")} kopieren? Bestehende Regeln dort werden überschrieben.`)) return;
       if (panel._roomRulesDirty) {
-        const saved = await call({ type: "iqlight/profile/save", profile: mergedDraft() });
+        const saved = await call(saveMsg());
         if (!saved?.profile) return;
         panel._roomRulesDirty = false;
-        panel._roomRulesDraft = JSON.parse(JSON.stringify(saved.profile));
+        panel._roomRulesDraft = openDraft(saved.profile);
       }
       const res = await call(msg, `Kopiert nach ${names.join(", ")}`);
       if (res?.profiles) {
         panel._rrCopy = null;
         for (const p of res.profiles) {
           if (panel._editProfile?.id === p.id && !panel._editProfileDirty) {
-            panel._editProfile = JSON.parse(JSON.stringify(p));
+            panel._editProfile = openDraft(p);
           }
         }
         panel._render();
@@ -2626,7 +2655,7 @@ export function bindRoomsTab(panel) {
       panel._showToast("Bitte zuerst einen Bereich wählen", true);
       return;
     }
-    panel._editRoom = fillRoomFromArea(room, panel._catalog, room.area_id);
+    panel._editRoom = moveDraft(room, fillRoomFromArea(room, panel._catalog, room.area_id));
     panel._render();
   });
   r.querySelectorAll("[data-room-filter-area]").forEach((el) =>
@@ -2715,8 +2744,9 @@ export function bindRoomsTab(panel) {
     })
   );
   r.getElementById("btn-room-cancel")?.addEventListener("click", () => {
+    if (roomEditorDirty(panel) && !confirmDiscard()) return;
     panel._scrollTo = roomCardSelector(room.id);
-    panel._editRoom = null;
+    closeRoomEditor(panel);
     panel._render();
   });
   const saveRoom = async () => {
@@ -2729,28 +2759,30 @@ export function bindRoomsTab(panel) {
       panel._showToast(powerError, true);
       return;
     }
-    const res = await call({ type: "iqlight/room/save", room }, `Raum „${room.name}“ gespeichert`);
-    if (res && (await saveLampMatch(panel, room, call))) {
-      const rid = res.room?.id || room.id;
+    const res = await call(
+      { type: "iqlight/room/save", room, base: room.id ? draftBase(room) : undefined },
+      `Raum „${room.name}“ gespeichert`
+    );
+    if (!res) return;
+    const rid = (room.id = res.room.id);
+    if (await saveLampMatch(panel, room, call)) {
       for (const [modeId, draft] of Object.entries(panel._targetDrafts || {})) {
         if (!draft.changed) continue;
         const current = (panel._state.profiles || []).find((x) => x.id === modeId);
         if (!current) continue;
-        const prof = JSON.parse(JSON.stringify(current));
+        const prof = clone(current);
         prof.rooms = prof.rooms || {};
         const rs = prof.rooms[rid] || emptyRoomSettings(prof.room_defaults);
         rs.motion_targets = draft.motion_targets || {};
         rs.switch_targets = draft.switch_targets || {};
         prof.rooms[rid] = rs;
         await call(
-          { type: "iqlight/profile/save", profile: prof },
+          { type: "iqlight/profile/save", profile: prof, base: current },
           `Leuchtenzuordnung für „${prof.name}“ gespeichert`
         );
       }
-      panel._targetDrafts = null;
-      panel._targetMode = null;
       panel._scrollTo = roomCardSelector(rid);
-      panel._editRoom = null;
+      closeRoomEditor(panel);
       panel._render();
     }
   };
@@ -2787,9 +2819,9 @@ export function rgbToHex(rgb) {
 
 /** `current` (as stored now) with the rules of one room taken from the edited `draft`. */
 export function mergeRoomRules(current, draft, roomId) {
-  const merged = JSON.parse(JSON.stringify(current || draft));
+  const merged = clone(current || draft);
   const rules = draft?.rooms?.[roomId];
-  if (rules) merged.rooms = { ...(merged.rooms || {}), [roomId]: JSON.parse(JSON.stringify(rules)) };
+  if (rules) merged.rooms = { ...(merged.rooms || {}), [roomId]: clone(rules) };
   return merged;
 }
 

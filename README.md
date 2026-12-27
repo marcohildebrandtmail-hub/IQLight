@@ -4,6 +4,13 @@ Lokale Home-Assistant-Integration für **Lichtprofile, Live-Snapshots und Automa
 
 > **Wichtig:** IQLight greift nach der Installation **nicht** in bestehende Home-Assistant-Automatisierungen ein. Alles läuft vollständig lokal und opt-in.
 
+## Eingaben gehen nicht mehr verloren (v0.43.2)
+
+- **Zwei offene Fenster überschreiben sich nicht mehr.** Änderst du einen Modus, einen Raum oder den Tagesplan auf dem Handy, während er am Rechner noch offen ist, führt IQLight beide Änderungen zusammen. Nur wenn beide dieselbe Einstellung geändert haben, fragt IQLight vor dem Überschreiben.
+- **Der Raumeditor fragt nach**, bevor du ihn mit ungespeicherten Änderungen verlässt. Das gilt auch für die Helligkeit je Lampe und die Zuordnung der Leuchten.
+- Wird IQLight neu geladen, zeigen offene Seiten und Karten danach wieder den aktuellen Stand.
+- Klappt ein Tippen auf der Dashboard-Karte nicht, erscheint jetzt eine Meldung mit dem Grund.
+
 ## Kombi-Leuchten repariert (v0.43.1)
 
 - **Neue Kombi-Leuchten funktionieren wieder in Räumen.** Neuere Versionen von Home Assistant geben ihnen einen anderen Namen, als IQLight im Raum eingetragen hatte. Schon falsch eingetragene Räume und Modi berichtigt IQLight beim nächsten Start selbst.

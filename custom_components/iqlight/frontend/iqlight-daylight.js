@@ -1,6 +1,6 @@
-/* IQLight 0.43.1 · Tagesverlauf (day plan) tab · zero dependencies */
-import { escapeHtml } from "./iqlight-utils.js?v=0.43.1";
-import { DEFAULT_BEHAVIOR, effectiveRoomBehavior } from "./iqlight-rooms.js?v=0.43.1";
+/* IQLight 0.43.2 · Tagesverlauf (day plan) tab · zero dependencies */
+import { callSave, draftBase, escapeHtml, openDraft } from "./iqlight-utils.js?v=0.43.2";
+import { DEFAULT_BEHAVIOR, effectiveRoomBehavior } from "./iqlight-rooms.js?v=0.43.2";
 
 export const START_TYPES = [
   ["time", "Uhrzeit"],
@@ -65,7 +65,7 @@ function daylightRooms(state) {
 export function renderDaylightTab(panel) {
   const st = panel._state || {};
   // Without own edits always show what is stored now (it may change in another window).
-  if (!panel._dlDraft || !panel._dlDirty) panel._dlDraft = JSON.parse(JSON.stringify(st.daylight || { phases: [] }));
+  if (!panel._dlDraft || !panel._dlDirty) panel._dlDraft = openDraft(st.daylight || { phases: [] });
   const plan = panel._dlDraft;
   const status = st.daylight_status || null;
   const spans = phaseSpans(status?.schedule, plan.phases);
@@ -313,7 +313,11 @@ export function bindDaylightTab(panel) {
   });
   r.getElementById("btn-dl-save")?.addEventListener("click", async () => {
     try {
-      const res = await panel._hass.callWS({ type: "iqlight/daylight/save", plan });
+      const res = await callSave(panel._hass, {
+        type: "iqlight/daylight/save",
+        plan,
+        base: draftBase(plan),
+      });
       if (res?.state) panel._state = res.state;
       panel._dlDraft = null;
       panel._dlDirty = false;

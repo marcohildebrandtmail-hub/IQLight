@@ -1,4 +1,4 @@
-/* IQLight 0.43.1 · pure frontend utilities · zero dependencies */
+/* IQLight 0.43.2 · pure frontend utilities · zero dependencies */
 
 export const PRESET_ICONS = [
   "mdi:lightbulb-group",
@@ -254,6 +254,39 @@ export function formatOffDelay(minutes) {
   if (secs <= 1) return "sofort";
   if (secs < 60) return `${secs} s`;
   return `${(Math.round((secs / 60) * 10) / 10).toLocaleString("de-DE")} min`;
+}
+
+export const clone = (value) => JSON.parse(JSON.stringify(value));
+
+const draftBases = new WeakMap();
+
+/** Editable copy of something saved. Remembers how it looked when it was opened. */
+export function openDraft(saved) {
+  const draft = clone(saved);
+  draftBases.set(draft, clone(saved));
+  return draft;
+}
+
+/** What the draft looked like when it was opened (undefined for something new). */
+export const draftBase = (draft) => draftBases.get(draft);
+
+/** A form replaced its draft object: the new one still belongs to the same saved thing. */
+export function moveDraft(from, to) {
+  if (draftBases.has(from)) draftBases.set(to, draftBases.get(from));
+  return to;
+}
+
+/** Save a draft. Asks before it replaces what another window changed in the same place. */
+export async function callSave(hass, msg) {
+  try {
+    return await hass.callWS(msg);
+  } catch (err) {
+    if (err?.code !== "conflict") throw err;
+    if (!window.confirm(`${err.message} Trotzdem deine Änderungen speichern?`)) {
+      throw new Error("Deine Änderungen sind noch nicht gespeichert.");
+    }
+    return hass.callWS({ ...msg, overwrite: true });
+  }
 }
 
 /**

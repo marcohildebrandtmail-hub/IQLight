@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 import voluptuous as vol
 from homeassistant.components import websocket_api
 from homeassistant.core import HomeAssistant, callback
@@ -10,6 +12,7 @@ from homeassistant.exceptions import HomeAssistantError
 from .activity_log import SOURCES
 from .combined_lights import BRIGHTNESS_MODES, LightCalibration
 from .const import DOMAIN
+from .merge import ConflictError
 from .runtime import IQLightRuntime
 from .snapshot import async_build_catalog, capture_live_items
 
@@ -19,6 +22,16 @@ _BRIGHTNESS_POINTS = {
     vol.Optional("brightness_low"): vol.Coerce(int),
     vol.Optional("brightness_high"): vol.Coerce(int),
 }
+
+# `base` is what the page had opened. With it, changes from another window survive.
+_MERGE = {
+    vol.Optional("base"): dict,
+    vol.Optional("overwrite", default=False): bool,
+}
+
+
+def _merge_args(msg: dict) -> dict[str, Any]:
+    return {"base": msg.get("base"), "overwrite": msg["overwrite"]}
 
 
 def get_runtime(hass: HomeAssistant) -> IQLightRuntime:
@@ -93,12 +106,23 @@ def ws_subscribe(
         return
 
     @callback
-    def _push() -> None:
-        connection.send_event(msg["id"], rt.snapshot())
+    def _push(state: dict[str, Any]) -> None:
+        connection.send_event(msg["id"], state)
 
-    unsub = rt.subscribe(_push)
-    connection.subscriptions[msg["id"]] = unsub
+    # Not kept in the runtime: an open page must live on when IQLight is reloaded.
+    pages = hass.data[DOMAIN].setdefault("pages", [])
+    pages.append(_push)
+    connection.subscriptions[msg["id"]] = lambda: pages.remove(_push)
     connection.send_result(msg["id"], rt.snapshot())
+
+
+@callback
+def push_state(hass: HomeAssistant, rt: IQLightRuntime) -> None:
+    """Send the current state to every open panel and card."""
+    if pages := hass.data[DOMAIN].get("pages"):
+        state = rt.snapshot()
+        for push in list(pages):
+            push(state)
 
 
 @websocket_api.websocket_command(
@@ -291,6 +315,7 @@ async def ws_capture(
     {
         "type": "iqlight/profile/save",
         vol.Required("profile"): dict,
+        **_MERGE,
     }
 )
 @websocket_api.require_admin
@@ -302,8 +327,10 @@ async def ws_save_profile(
 ) -> None:
     try:
         rt = get_runtime(hass)
-        prof = await rt.save_profile(msg["profile"])
+        prof = await rt.save_profile(msg["profile"], **_merge_args(msg))
         connection.send_result(msg["id"], {"profile": prof.to_dict(), "state": rt.snapshot()})
+    except ConflictError as err:
+        connection.send_error(msg["id"], "conflict", str(err))
     except (ValueError, TypeError, HomeAssistantError) as err:
         connection.send_error(msg["id"], "save_failed", str(err))
 
@@ -454,6 +481,7 @@ async def ws_undo(
     {
         "type": "iqlight/room/save",
         vol.Required("room"): dict,
+        **_MERGE,
     }
 )
 @websocket_api.require_admin
@@ -465,8 +493,10 @@ async def ws_save_room(
 ) -> None:
     try:
         rt = get_runtime(hass)
-        room = await rt.save_room(msg["room"])
+        room = await rt.save_room(msg["room"], **_merge_args(msg))
         connection.send_result(msg["id"], {"room": room.to_dict(), "state": rt.snapshot()})
+    except ConflictError as err:
+        connection.send_error(msg["id"], "conflict", str(err))
     except (ValueError, TypeError, HomeAssistantError) as err:
         connection.send_error(msg["id"], "room_save_failed", str(err))
 
@@ -783,6 +813,7 @@ async def ws_test_room_kelvin(
     {
         "type": "iqlight/daylight/save",
         vol.Required("plan"): dict,
+        **_MERGE,
     }
 )
 @websocket_api.require_admin
@@ -794,8 +825,10 @@ async def ws_save_daylight(
 ) -> None:
     try:
         rt = get_runtime(hass)
-        plan = await rt.save_daylight(msg["plan"])
+        plan = await rt.save_daylight(msg["plan"], **_merge_args(msg))
         connection.send_result(msg["id"], {"daylight": plan.to_dict(), "state": rt.snapshot()})
+    except ConflictError as err:
+        connection.send_error(msg["id"], "conflict", str(err))
     except (ValueError, TypeError, HomeAssistantError) as err:
         connection.send_error(msg["id"], "daylight_save_failed", str(err))
 

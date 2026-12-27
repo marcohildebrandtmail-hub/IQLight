@@ -1,6 +1,6 @@
-/* IQLight 0.43.1 · custom Lovelace card · zero dependencies */
-import { escapeHtml, liveSubscription } from "./iqlight-utils.js?v=0.43.1";
-import { DESIGN_CSS, LOGO, masterSwitch } from "./iqlight-design.js?v=0.43.1";
+/* IQLight 0.43.2 · custom Lovelace card · zero dependencies */
+import { escapeHtml, liveSubscription } from "./iqlight-utils.js?v=0.43.2";
+import { DESIGN_CSS, LOGO, masterSwitch } from "./iqlight-design.js?v=0.43.2";
 
 const CARD_CSS = `
 ${DESIGN_CSS}
@@ -120,14 +120,27 @@ class IQLightCard extends HTMLElement {
     });
   }
 
+  /** Like callWS, but shows a failure as Home Assistant's own message at the bottom. */
+  async _call(msg) {
+    try {
+      return await this._hass.callWS(msg);
+    } catch (err) {
+      const message = `IQLight: ${err?.message || err}`;
+      this.dispatchEvent(
+        new CustomEvent("hass-notification", { bubbles: true, composed: true, detail: { message } })
+      );
+      return null;
+    }
+  }
+
   async _activate(id) {
     if (!this._hass || !this._canActivate()) return;
-    await this._hass.callWS({ type: "iqlight/profile/activate", profile_id: id });
+    await this._call({ type: "iqlight/profile/activate", profile_id: id });
   }
 
   async _setEnabled(enabled) {
     if (!this._hass) return;
-    const res = await this._hass.callWS({ type: "iqlight/set_enabled", enabled: Boolean(enabled) });
+    const res = await this._call({ type: "iqlight/set_enabled", enabled: Boolean(enabled) });
     if (res?.state) {
       this._state = res.state;
       this._render();
@@ -136,7 +149,7 @@ class IQLightCard extends HTMLElement {
 
   async _setRoomEnabled(roomId, enabled) {
     if (!this._hass) return;
-    const res = await this._hass.callWS({
+    const res = await this._call({
       type: "iqlight/room/set_enabled",
       room_id: roomId,
       enabled: Boolean(enabled),
@@ -149,7 +162,7 @@ class IQLightCard extends HTMLElement {
 
   async _undo() {
     if (!this._hass || !this._canActivate()) return;
-    await this._hass.callWS({ type: "iqlight/undo" });
+    await this._call({ type: "iqlight/undo" });
   }
 
   _canActivate() {

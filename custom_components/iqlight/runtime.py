@@ -47,6 +47,7 @@ from .delivery import PROFILE_SCOPE, AsyncStateCallback, SmartDelivery, is_avail
 from .device_triggers import parse_device_trigger
 from .engine import sync_external_blockers
 from .entity_refs import replace_entity_id
+from .merge import ConflictError, merge_edited
 from .models import (
     Configuration,
     ExecutionResult,
@@ -69,6 +70,19 @@ _LOGGER = logging.getLogger(__name__)
 
 # Several lights usually change at once: send the new picture only once.
 LIGHT_PUBLISH_DELAY = 0.3
+# Shown when the same setting was changed in two windows.
+_FIELD_NAMES = {
+    "name": "Name",
+    "items": "Lichtstimmung",
+    "room_defaults": "Globale Vorgaben",
+    "base_light": "Grundlicht",
+    "lights": "Lichter",
+    "switches": "Schalter",
+    "motion_sensors": "Bewegungsmelder",
+    "windows": "Fenster",
+    "power_switches": "Vorschalt-Schalter",
+    "phases": "Tagesphasen",
+}
 BASE_SAVE_DELAY = 1.0
 
 
@@ -415,9 +429,19 @@ class IQLightRuntime:
     def _tick_base_light(self) -> None:
         self.hass.async_create_task(self.rooms.base.async_tick())
 
-    async def save_daylight(self, raw_plan: dict[str, Any]) -> DaylightPlan:
+    async def save_daylight(
+        self,
+        raw_plan: dict[str, Any],
+        *,
+        base: dict[str, Any] | None = None,
+        overwrite: bool = False,
+    ) -> DaylightPlan:
         """Store the global day plan; running lights follow a changed active phase."""
-        self.config.daylight = DaylightPlan.from_dict(raw_plan)
+        self.config.daylight = DaylightPlan.from_dict(
+            self._merge_saved(
+                "Der Tagesplan", raw_plan, base, self.config.daylight.to_dict(), overwrite
+            )
+        )
         await self.store.async_save(config=self.config)
         self._last_phase_id = None
         self._on_minute(None)
@@ -1100,9 +1124,55 @@ class IQLightRuntime:
         self.publish()
         return saved
 
-    async def save_profile(self, raw_profile: dict[str, Any]) -> LightProfile:
-        """Create or update a profile directly from structured data."""
+    def _merge_saved(
+        self,
+        what: str,
+        edited: dict[str, Any],
+        base: dict[str, Any] | None,
+        current: dict[str, Any] | None,
+        overwrite: bool,
+    ) -> dict[str, Any]:
+        """Keep what another window saved since this one opened `base`."""
+        if base is None:
+            return edited
+        if current is None:
+            if overwrite:
+                return edited
+            raise ConflictError(f"{what} wurde inzwischen gelöscht.")
+        merged, conflicts = merge_edited(base, edited, current, nested=("rooms",))
+        if conflicts and not overwrite:
+            names = dict.fromkeys(self._field_name(path) for path in conflicts)
+            raise ConflictError(
+                f"{what} wurde inzwischen an anderer Stelle geändert: {', '.join(names)}."
+            )
+        return merged
+
+    def _field_name(self, path: tuple[str, ...]) -> str:
+        if path[0] == "rooms" and len(path) > 1:
+            room = self.config.rooms.get(path[1])
+            return f"Regeln für „{room.name if room else path[1]}“"
+        return _FIELD_NAMES.get(path[0], "Einstellungen")
+
+    async def save_profile(
+        self,
+        raw_profile: dict[str, Any],
+        *,
+        base: dict[str, Any] | None = None,
+        overwrite: bool = False,
+    ) -> LightProfile:
+        """Create or update a profile directly from structured data.
+
+        `base` is the profile as the editor opened it. With it, only the changes are saved.
+        """
         pid = str(raw_profile.get("id", "")).strip()
+        stored = self.config.profiles.get(pid)
+        raw_profile = self._merge_saved(
+            f"Modus „{raw_profile.get('name', pid)}“",
+            raw_profile,
+            base,
+            stored.to_dict() if stored else None,
+            overwrite,
+        )
         if not pid:
             pid = self._new_profile_id(slugify_id(str(raw_profile.get("name", "profil"))))
             raw_profile = {**raw_profile, "id": pid}
@@ -1229,9 +1299,23 @@ class IQLightRuntime:
             raise ValueError(f"Raum nicht gefunden: {room_id}")
         return room
 
-    async def save_room(self, raw_room: dict[str, Any]) -> Room:
-        """Create or update a room."""
+    async def save_room(
+        self,
+        raw_room: dict[str, Any],
+        *,
+        base: dict[str, Any] | None = None,
+        overwrite: bool = False,
+    ) -> Room:
+        """Create or update a room. `base` works as in `save_profile`."""
         rid = str(raw_room.get("id", "")).strip()
+        stored = self.config.rooms.get(rid)
+        raw_room = self._merge_saved(
+            f"Raum „{raw_room.get('name', rid)}“",
+            raw_room,
+            base,
+            stored.to_dict() if stored else None,
+            overwrite,
+        )
         if not rid or rid not in self.config.rooms:
             name = str(raw_room.get("name", "")).strip() or "Raum"
             rid = rid or new_room_id(name, self.config.rooms)

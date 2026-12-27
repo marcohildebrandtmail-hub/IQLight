@@ -18,7 +18,7 @@ from homeassistant.helpers.service import async_register_admin_service
 from .const import DOMAIN, NAME, PANEL_WEBCOMPONENT, PLATFORMS, VERSION
 from .runtime import IQLightRuntime
 from .service_fields import async_setup_service_fields, id_from_input
-from .websocket_api import get_runtime, register
+from .websocket_api import get_runtime, push_state, register
 
 _LOGGER = logging.getLogger(__name__)
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
@@ -152,6 +152,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         data.pop("runtime", None)
         raise
 
+    entry.async_on_unload(instance.subscribe(partial(push_state, hass, instance)))
     instance.publish()
     return True
 

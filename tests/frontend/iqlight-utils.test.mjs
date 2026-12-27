@@ -2,11 +2,15 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   brightnessToPercent,
+  callSave,
+  draftBase,
   escapeHtml,
   formatOffDelay,
   groupItemsByArea,
   itemSummary,
   liveSubscription,
+  moveDraft,
+  openDraft,
   percentToBrightness,
   profileStatsText,
 } from "../../custom_components/iqlight/frontend/iqlight-utils.js";
@@ -156,4 +160,38 @@ test("liveSubscription stopped while connecting leaves nothing behind", async ()
   stop();
   await wait(1);
   assert.equal(conn.unsubscribed, 1);
+});
+
+test("a draft remembers what it looked like when it was opened", () => {
+  const saved = { name: "Bad", lights: ["light.a"] };
+  const draft = openDraft(saved);
+  draft.lights.push("light.b");
+  saved.name = "Elternbad";
+  assert.deepEqual(draftBase(draft), { name: "Bad", lights: ["light.a"] });
+  const next = moveDraft(draft, { ...draft, area_id: "bad" });
+  assert.deepEqual(draftBase(next), { name: "Bad", lights: ["light.a"] });
+  assert.equal(draftBase({ name: "Neu" }), undefined);
+});
+
+test("callSave asks before it replaces changes of another window", async (t) => {
+  const conflict = Object.assign(new Error("Modus „Abend“ wurde geändert: Name."), { code: "conflict" });
+  const sent = [];
+  const hass = {
+    callWS: async (msg) => {
+      sent.push(msg);
+      if (!msg.overwrite) throw conflict;
+      return "ok";
+    },
+  };
+  const answers = [false, true];
+  globalThis.window = { confirm: () => answers.shift() };
+  t.after(() => delete globalThis.window);
+
+  await assert.rejects(callSave(hass, { type: "x" }), /noch nicht gespeichert/);
+  assert.equal(sent.length, 1);
+  assert.equal(await callSave(hass, { type: "x" }), "ok");
+  assert.deepEqual(sent.at(-1), { type: "x", overwrite: true });
+
+  const broken = { callWS: async () => { throw new Error("weg"); } };
+  await assert.rejects(callSave(broken, { type: "x" }), /weg/);
 });
