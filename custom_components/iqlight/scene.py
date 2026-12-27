@@ -12,10 +12,9 @@ from typing import Any
 from homeassistant.components.scene import ATTR_TRANSITION, Scene
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
-from .entity import IQLightRoomEntity, async_sync_entities
+from .entity import IQLightRoomEntity, async_sync_entities, user_errors
 from .room_models import Room
 from .runtime import IQLightRuntime
 
@@ -61,11 +60,9 @@ class IQLightNaturalLightScene(IQLightRoomEntity, Scene):
         return self.entity_id
 
     async def async_activate(self, **kwargs: Any) -> None:
-        try:
+        with user_errors():
             await self.runtime.natural_light(
                 self._room_id,
                 transition=kwargs.get(ATTR_TRANSITION),
                 trigger=self._caller(),
             )
-        except ValueError as err:
-            raise HomeAssistantError(str(err)) from err

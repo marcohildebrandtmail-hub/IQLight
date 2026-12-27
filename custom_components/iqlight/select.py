@@ -7,7 +7,7 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
-from .entity import IQLightEntity
+from .entity import IQLightEntity, user_errors
 from .runtime import IQLightRuntime
 
 
@@ -28,17 +28,25 @@ class IQLightProfileSelect(IQLightEntity, SelectEntity):
     def __init__(self, runtime: IQLightRuntime) -> None:
         super().__init__(runtime, "profile_select", "Profil")
 
+    def _modes(self) -> dict[str, str]:
+        """Name in the list -> ID. Modes stored with the same name get a number."""
+        modes: dict[str, str] = {}
+        for mode in self.runtime.config.ordered_profiles():
+            label, number = mode.name, 2
+            while label in modes:
+                label, number = f"{mode.name} ({number})", number + 1
+            modes[label] = mode.id
+        return modes
+
     @property
     def options(self) -> list[str]:
-        return [p.name for p in self.runtime.config.ordered_profiles()]
+        return list(self._modes())
 
     @property
     def current_option(self) -> str | None:
-        return self.runtime.active_profile.name
+        active = self.runtime.active_profile_id
+        return next((label for label, mode in self._modes().items() if mode == active), None)
 
     async def async_select_option(self, option: str) -> None:
-        for profile in self.runtime.config.ordered_profiles():
-            if profile.name == option or profile.id == option:
-                await self.runtime.activate_profile(profile.id)
-                return
-        raise ValueError(f"Unbekanntes IQLight-Profil: {option}")
+        with user_errors():
+            await self.runtime.activate_profile(self._modes().get(option, option))

@@ -245,6 +245,29 @@ class RuntimeTests(RuntimeCase):
         new = await self.rt.capture_profile(name="Neu", entities=[LIGHT])
         self.assertTrue(new.lock_automations)
 
+    async def test_mode_names_are_unique(self) -> None:
+        party = await self.rt.save_profile({"name": "Party"})
+        for name in ("party", " Party "):
+            with self.assertRaisesRegex(ValueError, "schon einen Modus „Party“"):
+                await self.rt.save_profile({"name": name})
+        with self.assertRaises(ValueError):
+            await self.rt.capture_profile(name="PARTY", entities=[LIGHT])
+        await self.rt.save_profile({**party.to_dict(), "name": "PARTY"})
+        copies = [(await self.rt.duplicate_profile(party.id)).name for _ in range(3)]
+        self.assertEqual(copies, ["PARTY (Kopie)", "PARTY (Kopie 2)", "PARTY (Kopie 3)"])
+        # Two modes that already have the same name can still be edited.
+        self._add_mode("alt", name="PARTY")
+        await self.rt.save_profile({**self.cfg.profiles["alt"].to_dict(), "description": "x"})
+        self.assertEqual(self.cfg.profiles["alt"].description, "x")
+
+    async def test_undo_covers_every_lamp_of_a_very_large_mode(self) -> None:
+        lamps = [f"light.l{n}" for n in range(300)]
+        for lamp in lamps:
+            self.hass.states.set(lamp, "off")
+        self._add_mode("gross", items=[{"entity_id": lamp, "state": "on"} for lamp in lamps])
+        await self.rt.activate_profile("gross")
+        self.assertEqual(len(self.rt.store.last_undo.items), 300)
+
     async def test_editing_room_lights_keeps_the_running_light_timed(self) -> None:
         await self.hass.change(MOTION, "on")
         await self.hass.change(MOTION, "off")

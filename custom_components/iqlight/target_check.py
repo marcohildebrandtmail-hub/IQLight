@@ -431,7 +431,8 @@ class TargetCheck:
             elif not target.seen and look.on and last is not None and not last.on:
                 # Many lamps first report what they showed when they were last on.
                 target.reported.append(look)
-        if self._now() >= command.settle_at:
+        # A lamp that reports all the time must not put the end of the check off for ever.
+        if command.settle_at <= self._now() < command.until:
             self._arm(command, REPORT_SECONDS)
 
     def service_called(self, domain: str, service: str, data: dict[str, Any], context: Any) -> None:

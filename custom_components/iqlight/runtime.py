@@ -1103,6 +1103,7 @@ class IQLightRuntime:
         clean_name = name.strip()
         if not clean_name:
             raise ValueError("Profilname darf nicht leer sein")
+        self._check_mode_name(clean_name, (profile_id or "").strip())
 
         items = capture_live_items(
             self.hass,
@@ -1196,6 +1197,20 @@ class IQLightRuntime:
             return f"Regeln für „{room.name if room else path[1]}“"
         return _FIELD_NAMES.get(path[0], "Einstellungen")
 
+    def _mode_named(self, name: str) -> LightProfile | None:
+        key = name.strip().casefold()
+        return next((p for p in self.config.profiles.values() if p.name.casefold() == key), None)
+
+    def _check_mode_name(self, name: str, pid: str = "") -> None:
+        """Dashboards and automations choose modes by name, so a new name must be free."""
+        stored = self.config.profiles.get(pid)
+        if stored is not None and stored.name == name.strip():
+            return
+        if (other := self._mode_named(name)) is not None and other.id != pid:
+            raise ValueError(
+                f"Es gibt schon einen Modus „{other.name}“. Bitte wähle einen anderen Namen."
+            )
+
     async def save_profile(
         self,
         raw_profile: dict[str, Any],
@@ -1216,6 +1231,7 @@ class IQLightRuntime:
             stored.to_dict() if stored else None,
             overwrite,
         )
+        self._check_mode_name(str(raw_profile.get("name", "")), pid)
         if not pid:
             pid = self._new_profile_id(slugify_id(str(raw_profile.get("name", "profil"))))
             raw_profile = {**raw_profile, "id": pid}
@@ -1254,7 +1270,13 @@ class IQLightRuntime:
         source = self.config.profiles.get(source_id)
         if source is None:
             raise ValueError(f"Profil nicht gefunden: {source_id}")
-        clean_name = (new_name or "").strip() or f"{source.name} (Kopie)"
+        clean_name, number = (new_name or "").strip(), 2
+        if clean_name:
+            self._check_mode_name(clean_name)
+        else:
+            clean_name = f"{source.name} (Kopie)"
+            while self._mode_named(clean_name):
+                clean_name, number = f"{source.name} (Kopie {number})", number + 1
         pid = self._new_profile_id(slugify_id(clean_name))
         data = {
             **source.to_dict(),

@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
 from homeassistant.helpers.entity import Entity
@@ -14,6 +16,15 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from .const import DOMAIN, NAME, VERSION
 from .room_models import Room
 from .runtime import IQLightRuntime
+
+
+@contextmanager
+def user_errors() -> Iterator[None]:
+    """Show the user why IQLight refuses something, instead of "unknown error"."""
+    try:
+        yield
+    except ValueError as err:
+        raise ServiceValidationError(str(err)) from err
 
 
 @callback
