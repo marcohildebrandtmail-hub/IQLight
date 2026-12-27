@@ -518,11 +518,11 @@ STARTER_MODES: tuple[dict[str, Any], ...] = (
         "sort_order": 50,
     },
     {
-        "id": "geburtstag_sophie",
-        "name": "Geburtstag Sophie",
+        "id": "geburtstag",
+        "name": "Geburtstag",
         "icon": "mdi:cake-variant",
         "color": "#ec4899",
-        "description": "Partylicht für Sophies Geburtstag, Schalter gesperrt.",
+        "description": "Partylicht zum Geburtstag, Schalter gesperrt.",
         "sort_order": 60,
     },
     {

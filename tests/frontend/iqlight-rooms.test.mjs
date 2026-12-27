@@ -296,10 +296,10 @@ test("renderSingleRoomModeBody hides motion controls and brightness card when ro
 
 test("renderSingleRoomModeBody cleans up single sensor, global motion, single switch, and single window", () => {
   const room = {
-    id: "sophie",
-    name: "Sophie",
-    area_id: "sophie",
-    lights: ["light.sophie"],
+    id: "kinderzimmer",
+    name: "Kinderzimmer",
+    area_id: "kinderzimmer",
+    lights: ["light.kinderzimmer"],
     power_switches: [],
     switches: ["event.sw1"],
     motion_sensors: ["binary_sensor.m1"],
@@ -307,10 +307,10 @@ test("renderSingleRoomModeBody cleans up single sensor, global motion, single sw
     lux_sensor: null,
   };
   const cat = {
-    motion: [{ entity_id: "binary_sensor.m1", name: "Melder Sophie" }],
-    buttons: [{ entity_id: "event.sw1", name: "Taster Sophie" }],
-    windows: [{ entity_id: "binary_sensor.w1", name: "Fenster Sophie" }],
-    scenes: [{ entity_id: "scene.sophie_nat", name: "Sophie Natürliches Licht", area_id: "sophie" }],
+    motion: [{ entity_id: "binary_sensor.m1", name: "Melder Kinderzimmer" }],
+    buttons: [{ entity_id: "event.sw1", name: "Taster Kinderzimmer" }],
+    windows: [{ entity_id: "binary_sensor.w1", name: "Fenster Kinderzimmer" }],
+    scenes: [{ entity_id: "scene.kinderzimmer_nat", name: "Kinderzimmer Natürliches Licht", area_id: "kinderzimmer" }],
   };
   const profile = {
     id: "normal",
@@ -324,25 +324,25 @@ test("renderSingleRoomModeBody cleans up single sensor, global motion, single sw
       window_action: "normal",
     },
     rooms: {
-      sophie: {
+      kinderzimmer: {
         ...emptyRoomSettings(),
         use_global_motion: true,
         use_global_brightness: true,
         use_global_switch: true,
         use_global_window: true,
-        motion_scene: "scene.sophie_nat",
+        motion_scene: "scene.kinderzimmer_nat",
       },
     },
   };
   const html = renderSingleRoomModeBody(profile, room, cat);
   assert.doesNotMatch(html, /Keine Bew\.: Standard/);
-  assert.doesNotMatch(html, /data-mro="sophie\|binary_sensor\.m1\|enabled"/);
-  assert.doesNotMatch(html, /data-mr="sophie\|motion_off_action"/);
-  assert.doesNotMatch(html, /data-mrsw="sophie\|event\.sw1\|enabled"/);
-  assert.doesNotMatch(html, /data-mrw="sophie\|binary_sensor\.w1\|action"/);
-  assert.match(html, /Bewegungsmelder: <b>Melder Sophie<\/b>/);
-  assert.match(html, /Schalter: <b>Taster Sophie<\/b>/);
-  assert.match(html, /Kontakt: <b>Fenster Sophie<\/b>/);
+  assert.doesNotMatch(html, /data-mro="kinderzimmer\|binary_sensor\.m1\|enabled"/);
+  assert.doesNotMatch(html, /data-mr="kinderzimmer\|motion_off_action"/);
+  assert.doesNotMatch(html, /data-mrsw="kinderzimmer\|event\.sw1\|enabled"/);
+  assert.doesNotMatch(html, /data-mrw="kinderzimmer\|binary_sensor\.w1\|action"/);
+  assert.match(html, /Bewegungsmelder: <b>Melder Kinderzimmer<\/b>/);
+  assert.match(html, /Schalter: <b>Taster Kinderzimmer<\/b>/);
+  assert.match(html, /Kontakt: <b>Fenster Kinderzimmer<\/b>/);
   assert.match(html, /Kein Helligkeitssensor zugeordnet/);
   assert.doesNotMatch(html, /sun\.sun/);
 });
@@ -428,8 +428,8 @@ test("renderGlobalDefaultsForm hides switch pause minutes when motion is disable
 test("Global hides device rules; Eigene shows them", () => {
   const cat = { buttons: [{ entity_id: "event.t1", name: "Taste 1" }, { entity_id: "event.t4", name: "Taste 4" }] };
   const room = {
-    id: "sophie",
-    name: "Sophie",
+    id: "kinderzimmer",
+    name: "Kinderzimmer",
     lights: ["light.s"],
     power_switches: [],
     switches: ["event.t1", "event.t4"],
@@ -440,7 +440,7 @@ test("Global hides device rules; Eigene shows them", () => {
     ...emptyRoomSettings(),
     switch_overrides: { "event.t4": { enabled: true, action: "off" } },
   };
-  const profile = { id: "normal", name: "Natürliches Licht", room_defaults: {}, rooms: { sophie: rs } };
+  const profile = { id: "normal", name: "Natürliches Licht", room_defaults: {}, rooms: { kinderzimmer: rs } };
   const globalHtml = renderSingleRoomModeBody(profile, room, cat);
   assert.doesNotMatch(globalHtml, /individuell/);
   assert.doesNotMatch(globalHtml, /Einzel-Regeln aktiv/);
@@ -468,15 +468,15 @@ test("room time window works with Global and overrides the global window", () =>
 });
 
 test("buildCopyRulesMsg builds room or all-rooms copy", () => {
-  const one = buildCopyRulesMsg({ targets: ["a", "normal"], scope: "room" }, "normal", "sophie");
+  const one = buildCopyRulesMsg({ targets: ["a", "normal"], scope: "room" }, "normal", "kinderzimmer");
   assert.deepEqual(one, {
     type: "iqlight/profile/copy_rules",
     source_id: "normal",
     target_ids: ["a"],
-    room_ids: ["sophie"],
+    room_ids: ["kinderzimmer"],
     include_defaults: false,
   });
-  const all = buildCopyRulesMsg({ targets: ["a", "b"], scope: "all" }, "normal", "sophie");
+  const all = buildCopyRulesMsg({ targets: ["a", "b"], scope: "all" }, "normal", "kinderzimmer");
   assert.equal(all.room_ids, null);
   assert.equal(all.include_defaults, true);
 });

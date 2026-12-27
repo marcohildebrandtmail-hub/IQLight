@@ -1,4 +1,4 @@
-/* IQLight 0.45.1 · rooms tab and per-mode room rules · zero dependencies */
+/* IQLight 0.45.2 · rooms tab and per-mode room rules · zero dependencies */
 import {
   LIGHT_KIND_META,
   brightnessToPercent,
@@ -13,7 +13,7 @@ import {
   openDraft,
   percentToBrightness,
   roomKindMeta,
-} from "./iqlight-utils.js?v=0.45.1";
+} from "./iqlight-utils.js?v=0.45.2";
 import {
   bindLampMatch,
   dropLampMatch,
@@ -21,8 +21,8 @@ import {
   renderLampLevel,
   renderLampMatch,
   saveLampMatch,
-} from "./iqlight-match.js?v=0.45.1";
-import { bindCardDrag } from "./iqlight-sort.js?v=0.45.1";
+} from "./iqlight-match.js?v=0.45.2";
+import { bindCardDrag } from "./iqlight-sort.js?v=0.45.2";
 import {
   EMPTY_BASE_LIGHT,
   activeBaseLight,
@@ -36,7 +36,7 @@ import {
   renderBaseStatus,
   renderGlobalBaseLight,
   usesGlobalBase,
-} from "./iqlight-base.js?v=0.45.1";
+} from "./iqlight-base.js?v=0.45.2";
 
 export const SWITCH_ACTIONS = [
   ["ignore", "Nichts tun (Schalter gesperrt)"],
@@ -462,7 +462,7 @@ export function guessRoomIcon(name) {
   if (/b[üu]ro|arbeit|office|pc/.test(n)) return "mdi:desk";
   if (/flur|eingang|garderob|diele/.test(n)) return "mdi:door";
   if (/treppe|stiege/.test(n)) return "mdi:stairs";
-  if (/kind|sophie|spiel/.test(n)) return "mdi:human-child";
+  if (/kind|spiel/.test(n)) return "mdi:human-child";
   if (/garage|carport|werkstatt/.test(n)) return "mdi:garage-variant";
   if (/garten|drau[ßs]|beet|hof|einfahrt/.test(n)) return "mdi:flower-outline";
   if (/terrasse|balkon|loggia/.test(n)) return "mdi:balcony";

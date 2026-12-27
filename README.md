@@ -6,6 +6,10 @@ Lokale Home-Assistant-Integration für **Licht nach Bewegung, Tageszeit und Modu
 
 [Installation](#installation) · [Einrichtung](#einrichtung) · [Aktionen](#aktionen-für-automatisierungen) · [Entitäten](#home-assistant-entitäten) · [Hilfe bei Problemen](#hilfe-bei-problemen) · [Grenzen](#bekannte-grenzen) · [Entfernen](#iqlight-entfernen)
 
+## Modus „Geburtstag“ (v0.45.2)
+
+- **Der mitgelieferte Partymodus heißt bei neuen Installationen nur noch „Geburtstag“.** Deine vorhandenen Modi behalten Namen und Einstellungen.
+
 ## Schneller und sparsamer (v0.45.1)
 
 - **Offene Seiten und Karten bekommen nur noch, was sich geändert hat.** Bisher schickte IQLight bei jeder Bewegung mehrmals den ganzen Stand aller Räume und Modi. Das entlastet vor allem Handys und Wandtablets.
@@ -353,7 +357,7 @@ IQLight ist die eine Stelle, die entscheidet, was das Licht in jedem Raum tut. S
 | **Natürliches Licht** | Alltag: Bewegungsmelder schalten pro Raum die hinterlegte (Hue-)Szene, Lichtschalter schalten hell und pausieren die Bewegung 10 min |
 | **Besuch abends** | Feste Lichtstimmung, Bewegungsmelder und Schalter ruhen |
 | **Besuch draußen** | Garten/Terrasse fest, innen läuft die Bewegung weiter |
-| **Halloween**, **Weihnachten**, **Geburtstag Sophie**, **Silvester** | Feste Lichtstimmung pro Raum, keine Bewegungsmelder, Schalter gesperrt |
+| **Halloween**, **Weihnachten**, **Geburtstag**, **Silvester** | Feste Lichtstimmung pro Raum, keine Bewegungsmelder, Schalter gesperrt |
 | **Freies Design** | Nichts wird geschaltet, Schalter schalten an/aus |
 
 Alle Modi sind frei bearbeitbar und bis auf **Natürliches Licht** löschbar, eigene Modi kommen über **„Neuer Modus“** oder die Aktion `iqlight.capture_profile` dazu.

@@ -1,7 +1,7 @@
-/* IQLight 0.45.1 · brightness and white per lamp in the room editor · zero dependencies */
-import { HIGH_POINT, LOW_POINT, calibrationOf, escapeHtml, lampPercent } from "./iqlight-utils.js?v=0.45.1";
-import { formatCalibrationBadge } from "./iqlight-combined.js?v=0.45.1";
-import { findEntry, isRelayTarget, kindTagHtml, nameOf } from "./iqlight-rooms.js?v=0.45.1";
+/* IQLight 0.45.2 · brightness and white per lamp in the room editor · zero dependencies */
+import { HIGH_POINT, LOW_POINT, calibrationOf, escapeHtml, lampPercent } from "./iqlight-utils.js?v=0.45.2";
+import { formatCalibrationBadge } from "./iqlight-combined.js?v=0.45.2";
+import { findEntry, isRelayTarget, kindTagHtml, nameOf } from "./iqlight-rooms.js?v=0.45.2";
 
 const TEST_KELVINS = [2700, 3500, 4000, 5000, 6500];
 const TEST_LEVELS = [LOW_POINT, 40, 80, HIGH_POINT];

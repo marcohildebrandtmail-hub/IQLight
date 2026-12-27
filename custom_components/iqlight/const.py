@@ -2,7 +2,7 @@
 
 DOMAIN = "iqlight"
 NAME = "IQLight"
-VERSION = "0.45.1"
+VERSION = "0.45.2"
 PANEL_WEBCOMPONENT = f"iqlight-panel-{VERSION.replace('.', '-')}"
 # Raising it needs an `_async_migrate_func` in the store, else the settings do not load.
 STORAGE_VERSION = 1
