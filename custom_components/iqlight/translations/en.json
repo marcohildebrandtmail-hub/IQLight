@@ -9,5 +9,18 @@
     "abort": {
       "single_instance_allowed": "IQLight is already configured."
     }
+  },
+  "issues": {
+    "unreadable_entries": {
+      "title": "IQLight could not read some of its settings",
+      "fix_flow": {
+        "step": {
+          "confirm": {
+            "title": "Entries are missing",
+            "description": "These entries are damaged and were left out: {entries}.\n\nEverything else keeps working. Please create the missing entries again in IQLight. The previous state is kept unchanged in the file `{file}`.\n\nSubmit to dismiss this notice."
+          }
+        }
+      }
+    }
   }
 }

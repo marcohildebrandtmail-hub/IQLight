@@ -9,5 +9,18 @@
     "abort": {
       "single_instance_allowed": "IQLight ist bereits eingerichtet."
     }
+  },
+  "issues": {
+    "unreadable_entries": {
+      "title": "IQLight konnte einen Teil der Einstellungen nicht lesen",
+      "fix_flow": {
+        "step": {
+          "confirm": {
+            "title": "Einträge fehlen",
+            "description": "Diese Einträge sind beschädigt und wurden ausgelassen: {entries}.\n\nAlles andere läuft weiter. Bitte lege die fehlenden Einträge in IQLight neu an. Der alte Stand liegt unverändert in der Datei `{file}`.\n\nMit „Absenden“ verschwindet dieser Hinweis."
+          }
+        }
+      }
+    }
   }
 }

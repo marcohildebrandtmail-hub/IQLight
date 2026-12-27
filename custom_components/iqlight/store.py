@@ -12,6 +12,7 @@ from .models import Configuration, UndoSnapshot
 
 LOG_STORAGE_VERSION = 1
 BASE_STORAGE_VERSION = 1
+BACKUP_KEY = f"{DOMAIN}.configuration_backup"
 
 
 def make_log_store(hass: HomeAssistant, slot: int) -> Store[dict[str, Any]]:
@@ -34,6 +35,7 @@ class IQLightStore:
         self._store: Store[dict[str, Any]] = Store(
             hass, STORAGE_VERSION, f"{DOMAIN}.configuration", private=True
         )
+        self._backup: Store[dict[str, Any]] = Store(hass, STORAGE_VERSION, BACKUP_KEY, private=True)
         self.config: Configuration = Configuration()
         self.active_profile_id: str = NORMAL_PROFILE_ID
         self.last_applied_at: float | None = None
@@ -49,6 +51,9 @@ class IQLightStore:
             return
 
         self.config = Configuration.from_dict(data.get("config"))
+        if self.config.unreadable:
+            # The next save leaves the damaged entries out: keep the file as it is now.
+            await self._backup.async_save(data)
         state = data.get("state", {})
         active_id = str(state.get("active_profile_id", NORMAL_PROFILE_ID))
         if active_id not in self.config.profiles:
@@ -67,14 +72,10 @@ class IQLightStore:
     ) -> None:
         new_config = config if config is not None else self.config
         new_config.ensure_builtins()
-        new_active = (
-            active_profile_id if active_profile_id is not None else self.active_profile_id
-        )
+        new_active = active_profile_id if active_profile_id is not None else self.active_profile_id
         if new_active not in new_config.profiles:
             new_active = NORMAL_PROFILE_ID
-        new_applied_at = (
-            last_applied_at if last_applied_at is not None else self.last_applied_at
-        )
+        new_applied_at = last_applied_at if last_applied_at is not None else self.last_applied_at
         new_undo = last_undo if update_undo else self.last_undo
 
         payload = {
@@ -85,8 +86,9 @@ class IQLightStore:
                 "last_undo": new_undo.to_dict() if new_undo is not None else None,
             },
         }
-        await self._store.async_save(payload)
+        # Before writing: a second save that starts meanwhile must build on this one.
         self.config = new_config
         self.active_profile_id = new_active
         self.last_applied_at = new_applied_at
         self.last_undo = new_undo
+        await self._store.async_save(payload)

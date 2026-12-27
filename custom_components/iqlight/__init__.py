@@ -11,13 +11,20 @@ from homeassistant.components import frontend, panel_custom
 from homeassistant.components.http import StaticPathConfig
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, ServiceCall
-from homeassistant.exceptions import ConfigEntryNotReady, HomeAssistantError, ServiceValidationError
+from homeassistant.exceptions import (
+    ConfigEntryError,
+    ConfigEntryNotReady,
+    HomeAssistantError,
+    ServiceValidationError,
+)
 from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.service import async_register_admin_service
 
 from .const import DOMAIN, NAME, PANEL_WEBCOMPONENT, PLATFORMS, VERSION
 from .runtime import IQLightRuntime
 from .service_fields import async_setup_service_fields, id_from_input
+from .store import BACKUP_KEY
 from .websocket_api import get_runtime, push_state, register
 
 _LOGGER = logging.getLogger(__name__)
@@ -36,11 +43,29 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
     try:
         await instance.start()
-    except (OSError, ValueError, KeyError, HomeAssistantError) as err:
+    except (KeyError, TypeError, ValueError) as err:
+        # Trying again cannot help: the stored settings themselves are damaged.
+        await instance.stop()
+        raise ConfigEntryError(f"Die gespeicherten Einstellungen sind beschädigt: {err}") from err
+    except (OSError, HomeAssistantError) as err:
         await instance.stop()
         raise ConfigEntryNotReady(
             f"IQLight-Speicher konnte nicht geladen werden: {err}"
         ) from err
+    if instance.config.unreadable:
+        ir.async_create_issue(
+            hass,
+            DOMAIN,
+            "unreadable_entries",
+            is_fixable=True,
+            is_persistent=True,
+            severity=ir.IssueSeverity.ERROR,
+            translation_key="unreadable_entries",
+            translation_placeholders={
+                "entries": ", ".join(instance.config.unreadable),
+                "file": f".storage/{BACKUP_KEY}",
+            },
+        )
 
     data["runtime"] = instance
     panel_registered = False

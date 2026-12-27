@@ -8,7 +8,7 @@ from datetime import datetime
 from types import SimpleNamespace
 from typing import Any
 
-from tests._ha_stub import FakeBus, load_submodule
+from tests._ha_stub import FakeBus, FakeEntry, load_submodule
 from tests.test_rooms import FakeServices, FakeStates
 
 load_submodule("const")
@@ -94,7 +94,7 @@ class RuntimeCase(unittest.IsolatedAsyncioTestCase):
         self.hass = FakeHass()
         for eid in (LIGHT, MOTION):
             self.hass.states.set(eid, "off")
-        self.rt = runtime_mod.IQLightRuntime(self.hass, SimpleNamespace(entry_id="x"))
+        self.rt = runtime_mod.IQLightRuntime(self.hass, FakeEntry())
         await self.rt.start()
         self.cfg = self.rt.config
         self.room = await self.rt.save_room(
@@ -401,7 +401,7 @@ class BaseLightRuntimeTests(RuntimeCase):
         await self._save_rules()
         await self.rt.switch_all_lights(False)
         await self.rt.stop()
-        again = runtime_mod.IQLightRuntime(self.hass, SimpleNamespace(entry_id="x"))
+        again = runtime_mod.IQLightRuntime(self.hass, FakeEntry())
         again.store._store.data = self.rt.store._store.data
         again._base_store.data = self.rt._base_store.data
         self.assertEqual(again._base_store.data, {self.room.id: "2026-12-23"})
