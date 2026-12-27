@@ -24,6 +24,7 @@ from .const import FREE_DESIGN_PROFILE_ID, NORMAL_PROFILE_ID
 from .daylight import DayMoment, moment_light_values
 from .delivery import PROFILE_SCOPE, SmartDelivery, is_available, needs_verify
 from .device_triggers import DEVICE_TRIGGER_DOMAIN
+from .live_rules import LiveRules
 from .models import Configuration, ExecutionResult, LightProfile, ProfileItem
 from .quiet_lock import QuietLocks
 from .room_models import (
@@ -166,6 +167,8 @@ class RoomRuntimeState:
     # The light group motion switched on. A Zustandsvariante can split the room
     # differently while the light is on; the old group still has to go off again.
     motion_group: Room | None = field(default=None, repr=False)
+    # Motion sensor or contact that gave this light last; it can have a scene of its own.
+    lit_by: str = ""
     # Motion sensor whose lux limit allowed the lights to switch on.
     bright_off_motion_sensor: str | None = None
     bright_off_rule: tuple[str, float, int] | None = None
@@ -224,6 +227,7 @@ class RoomEngine:
         self._tested_at: dict[str, float] = {}
         self.base = BaseLightControl(self, get_day or (lambda: None), started_at=now())
         self.quiet = QuietLocks(self)
+        self.live = LiveRules(self)
 
     # ------------------------------------------------------------------ helpers
     def _eff(self, room: Room, mode: LightProfile | None = None) -> Room:
@@ -1101,6 +1105,10 @@ class RoomEngine:
         for group in self._eff(room).control_groups():
             self._control(group).daylight_sent = None
 
+    def shows_test_light(self, room_id: str) -> bool:
+        tested_at = self._tested_at.get(room_id)
+        return tested_at is not None and self._now() - tested_at < TEST_LIGHT_SECONDS
+
     async def async_test_light(
         self, room: Room, brightness_pct: int, kelvin: int
     ) -> ExecutionResult:
@@ -1615,6 +1623,8 @@ class RoomEngine:
         `plain`: use these values where the rules only say "Licht an".
         """
         mode = self._get_mode()
+        for group in ready:
+            self._control(group).lit_by = sensor
         variant = self.active_variant(room, mode)
         if variant is not None:
             source = f"{source} ({variant.name})"
@@ -1757,6 +1767,7 @@ class RoomEngine:
                 # motion controls it, so it switches off once the room is empty.
                 rs.auto_on = True
                 rs.motion_group = room
+                rs.lit_by = sensor
                 rs.active_off_minutes = eff_off
                 rs.active_off_action = eff_off_action
                 rs.active_off_scene = eff_off_scene
@@ -3159,8 +3170,7 @@ class RoomEngine:
         fade = plan.transition_seconds if transition is None else transition
         mode = self._get_mode()
         for raw_room in self._get_config().ordered_rooms():
-            tested_at = self._tested_at.get(raw_room.id)
-            if tested_at is not None and self._now() - tested_at < TEST_LIGHT_SECONDS:
+            if self.shows_test_light(raw_room.id):
                 continue
             room = self._eff(raw_room, mode)
             variant = self.active_variant(room, mode)
