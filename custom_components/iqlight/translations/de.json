@@ -24,7 +24,7 @@
     },
     "missing_entities": {
       "title": "IQLight verwendet Geräte, die es nicht mehr gibt",
-      "description": "Diese Entitäten wurden in Home Assistant gelöscht, IQLight verwendet sie aber noch:\n\n{entities}\n\nEntferne sie dort oder wähle das neue Gerät aus. Der Hinweis verschwindet dann von selbst."
+      "description": "IQLight verwendet Folgendes noch, obwohl es in Home Assistant gelöscht wurde:\n\n{entities}\n\nEntferne es dort oder wähle das neue Gerät aus. Der Hinweis verschwindet dann von selbst."
     }
   }
 }

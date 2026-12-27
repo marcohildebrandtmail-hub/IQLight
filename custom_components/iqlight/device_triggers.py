@@ -113,6 +113,32 @@ def parse_device_trigger(switch_id: str) -> dict[str, Any] | None:
     return cfg
 
 
+def device_exists(hass: HomeAssistant, device_id: str) -> bool:
+    return dr.async_get(hass).async_get(device_id) is not None
+
+
+async def trigger_config(hass: HomeAssistant, parsed: dict[str, Any]) -> dict[str, Any]:
+    """Return the complete trigger of a parsed ID, as the device itself describes it.
+
+    An ID holds device, type and subtype. Z-Wave and Tasmota need more fields (endpoint,
+    property, discovery_id, …), which only the device knows.
+    """
+    from homeassistant.components.device_automation import (
+        DeviceAutomationType,
+        async_get_device_automation_platform,
+    )
+
+    platform = await async_get_device_automation_platform(
+        hass, parsed["domain"], DeviceAutomationType.TRIGGER
+    )
+    wanted = (parsed["type"], str(parsed.get("subtype", "")))
+    for trigger in await platform.async_get_triggers(hass, parsed["device_id"]):
+        subtype = trigger.get("subtype")
+        if (trigger["type"], "" if subtype is None else str(subtype).strip()) == wanted:
+            return dict(trigger)
+    return parsed
+
+
 def is_device_trigger_id(value: str) -> bool:
     """Return True if `value` is a valid encoded ``device_trigger.*`` ID."""
     return parse_device_trigger(value) is not None
