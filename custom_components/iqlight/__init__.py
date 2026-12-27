@@ -23,11 +23,12 @@ from homeassistant.helpers.typing import ConfigType
 from .activity_log import SLOT_COUNT
 from .const import DOMAIN, NAME, PANEL_WEBCOMPONENT, PLATFORMS, VERSION
 from .entity import user_errors
+from .open_pages import PAGES, OpenPages
 from .permissions import MODE, async_check_call, room_switch
 from .runtime import IQLightConfigEntry, IQLightRuntime
 from .service_fields import async_setup_service_fields, id_from_input
 from .store import BACKUP_KEY, make_base_store, make_log_store
-from .websocket_api import get_runtime, push_state, register
+from .websocket_api import get_runtime, register
 
 _LOGGER = logging.getLogger(__name__)
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
@@ -37,7 +38,7 @@ ROOM_SCHEMA = {vol.Required("room_id"): str}
 
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     """Register what exists once, whether IQLight is loaded or not."""
-    hass.data.setdefault(DOMAIN, {})
+    hass.data[PAGES] = OpenPages(hass)
     frontend_files = StaticPathConfig(
         "/iqlight_static", str(Path(__file__).parent / "frontend"), False
     )
@@ -106,7 +107,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: IQLightConfigEntry) -> b
         await instance.stop()
         raise
 
-    entry.async_on_unload(instance.subscribe(partial(push_state, hass, instance)))
+    pages = hass.data[PAGES]
+    entry.async_on_unload(instance.subscribe(partial(pages.changed, instance)))
+    entry.async_on_unload(pages.stop)
     instance.publish()
     return True
 

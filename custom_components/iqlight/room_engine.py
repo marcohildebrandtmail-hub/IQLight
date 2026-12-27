@@ -36,6 +36,7 @@ from .room_models import (
     RoomBehavior,
     RoomVariant,
     SensorOverride,
+    SwitchOverride,
     VariantCondition,
 )
 from .snapshot import _state_to_item
@@ -110,6 +111,27 @@ def is_switch_press(entity_id: str, old: Any, new: Any) -> bool:
     # button / input_button carry a timestamp; binary_sensor / switch /
     # input_boolean flip between on and off. Every change counts as one press.
     return True
+
+
+# Switch actions that alternate between on and off.
+_TOGGLES = ("toggle", "instant", "max_toggle")
+
+
+@dataclass(frozen=True)
+class _Press:
+    """What one press of a wall switch does."""
+
+    rule: SwitchOverride  # with every value filled in
+    groups: list[Room]
+    targets: list[str]  # everything in these groups
+    main: list[str]  # what the action itself is for
+    relays: list[str]
+    wled: set[str]
+    whole_room: bool
+    split: bool  # relays follow their own action
+    relay_on: bool
+    turn_off: bool
+    after: dict[str, bool]  # on or off after this press, per target
 
 
 @dataclass
@@ -1310,203 +1332,178 @@ class RoomEngine:
         after = self.active_variant(raw_room, mode)
         if before == after:
             return
+        if after is not None and after.apply_immediately and after.light_mode != "disabled":
+            await self._variant_started(raw_room, mode, after, entity_id)
+        elif before is not None and before.apply_immediately and before.light_mode != "disabled":
+            await self._variant_ended(raw_room, mode, before, entity_id)
 
-        if (
-            after is not None
-            and after.apply_immediately
-            and after.light_mode != "disabled"
+    async def _variant_started(
+        self, raw_room: Room, mode: LightProfile, variant: RoomVariant, entity_id: str
+    ) -> None:
+        if not self._behavior(mode, raw_room).motion_enabled or self.blocking_windows_open(
+            raw_room, mode
         ):
-            behavior = self._behavior(mode, raw_room)
-            if not behavior.motion_enabled or self.blocking_windows_open(raw_room, mode):
-                return
-            if after.motion_time_from and after.motion_time_to:
-                t_from, t_to = after.motion_time_from, after.motion_time_to
-                if not self._in_time_window(t_from, t_to):
-                    self._note(
-                        raw_room,
-                        f"Zustand „{after.name}“ ignoriert (außerhalb Zeitfenster {t_from}–{t_to})",
-                    )
-                    return
-            eff_room = self._eff(raw_room, mode)
-            groups = eff_room.control_groups()
-            ready = (
-                [g for g in groups if g.motion_sensors]
-                if (eff_room.has_targets and eff_room.motion_sensors)
-                else list(groups)
-            )
-            if not ready:
-                return
-            with self._action("motion", eff_room, trigger=entity_id):
-                self._supersede_mode_items([eid for g in ready for eid in g.lights])
-                for group in ready:
-                    self.base.yield_to(group.id, group.lights)
-                    rs = self._control(group)
-                    self._cancel_off(rs)
-                    self._end_pause(group)
-                    rs.auto_on = True
-                    rs.variant_applied = True
-                    rs.motion_group = group
-                    rs.scene_items = None
-                    rs.dim_restore = None
-                    rs.bright_over = None
-                    rs.switch_on = False
-                    rs.mode_on = False
-                    eff_off, eff_off_action, eff_off_scene = self._motion_off_rule(
-                        group, mode, None
-                    )
-                    rs.active_off_minutes = eff_off
-                    rs.active_off_action = eff_off_action
-                    rs.active_off_scene = eff_off_scene
-
-                settings = mode.room_settings(raw_room.id)
-                source = f"Zustand ({after.name})"
-                unrestricted = not eff_room.has_targets and len(ready) == len(groups)
-                if after.light_mode == "scene" and after.scene:
-                    if not await self._input_scene(
-                        eff_room, ready, after.scene, source, unrestricted=unrestricted
-                    ):
-                        self._note(eff_room, f"{source} → Licht an")
-                        for group in ready:
-                            await self._lights(group, on=True)
-                elif after.light_mode == "color":
-                    await self._variant_color(eff_room, ready, after, source)
-                else:
-                    phase = self.daylight_phase(eff_room, mode)
-                    if phase is not None:
-                        await self._apply_daylight(
-                            eff_room,
-                            ready,
-                            phase,
-                            settings,
-                            unrestricted=unrestricted,
-                            source=source,
-                        )
-                    elif settings.motion_light is not None:
-                        await self.apply_choice(
-                            eff_room,
-                            [t for g in ready for t in g.lights],
-                            settings.motion_light,
-                            source,
-                        )
-                    elif settings.motion_scene and await self._input_scene(
-                        eff_room, ready, settings.motion_scene, source, unrestricted=unrestricted
-                    ):
-                        pass
-                    else:
-                        self._note(eff_room, f"{source} → Licht an")
-                        for group in ready:
-                            await self._lights(group, on=True)
-
-                for group in ready:
-                    rs = self._control(group)
-                    if (
-                        group.motion_sensors
-                        and rs.active_off_minutes is not None
-                        and rs.active_off_minutes > 0
-                        and rs.active_off_action != "keep"
-                        and not self.motion_active(group, mode)
-                    ):
-                        self._schedule_off(group, rs.active_off_minutes)
-            self._on_change()
             return
-
-        if (
-            before is not None
-            and before.apply_immediately
-            and before.light_mode != "disabled"
-        ):
-            eff_room = self._eff(raw_room, mode)
-            groups = eff_room.control_groups()
-            ready = (
-                [g for g in groups if g.motion_sensors]
-                if (eff_room.has_targets and eff_room.motion_sensors)
-                else list(groups)
-            )
-            orphans = self._orphan_groups(eff_room)
-            restore_groups: list[Room] = []
-            for group in ready:
-                rs = self._control(group)
-                orphan_active = False
-                for orphan in orphans:
-                    if set(orphan.lights) & set(group.lights):
-                        o_rs = self._control(orphan)
-                        if o_rs.variant_applied or o_rs.auto_on:
-                            orphan_active = True
-                        self._cancel_off(o_rs)
-                        o_rs.auto_on = False
-                        o_rs.variant_applied = False
-                        o_rs.dim_restore = None
-                was_active = rs.variant_applied or rs.auto_on or orphan_active
-                if not was_active:
-                    continue
-                if self.group_paused(group):
-                    rs.variant_applied = False
-                    continue
-                if not self.lights_on(group):
-                    self._cancel_off(rs)
-                    rs.auto_on = False
-                    rs.variant_applied = False
-                    rs.dim_restore = None
-                    continue
-                restore_groups.append(group)
-
-            if not restore_groups:
-                self._on_change()
+        if variant.motion_time_from and variant.motion_time_to:
+            t_from, t_to = variant.motion_time_from, variant.motion_time_to
+            if not self._in_time_window(t_from, t_to):
+                self._note(
+                    raw_room,
+                    f"Zustand „{variant.name}“ ignoriert (außerhalb Zeitfenster {t_from}–{t_to})",
+                )
                 return
+        room = self._eff(raw_room, mode)
+        groups = self._motion_groups(room)
+        if not groups:
+            return
+        with self._action("motion", room, trigger=entity_id):
+            self._supersede_mode_items([eid for g in groups for eid in g.lights])
+            for group in groups:
+                self.base.yield_to(group.id, group.lights)
+                rs = self._control(group)
+                self._end_pause(group)
+                rs.scene_items = None
+                rs.switch_on = False
+                rs.mode_on = False
+                self._follow_motion_rule(group, mode, variant_applied=True)
 
-            with self._action("motion", eff_room, trigger=entity_id):
-                settings = mode.room_settings(raw_room.id)
-                behavior = self._behavior(mode, raw_room)
-                source = f"Zustand beendet ({before.name})"
-                unrestricted = not eff_room.has_targets and len(restore_groups) == len(groups)
-                phase = self.daylight_phase(eff_room, mode)
-                if phase is not None:
-                    await self._apply_daylight(
-                        eff_room,
-                        restore_groups,
-                        phase,
-                        settings,
-                        unrestricted=unrestricted,
-                        source=source,
-                    )
-                elif settings.motion_light is not None:
-                    await self.apply_choice(
-                        eff_room,
-                        [t for g in restore_groups for t in g.lights],
-                        settings.motion_light,
-                        source,
-                    )
-                elif settings.motion_scene and await self._input_scene(
-                    eff_room, restore_groups, settings.motion_scene, source,
-                    unrestricted=unrestricted,
+            source = f"Zustand ({variant.name})"
+            unrestricted = not room.has_targets
+            if variant.light_mode == "scene" and variant.scene:
+                shown = await self._input_scene(
+                    room, groups, variant.scene, source, unrestricted=unrestricted
+                )
+            elif variant.light_mode == "color":
+                await self._variant_color(room, groups, variant, source)
+                shown = True
+            else:
+                shown = await self._normal_motion_light(
+                    room, groups, mode, source, unrestricted=unrestricted
+                )
+            if not shown:
+                self._note(room, f"{source} → Licht an")
+                for group in groups:
+                    await self._lights(group, on=True)
+            for group in groups:
+                self._schedule_motion_off(group, mode)
+        self._on_change()
+
+    async def _variant_ended(
+        self, raw_room: Room, mode: LightProfile, variant: RoomVariant, entity_id: str
+    ) -> None:
+        """Back to the normal light, but only where the light is still on."""
+        room = self._eff(raw_room, mode)
+        orphans = self._orphan_groups(room)
+        groups: list[Room] = []
+        for group in self._motion_groups(room):
+            rs = self._control(group)
+            took_over = self._take_from_orphans(group, orphans)
+            if not (rs.variant_applied or rs.auto_on or took_over):
+                continue
+            if self.group_paused(group):
+                rs.variant_applied = False
+            elif not self.lights_on(group):
+                self._cancel_off(rs)
+                rs.auto_on = False
+                rs.variant_applied = False
+                rs.dim_restore = None
+            else:
+                groups.append(group)
+
+        if groups:
+            with self._action("motion", room, trigger=entity_id):
+                source = f"Zustand beendet ({variant.name})"
+                unrestricted = not room.has_targets and len(groups) == len(room.control_groups())
+                if not await self._normal_motion_light(
+                    room, groups, mode, source, unrestricted=unrestricted
                 ):
-                    pass
-                else:
-                    self._note(eff_room, f"{source} → Normalbetrieb")
+                    self._note(room, f"{source} → Normalbetrieb")
+                for group in groups:
+                    self._follow_motion_rule(group, mode, variant_applied=False)
+                    if self._behavior(mode, raw_room).motion_enabled:
+                        self._schedule_motion_off(group, mode)
+        self._on_change()
 
-                for group in restore_groups:
-                    rs = self._control(group)
-                    self._cancel_off(rs)
-                    rs.auto_on = True
-                    rs.variant_applied = False
-                    rs.motion_group = group
-                    rs.dim_restore = None
-                    rs.bright_over = None
-                    eff_off, eff_off_action, eff_off_scene = self._motion_off_rule(
-                        group, mode, None
-                    )
-                    rs.active_off_minutes = eff_off
-                    rs.active_off_action = eff_off_action
-                    rs.active_off_scene = eff_off_scene
-                    if (
-                        group.motion_sensors
-                        and behavior.motion_enabled
-                        and eff_off > 0
-                        and eff_off_action != "keep"
-                        and not self.motion_active(group, mode)
-                    ):
-                        self._schedule_off(group, eff_off)
-            self._on_change()
+    @staticmethod
+    def _motion_groups(room: Room) -> list[Room]:
+        """The groups a Zustandsvariante is for: those with a sensor, if some have one."""
+        groups = room.control_groups()
+        if room.has_targets and room.motion_sensors:
+            return [g for g in groups if g.motion_sensors]
+        return groups
+
+    def _take_from_orphans(self, group: Room, orphans: list[Room]) -> bool:
+        """End former groups that share lights with `group`. True if motion had one on."""
+        active = False
+        for orphan in orphans:
+            if set(orphan.lights) & set(group.lights):
+                rs = self._control(orphan)
+                active = active or rs.variant_applied or rs.auto_on
+                self._cancel_off(rs)
+                rs.auto_on = False
+                rs.variant_applied = False
+                rs.dim_restore = None
+        return active
+
+    def _follow_motion_rule(
+        self, group: Room, mode: LightProfile, *, variant_applied: bool
+    ) -> None:
+        """From now on the light of `group` goes off like after motion."""
+        rs = self._control(group)
+        self._cancel_off(rs)
+        rs.auto_on = True
+        rs.variant_applied = variant_applied
+        rs.motion_group = group
+        rs.dim_restore = None
+        rs.bright_over = None
+        rs.active_off_minutes, rs.active_off_action, rs.active_off_scene = self._motion_off_rule(
+            group, mode, None
+        )
+
+    def _schedule_motion_off(self, group: Room, mode: LightProfile) -> None:
+        """Start the timer of `_follow_motion_rule` unless somebody is moving right now."""
+        rs = self._control(group)
+        if (
+            group.motion_sensors
+            and rs.active_off_minutes
+            and rs.active_off_action != "keep"
+            and not self.motion_active(group, mode)
+        ):
+            self._schedule_off(group, rs.active_off_minutes)
+
+    async def _normal_motion_light(
+        self,
+        room: Room,
+        groups: list[Room],
+        mode: LightProfile,
+        source: str,
+        *,
+        unrestricted: bool,
+        scene: str | None = None,
+    ) -> bool:
+        """The light the rules give for motion. False if they only say "Licht an".
+
+        `scene`: the own scene of a sensor, it replaces the one of the room.
+        """
+        settings = mode.room_settings(room.id)
+        if settings.motion_light is not None:
+            if not scene or not await self._input_scene(
+                room, groups, scene, source, unrestricted=unrestricted
+            ):
+                await self.apply_choice(
+                    room, [t for g in groups for t in g.lights], settings.motion_light, source
+                )
+            return True
+        phase = self.daylight_phase(room, mode)
+        if phase is not None:
+            await self._apply_daylight(
+                room, groups, phase, settings, unrestricted=unrestricted, source=source
+            )
+            return True
+        scene = scene or settings.motion_scene
+        return bool(scene) and await self._input_scene(
+            room, groups, scene, source, unrestricted=unrestricted
+        )
 
     async def async_motion_detected(
         self, room: Room, sensor: str, *, door_scene: str | None = None, door: bool = False
@@ -1562,9 +1559,6 @@ class RoomEngine:
         `plain`: use these values where the rules only say "Licht an".
         """
         mode = self._get_mode()
-        settings = mode.room_settings(room.id)
-        override = settings.sensor_overrides.get(sensor)
-        scene = (override.scene if override else None) or settings.motion_scene
         variant = self.active_variant(room, mode)
         if variant is not None:
             source = f"{source} ({variant.name})"
@@ -1580,23 +1574,14 @@ class RoomEngine:
             room, ready, door_scene, source, unrestricted=unrestricted
         ):
             return
-        if settings.motion_light is not None:
-            own_scene = override.scene if override else None
-            if not own_scene or not await self._input_scene(
-                room, ready, own_scene, source, unrestricted=unrestricted
-            ):
-                await self.apply_choice(
-                    room, [t for g in ready for t in g.lights], settings.motion_light, source
-                )
-            return
-        phase = self.daylight_phase(room, mode)
-        if phase is not None:
-            await self._apply_daylight(
-                room, ready, phase, settings, unrestricted=unrestricted, source=source
-            )
-            return
-        if scene and await self._input_scene(
-            room, ready, scene, source, unrestricted=unrestricted
+        override = mode.room_settings(room.id).sensor_overrides.get(sensor)
+        if await self._normal_motion_light(
+            room,
+            ready,
+            mode,
+            source,
+            unrestricted=unrestricted,
+            scene=override.scene if override else None,
         ):
             return
         self._note(room, f"{source} → Licht an")
@@ -2145,214 +2130,243 @@ class RoomEngine:
         if not self.is_enabled(room.id):
             return
         mode = self._get_mode()
-        behavior = self._behavior(mode, room)
-        settings = mode.room_settings(room.id)
         rs = self._rs(room.id)
         now = self._now()
-        last = rs.last_switch_press.get(switch, 0.0)
-        if now - last < SWITCH_DEBOUNCE_SECONDS:
+        if now - rs.last_switch_press.get(switch, 0.0) < SWITCH_DEBOUNCE_SECONDS:
             return
         rs.last_switch_press[switch] = now
 
-        sw_ov = settings.switch_overrides.get(switch)
-        if sw_ov is not None and not sw_ov.enabled:
+        rule = self._switch_rule(room, mode, switch)
+        if not rule.enabled:
             self._note(room, f"Lichtschalter gesperrt ({switch} in {mode.name})")
             return
-
-        action = sw_ov.action if (sw_ov is not None and sw_ov.action) else behavior.switch_action
-        sw_kelvin = (
-            sw_ov.kelvin
-            if (sw_ov is not None and sw_ov.kelvin is not None)
-            else behavior.switch_kelvin
-        )
-        bri_pct = (
-            sw_ov.brightness_pct
-            if (sw_ov is not None and sw_ov.brightness_pct is not None)
-            else behavior.switch_brightness_pct
-        )
-        pause_min = (
-            sw_ov.pause_minutes
-            if (sw_ov is not None and sw_ov.pause_minutes is not None)
-            else behavior.switch_pause_minutes
-        )
-        quiet_min = (
-            sw_ov.quiet_minutes
-            if (sw_ov is not None and sw_ov.quiet_minutes is not None)
-            else behavior.switch_quiet_minutes
-        )
-        sw_scene = (
-            sw_ov.scene if (sw_ov is not None and sw_ov.scene) else None
-        ) or settings.switch_scene
-
-        if action == "ignore":
+        if rule.action == "ignore":
             self._note(room, f"Lichtschalter gesperrt ({mode.name})")
             return
-
         groups = [g for g in room.control_groups() if switch in g.switches]
         if not groups:
             self._note(room, "Lichtschalter ohne zugewiesene Leuchten")
             return
-
-        before: dict[str, tuple[str, list[ProfileItem]]] = {}
-        if action == "bright_normal":
-            if any(self._control(g).bright_over and self.lights_on(g) for g in groups):
-                await self._back_to_normal(room, groups, switch)
-                return
-            for group in groups:
-                over = "mode" if self._control(group).mode_on else "other"
-                # The Grundlicht returns by itself, its values must not be frozen.
-                shown = (
-                    []
-                    if self.base.showing(group.id, group.lights)
-                    else self._shown_items(group)
-                )
-                before[self._scope(group)] = (over, shown)
-
-        relay_action = sw_ov.relay_action if sw_ov and action != "restore" else None
-        targets = list(dict.fromkeys(eid for group in groups for eid in group.lights))
-        wled = {eid for eid in targets if eid.startswith(WLED_DEVICE_PREFIX)}
-        wled_actions = sw_ov.wled_actions if sw_ov and action != "restore" else {}
-        primary = [eid for eid in targets if eid.startswith(("light.", "switch."))]
-        relays = [eid for eid in primary if self._is_relay(eid)]
-        lights = [eid for eid in primary if eid not in relays]
-        split = bool(relay_action and relays and (lights or wled))
-        relay_on = relay_action == "on" or (
-            relay_action == "toggle" and not any(self._is_on(eid) for eid in relays)
-        )
-        toggle = action in ("toggle", "instant", "max_toggle")
-        main_targets = lights if split else primary
-        toggle_targets = set(main_targets) or wled
-        # The Grundlicht counts as off: the first press gives light, the next one switches
-        # everything off. A relay cannot be any brighter, so there it counts as on.
-        base = {t for t in self.base.shown(room.id, targets) if not self._is_relay(t)}
-        turn_off = action == "off" or any(
-            any(self._is_on(eid) for eid in group.lights if eid in toggle_targets - base)
-            and (toggle or self._control(group).switch_on)
-            for group in groups
-        )
-        if action in ("on", "max_on", "scene_on", "bright_normal"):
-            turn_off = False
-        if action in ("max_on", "max_toggle"):
-            bri_pct, sw_kelvin = 100, 4000
-        elif action == "on":
-            bri_pct = sw_kelvin = None
-        whole_room = switch not in room.switch_targets and not split
-        if main_targets and action == "scene_on" and (
-            not sw_scene
-            or (
-                not whole_room
-                and not self._scene_fits(main_targets, sw_scene)
+        if rule.action == "bright_normal" and any(
+            self._control(g).bright_over and self.lights_on(g) for g in groups
+        ):
+            await self._back_to_normal(room, groups, switch)
+            return
+        press = self._plan_press(room, groups, switch, rule)
+        if (
+            rule.action == "scene_on"
+            and press.main
+            and not (
+                rule.scene and (press.whole_room or self._scene_fits(press.main, rule.scene))
             )
         ):
             self._note(room, "Lichtschalter → keine passende Szene für die zugewiesenen Leuchten")
             return
-        after: dict[str, bool] = {}  # what this press makes of each lamp
+
+        self._own_by_switch(room, mode, press)
+        if rule.action == "restore":
+            await self._press_restore(room, mode, press)
+        else:
+            await self._press_main(room, press)
+        if press.split:
+            for group in groups:
+                if targets := [eid for eid in group.lights if eid in press.relays]:
+                    await self._lights(group, on=press.relay_on, targets=targets, append=True)
+        if rule.action != "restore":
+            await self._press_wled(room, press)
+        if self._behavior(mode, room).motion_enabled:
+            self._hold_motion_back(press)
+
+    def _switch_rule(self, room: Room, mode: LightProfile, switch: str) -> SwitchOverride:
+        """What applies to this switch: its own values, else those of the room or mode."""
+        behavior = self._behavior(mode, room)
+        settings = mode.room_settings(room.id)
+        own = settings.switch_overrides.get(switch) or SwitchOverride()
+
+        def pick(value: Any, default: Any) -> Any:
+            return default if value is None else value
+
+        rule = replace(
+            own,
+            action=own.action or behavior.switch_action,
+            scene=own.scene or settings.switch_scene,
+            kelvin=pick(own.kelvin, behavior.switch_kelvin),
+            brightness_pct=pick(own.brightness_pct, behavior.switch_brightness_pct),
+            pause_minutes=pick(own.pause_minutes, behavior.switch_pause_minutes),
+            quiet_minutes=pick(own.quiet_minutes, behavior.switch_quiet_minutes),
+        )
+        if rule.action in ("max_on", "max_toggle"):
+            rule.brightness_pct, rule.kelvin = 100, 4000
+        elif rule.action == "on":
+            rule.brightness_pct = rule.kelvin = None
+        elif rule.action == "restore":
+            rule.relay_action, rule.wled_actions = None, {}
+        return rule
+
+    def _plan_press(
+        self, room: Room, groups: list[Room], switch: str, rule: SwitchOverride
+    ) -> _Press:
+        """Which lamps this press is for and whether they go on or off."""
+        targets = list(dict.fromkeys(eid for group in groups for eid in group.lights))
+        wled = {eid for eid in targets if eid.startswith(WLED_DEVICE_PREFIX)}
+        primary = [eid for eid in targets if eid.startswith(("light.", "switch."))]
+        relays = [eid for eid in primary if self._is_relay(eid)]
+        lights = [eid for eid in primary if eid not in relays]
+        split = bool(rule.relay_action and relays and (lights or wled))
+        relay_on = rule.relay_action == "on" or (
+            rule.relay_action == "toggle" and not any(self._is_on(eid) for eid in relays)
+        )
+        main = lights if split else primary
+
+        turn_off = rule.action == "off"
+        if rule.action not in ("off", "on", "max_on", "scene_on", "bright_normal"):
+            # The Grundlicht counts as off: the first press gives light, the next one
+            # switches everything off. A relay cannot be any brighter, so there it counts
+            # as on.
+            base = {t for t in self.base.shown(room.id, targets) if not self._is_relay(t)}
+            shining = (set(main) or wled) - base
+            turn_off = any(
+                any(self._is_on(eid) for eid in group.lights if eid in shining)
+                and (rule.action in _TOGGLES or self._control(group).switch_on)
+                for group in groups
+            )
+
+        after: dict[str, bool] = {}
         for target in targets:
-            wled_action = wled_actions.get(target, {}).get("action")
+            wled_action = rule.wled_actions.get(target, {}).get("action")
             if target in wled and wled_action == "toggle":
                 after[target] = not self._is_on(target)
             elif target in wled and wled_action:
                 after[target] = wled_action != "off"
-            elif target in wled or target in main_targets:
+            elif target in wled or target in main:
                 after[target] = not turn_off
             elif target in relays:
                 after[target] = relay_on
-        for group in groups:
+        return _Press(
+            rule=rule,
+            groups=groups,
+            targets=targets,
+            main=main,
+            relays=relays,
+            wled=wled,
+            whole_room=switch not in room.switch_targets and not split,
+            split=split,
+            relay_on=relay_on,
+            turn_off=turn_off,
+            after=after,
+        )
+
+    def _own_by_switch(self, room: Room, mode: LightProfile, press: _Press) -> None:
+        """The lamps now belong to the switch and no longer to motion or the mode."""
+        restore = press.rule.action == "restore"
+        settings = mode.room_settings(room.id)
+        before: list[tuple[str, list[ProfileItem]] | None] = [None] * len(press.groups)
+        if press.rule.action == "bright_normal":
+            # The Grundlicht returns by itself, its values must not be frozen.
+            before = [
+                (
+                    "mode" if self._control(group).mode_on else "other",
+                    []
+                    if self.base.showing(group.id, group.lights)
+                    else self._shown_items(group),
+                )
+                for group in press.groups
+            ]
+        for group, shown in zip(press.groups, before, strict=True):
             self._take_over(
                 group,
-                switch_on=not turn_off and action != "restore",
-                mode_on=action == "restore" and settings.on_activate in MODE_LIGHT_ACTIONS,
+                switch_on=not press.turn_off and not restore,
+                mode_on=restore and settings.on_activate in MODE_LIGHT_ACTIONS,
             )
-            if (shown := before.get(self._scope(group))) is not None:
+            if shown is not None:
                 rs = self._control(group)
                 rs.bright_over, rs.bright_before = shown
-        self._release_orphans(room, targets)
-        self._supersede_mode_items(targets)
-        if turn_off:
-            self.base.drop(room.id, targets)
-        elif action != "restore":
-            self.base.yield_to(room.id, targets, by_hand=True)
+        self._release_orphans(room, press.targets)
+        self._supersede_mode_items(press.targets)
+        if press.turn_off:
+            self.base.drop(room.id, press.targets)
+        elif not restore:
+            self.base.yield_to(room.id, press.targets, by_hand=True)
 
-        if action == "restore" and await self.base.async_resume(
-            room, targets, "Lichtschalter → Grundlicht"
-        ):
-            pass
-        elif action == "restore":
-            for target in [room] if whole_room else groups:
-                done, _res = await self._apply_mode_light(
-                    target, settings, 1.0, grouped=not whole_room
-                )
-                self._note(room, f"Lichtschalter → {done or 'nichts hinterlegt'} ({mode.name})")
-        elif not (
-            main_targets
-            and action in ("scene", "scene_on")
-            and sw_scene
-            and not turn_off
+    async def _press_restore(self, room: Room, mode: LightProfile, press: _Press) -> None:
+        if await self.base.async_resume(room, press.targets, "Lichtschalter → Grundlicht"):
+            return
+        settings = mode.room_settings(room.id)
+        for target in [room] if press.whole_room else press.groups:
+            done, _res = await self._apply_mode_light(
+                target, settings, 1.0, grouped=not press.whole_room
+            )
+            self._note(room, f"Lichtschalter → {done or 'nichts hinterlegt'} ({mode.name})")
+
+    async def _press_main(self, room: Room, press: _Press) -> None:
+        rule = press.rule
+        if (
+            press.main
+            and rule.action in ("scene", "scene_on")
+            and rule.scene
+            and not press.turn_off
             and await self._input_scene(
-                room, groups, sw_scene, "Lichtschalter",
-                unrestricted=whole_room, with_relays=not split, targets=main_targets,
+                room,
+                press.groups,
+                rule.scene,
+                "Lichtschalter",
+                unrestricted=press.whole_room,
+                with_relays=not press.split,
+                targets=press.main,
             )
         ):
-            fade = 0.0 if action == "instant" else None
-            suffix = " (ohne Fade)" if action == "instant" else ""
-            for group in groups:
-                targets = [eid for eid in group.lights if eid in main_targets]
-                if not targets:
-                    if split or wled:
-                        self._prepare_delivery(group, grouped=True)
+            return
+        fade, suffix = (0.0, " (ohne Fade)") if rule.action == "instant" else (None, "")
+        plain = rule.action in _TOGGLES or rule.brightness_pct is None
+        for group in press.groups:
+            targets = [eid for eid in group.lights if eid in press.main]
+            if not targets:
+                if press.split or press.wled:
+                    self._prepare_delivery(group, grouped=True)
+            elif press.turn_off:
+                await self._lights(group, on=False, transition=fade, targets=targets)
+                self._note(room, f"Lichtschalter → aus{suffix}")
+            else:
+                label = f"an{suffix}" if plain else f"hell ({rule.brightness_pct} %)"
+                self._note(room, f"Lichtschalter → {label}")
+                await self._lights(
+                    group,
+                    on=True,
+                    brightness_pct=rule.brightness_pct,
+                    transition=fade,
+                    kelvin=rule.kelvin,
+                    targets=targets,
+                )
+
+    async def _press_wled(self, room: Room, press: _Press) -> None:
+        for group in press.groups:
+            for target in group.lights:
+                if target not in press.wled:
                     continue
-                if turn_off:
-                    await self._lights(group, on=False, transition=fade, targets=targets)
-                    self._note(room, f"Lichtschalter → aus{suffix}")
-                else:
-                    label = f"an{suffix}" if toggle or bri_pct is None else f"hell ({bri_pct} %)"
-                    self._note(room, f"Lichtschalter → {label}")
-                    await self._lights(
-                        group, on=True, brightness_pct=bri_pct, transition=fade,
-                        kelvin=sw_kelvin, targets=targets,
+                own = press.rule.wled_actions.get(target, {})
+                if own.get("action") != "preset":
+                    on = press.after[target]
+                    await self._lights(group, on=on, targets=[target], append=True)
+                    self._note(room, f"Lichtschalter → WLED {'an' if on else 'aus'}")
+                elif preset := device_preset(self.hass, target):
+                    await self.delivery.deliver_items(
+                        self._scope(group),
+                        [ProfileItem(entity_id=preset, state="option", option=own["preset"])],
+                        power_switches=room.power_switches,
+                        cancel_existing=False,
                     )
 
-        if split:
-            for group in groups:
-                targets = [eid for eid in group.lights if eid in relays]
-                if targets:
-                    await self._lights(group, on=relay_on, targets=targets, append=True)
-
-        if action != "restore":
-            for group in groups:
-                for target in group.lights:
-                    if target not in wled:
-                        continue
-                    rule = wled_actions.get(target, {})
-                    wled_action = rule.get("action")
-                    if wled_action == "preset":
-                        preset = device_preset(self.hass, target)
-                        if preset:
-                            await self.delivery.deliver_items(
-                                self._scope(group),
-                                [ProfileItem(
-                                    entity_id=preset, state="option", option=rule["preset"]
-                                )],
-                                power_switches=room.power_switches,
-                                cancel_existing=False,
-                            )
-                        continue
-                    on = after[target]
-                    await self._lights(group, on=on, targets=[target], append=True)
-                    state = "an" if on else "aus"
-                    self._note(room, f"Lichtschalter → WLED {state}")
-
-        if not behavior.motion_enabled:
-            return
-        for group in groups:
+    def _hold_motion_back(self, press: _Press) -> None:
+        """After a press motion waits: until nobody is there any more, or for a while."""
+        for group in press.groups:
             if group.has_targets and not group.motion_sensors:
                 continue
-            lamps = [after[target] for target in group.lights if target in after]
-            dark = not any(lamps) if lamps else turn_off
-            if dark and action != "restore":
-                self._lock_group(group, quiet_min)
-            elif pause_min > 0:
-                self._pause_group(group, pause_min, by_switch=True)
+            lamps = [press.after[target] for target in group.lights if target in press.after]
+            dark = not any(lamps) if lamps else press.turn_off
+            if dark and press.rule.action != "restore":
+                self._lock_group(group, press.rule.quiet_minutes)
+            elif press.rule.pause_minutes > 0:
+                self._pause_group(group, press.rule.pause_minutes, by_switch=True)
             else:
                 self.quiet.release(group.id, group.lights)
 

@@ -18,6 +18,7 @@ A mode has *room defaults*; a room inside a mode either uses them or has its own
 from __future__ import annotations
 
 import re
+from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from typing import Any
 
@@ -1191,89 +1192,43 @@ class ModeRoomSettings:
     def from_dict(cls, raw: Any, defaults: RoomBehavior | None = None) -> ModeRoomSettings:
         if not isinstance(raw, dict):
             return cls(behavior=RoomBehavior.from_dict(None, defaults))
-        overrides: dict[str, SensorOverride] = {}
-        raw_over = raw.get("sensor_overrides")
-        if isinstance(raw_over, dict):
-            for eid, val in raw_over.items():
-                if isinstance(eid, str) and _domain(eid) in MOTION_DOMAINS:
-                    overrides[eid.strip()] = SensorOverride.from_dict(val)
-        sw_overrides: dict[str, SwitchOverride] = {}
-        raw_sw = raw.get("switch_overrides")
-        if isinstance(raw_sw, dict):
-            for eid, val in raw_sw.items():
-                if not isinstance(eid, str):
-                    continue
-                cleaned_eid = eid.strip()
-                dom = _domain(cleaned_eid)
-                if dom in SWITCH_DOMAINS:
-                    if dom == DEVICE_TRIGGER_DOMAIN and not is_device_trigger_id(cleaned_eid):
-                        continue
-                    sw_overrides[cleaned_eid] = SwitchOverride.from_dict(val)
-        win_overrides: dict[str, WindowOverride] = {}
-        raw_win = raw.get("window_overrides")
-        if isinstance(raw_win, dict):
-            for eid, val in raw_win.items():
-                if isinstance(eid, str) and _domain(eid) in WINDOW_DOMAINS:
-                    win_overrides[eid.strip()] = WindowOverride.from_dict(val)
-        daylight_phases: dict[str, DaylightRoomPhase] = {}
-        raw_day = raw.get("daylight_phases")
-        if isinstance(raw_day, dict):
-            for pid, val in raw_day.items():
-                phase = DaylightRoomPhase.from_dict(val)
-                if isinstance(pid, str) and pid.strip() and not phase.is_empty():
-                    daylight_phases[pid.strip()] = phase
-        parked: dict[str, dict[str, Any]] = {}
-        raw_parked = raw.get("parked")
-        if isinstance(raw_parked, dict):
-            for key in PARKED_KEYS:
-                val = raw_parked.get(key)
-                if isinstance(val, dict) and val:
-                    parked[key] = _with_quiet(val) if key == "use_global_switch" else val
-        items = raw.get("items")
-        legacy_default = bool(raw.get("use_defaults", True))
-        use_global_motion = (
-            bool(raw["use_global_motion"]) if "use_global_motion" in raw else legacy_default
-        )
-        use_global_brightness = (
-            bool(raw["use_global_brightness"])
-            if "use_global_brightness" in raw
-            else legacy_default
-        )
-        use_global_switch = (
-            bool(raw["use_global_switch"]) if "use_global_switch" in raw else legacy_default
-        )
-        use_global_window = (
-            bool(raw["use_global_window"]) if "use_global_window" in raw else legacy_default
-        )
+        sensors = _overrides(raw.get("sensor_overrides"), MOTION_DOMAINS, SensorOverride.from_dict)
+        switches = _overrides(raw.get("switch_overrides"), SWITCH_DOMAINS, SwitchOverride.from_dict)
+        windows = _overrides(raw.get("window_overrides"), WINDOW_DOMAINS, WindowOverride.from_dict)
         on_activate = _choice(raw.get("on_activate"), ACTIVATE_ACTIONS, "keep")
-        use_global_activate = (
-            bool(raw["use_global_activate"])
-            if "use_global_activate" in raw
-            else on_activate == "keep"
-        )
         behavior = RoomBehavior.from_dict(raw.get("behavior"), defaults)
         base = defaults or RoomBehavior()
 
-        # Device rules only exist under "Eigene": a category that is still on
-        # "Global" but carries device rules (older versions allowed that) is
-        # switched to "Eigene" with the global values, so nothing changes.
-        if use_global_motion and any(
-            o.is_active(_optional_entity(raw.get("motion_scene"), ("scene",)))
-            for o in overrides.values()
-        ):
-            use_global_motion = False
-            for key in MOTION_CATEGORY_FIELDS:
+        def flag(key: str, default: bool) -> bool:
+            return bool(raw[key]) if key in raw else default
+
+        legacy_default = bool(raw.get("use_defaults", True))
+        use_global = {
+            "use_global_motion": flag("use_global_motion", legacy_default),
+            "use_global_brightness": flag("use_global_brightness", legacy_default),
+            "use_global_switch": flag("use_global_switch", legacy_default),
+            "use_global_window": flag("use_global_window", legacy_default),
+        }
+
+        def make_own(category: str, fields: tuple[str, ...]) -> None:
+            """From "Global" to "Eigene" with the global values, so nothing changes."""
+            use_global[category] = False
+            for key in fields:
                 setattr(behavior, key, getattr(base, key))
-        if use_global_switch and any(o.is_active() for o in sw_overrides.values()):
-            use_global_switch = False
-            for key in SWITCH_CATEGORY_FIELDS:
-                setattr(behavior, key, getattr(base, key))
-        if use_global_window and any(
-            o.action or o.scene or o.delay_seconds is not None for o in win_overrides.values()
+
+        # Device rules only exist under "Eigene": older versions also allowed them in a
+        # category that is on "Global".
+        motion_scene = _optional_entity(raw.get("motion_scene"), ("scene",))
+        if use_global["use_global_motion"] and any(
+            o.is_active(motion_scene) for o in sensors.values()
         ):
-            use_global_window = False
-            behavior.window_action = base.window_action
-            behavior.window_delay_seconds = base.window_delay_seconds
+            make_own("use_global_motion", MOTION_CATEGORY_FIELDS)
+        if use_global["use_global_switch"] and any(o.is_active() for o in switches.values()):
+            make_own("use_global_switch", SWITCH_CATEGORY_FIELDS)
+        if use_global["use_global_window"] and any(
+            o.action or o.scene or o.delay_seconds is not None for o in windows.values()
+        ):
+            make_own("use_global_window", ("window_action", "window_delay_seconds"))
 
         # Legacy room-level "Keine Bewegung" action: it used to win over the
         # global value even while the room was on "Global", so changing the global
@@ -1282,37 +1237,28 @@ class ModeRoomSettings:
         # visibly under "Eigene".
         legacy_off_action = _optional_choice(raw.get("motion_off_action"), MOTION_OFF_ACTIONS)
         if legacy_off_action:
-            if not use_global_motion:
-                behavior.motion_off_action = legacy_off_action
-            elif legacy_off_action != base.motion_off_action:
-                use_global_motion = False
-                for key in MOTION_CATEGORY_FIELDS:
-                    setattr(behavior, key, getattr(base, key))
+            if use_global["use_global_motion"] and legacy_off_action != base.motion_off_action:
+                make_own("use_global_motion", MOTION_CATEGORY_FIELDS)
+            if not use_global["use_global_motion"]:
                 behavior.motion_off_action = legacy_off_action
 
         # Time window: stored on room level (independent of Global/Eigene).
+        time_from = time_to = None
         if "motion_time_from" in raw or "motion_time_to" in raw:
             time_from = _optional_hhmm(raw.get("motion_time_from"))
             time_to = _optional_hhmm(raw.get("motion_time_to"))
-        elif not use_global_motion and behavior.motion_time_from and behavior.motion_time_to:
+        elif not use_global["use_global_motion"]:
             time_from, time_to = behavior.motion_time_from, behavior.motion_time_to
-        else:
-            time_from = time_to = None
         if not (time_from and time_to):
             time_from = time_to = None
 
+        use_defaults = all(use_global.values())
+        use_global["use_global_activate"] = flag("use_global_activate", on_activate == "keep")
+        items = raw.get("items")
+        variants = [RoomVariant.from_dict(x) for x in raw.get("variants") or []]
         return cls(
-            use_defaults=(
-                use_global_motion
-                and use_global_brightness
-                and use_global_switch
-                and use_global_window
-            ),
-            use_global_motion=use_global_motion,
-            use_global_brightness=use_global_brightness,
-            use_global_switch=use_global_switch,
-            use_global_window=use_global_window,
-            use_global_activate=use_global_activate,
+            use_defaults=use_defaults,
+            **use_global,
             # Missing before v0.37.0: a room that uses its own Grundlicht keeps it.
             use_global_base_light=(
                 bool(raw["use_global_base_light"]) if "use_global_base_light" in raw else None
@@ -1321,38 +1267,54 @@ class ModeRoomSettings:
             on_activate=on_activate,
             activate_scene=_optional_entity(raw.get("activate_scene"), ("scene",)),
             items=[i for i in items if isinstance(i, dict)] if isinstance(items, list) else [],
-            motion_scene=_optional_entity(raw.get("motion_scene"), ("scene",)),
+            motion_scene=motion_scene,
             motion_off_action=None,
             motion_off_scene=_optional_entity(raw.get("motion_off_scene"), ("scene",)),
             switch_scene=_optional_entity(raw.get("switch_scene"), ("scene",)),
             motion_time_from=time_from,
             motion_time_to=time_to,
-            sensor_overrides=overrides,
-            switch_overrides=sw_overrides,
-            window_overrides=win_overrides,
+            sensor_overrides=sensors,
+            switch_overrides=switches,
+            window_overrides=windows,
             daylight_scale=int(_optional_int(raw.get("daylight_scale"), 10, 200) or 100),
-            daylight_phases=daylight_phases,
-            variants=[
-                v
-                for v in (RoomVariant.from_dict(x) for x in (raw.get("variants") or []))
-                if v is not None
-            ][:10],
+            daylight_phases=_room_phases(raw.get("daylight_phases")),
+            variants=[v for v in variants if v is not None][:10],
             motion_targets=_mode_targets(raw.get("motion_targets"), MOTION_DOMAINS),
             switch_targets=_mode_targets(raw.get("switch_targets"), SWITCH_DOMAINS),
             base_light=BaseLight.from_dict(raw.get("base_light")),
             # A category on "Eigene" uses its live values; a parked copy is stale then.
-            parked={
-                k: v
-                for k, v in parked.items()
-                if {
-                    "use_global_motion": use_global_motion,
-                    "use_global_brightness": use_global_brightness,
-                    "use_global_switch": use_global_switch,
-                    "use_global_window": use_global_window,
-                    "use_global_activate": use_global_activate,
-                }[k]
-            },
+            parked=_parked(raw.get("parked"), use_global),
         )
+
+
+def _overrides[T](raw: Any, domains: tuple[str, ...], parse: Callable[[Any], T]) -> dict[str, T]:
+    """Own rules of single sensors, switches or windows."""
+    out: dict[str, T] = {}
+    for eid, value in raw.items() if isinstance(raw, dict) else ():
+        if not isinstance(eid, str) or _domain(eid) not in domains:
+            continue
+        if _domain(eid) == DEVICE_TRIGGER_DOMAIN and not is_device_trigger_id(eid.strip()):
+            continue
+        out[eid.strip()] = parse(value)
+    return out
+
+
+def _room_phases(raw: Any) -> dict[str, DaylightRoomPhase]:
+    out: dict[str, DaylightRoomPhase] = {}
+    for pid, value in raw.items() if isinstance(raw, dict) else ():
+        phase = DaylightRoomPhase.from_dict(value)
+        if isinstance(pid, str) and pid.strip() and not phase.is_empty():
+            out[pid.strip()] = phase
+    return out
+
+
+def _parked(raw: Any, use_global: dict[str, bool]) -> dict[str, dict[str, Any]]:
+    out: dict[str, dict[str, Any]] = {}
+    for key in PARKED_KEYS if isinstance(raw, dict) else ():
+        value = raw.get(key)
+        if isinstance(value, dict) and value and use_global[key]:
+            out[key] = _with_quiet(value) if key == "use_global_switch" else value
+    return out
 
 
 def _with_quiet(parked: dict[str, Any]) -> dict[str, Any]:

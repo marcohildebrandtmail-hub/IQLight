@@ -358,177 +358,172 @@ def build_catalog(
         for cl in (combined_lights or [])
         for eid in (cl.warm_entity_id, cl.cold_entity_id)
     }
-
-    areas = [
-        {"area_id": a.id, "name": a.name}
-        for a in sorted(area_reg.async_list_areas(), key=lambda x: x.name.lower())
-    ]
-
-    lights: list[dict[str, Any]] = []
-    scenes: list[dict[str, Any]] = []
-    presets: list[dict[str, Any]] = []
-    switches: list[dict[str, Any]] = []
-    blockers: list[dict[str, Any]] = []
-    motion: list[dict[str, Any]] = []
-    windows: list[dict[str, Any]] = []
-    buttons: list[dict[str, Any]] = []
-    lux: list[dict[str, Any]] = []
-    automations: list[dict[str, Any]] = []
-    conditions: list[dict[str, Any]] = []
-
+    devices = _iter_devices(dev_reg)
+    catalog: dict[str, list[dict[str, Any]]] = {
+        "areas": [
+            {"area_id": a.id, "name": a.name}
+            for a in sorted(area_reg.async_list_areas(), key=lambda x: x.name.lower())
+        ],
+        "devices": devices,
+        "wled_devices": _wled_devices(hass, devices, ent_reg),
+        "lights": [],
+        "scenes": [],
+        "presets": [],
+        "switches": [],
+        "blockers": [],
+        "motion": [],
+        "windows": [],
+        "buttons": [],
+        "lux": [],
+        "automations": [],
+        "condition_entities": [],
+        "combined_candidates": detect_combined_candidates(hass, combined_lights),
+    }
     integration_name = _integration_namer(hass)
 
     for st in sorted(hass.states.async_all(), key=lambda s: s.entity_id):
         eid = st.entity_id
         dom = entity_domain(eid)
-        fn = str(st.attributes.get("friendly_name", eid))
-        area_id = _resolve_area_id(eid, ent_reg, dev_reg)
         platform = _entity_platform(eid, ent_reg)
-        integration = integration_name(platform)
-        wled_device_id = (
-            ent_reg.async_get(eid).device_id if platform == "wled" and ent_reg else None
-        )
+        entry = {
+            "entity_id": eid,
+            "name": str(st.attributes.get("friendly_name", eid)),
+            "area_id": _resolve_area_id(eid, ent_reg, dev_reg),
+            "platform": platform,
+            "integration": integration_name(platform),
+        }
+        named = {"entity_id": eid, "name": entry["name"], "state": st.state}
+        # Lamp and preset of one strip belong together.
+        wled = {}
+        if platform == "wled" and ent_reg and (device_id := ent_reg.async_get(eid).device_id):
+            wled["device_id"] = device_id
 
         if dom == "light":
-            kind, plat = _detect_light_kind(eid, st, ent_reg)
-            is_group = kind in ("hue_group", "group")
-            light_entry: dict[str, Any] = {
-                "entity_id": eid,
-                "name": fn,
-                "state": st.state,
-                "area_id": area_id,
-                "brightness": st.attributes.get("brightness"),
-                "rgb_color": st.attributes.get("rgb_color"),
-                "color_temp_kelvin": st.attributes.get("color_temp_kelvin"),
-                "is_group": is_group,
-                "kind": kind,
-                "platform": plat,
-                "integration": integration,
-                "supported_color_modes": list(st.attributes.get("supported_color_modes") or []),
-                "effect_list": list(st.attributes.get("effect_list") or [])[:60],
-            }
-            if wled_device_id:
-                light_entry["device_id"] = wled_device_id
+            light = _light_entry(st, entry, ent_reg) | wled
             if eid in backing_channels:
-                light_entry["secondary"] = True
-                light_entry["combined_backing"] = True
-            lights.append(light_entry)
+                light |= {"secondary": True, "combined_backing": True}
+            catalog["lights"].append(light)
         elif dom == "scene":
             if platform == DOMAIN:
                 continue  # our own „Natürliches Licht“: in IQLight that is the Tagesverlauf
-            scenes.append(
+            catalog["scenes"].append(
                 {
                     "entity_id": eid,
-                    "name": fn,
-                    "area_id": area_id,
+                    "name": entry["name"],
+                    "area_id": entry["area_id"],
                     "group_name": st.attributes.get("group_name"),
                 }
             )
         elif dom in ("select", "input_select") and _is_preset_select(eid, st):
-            low = eid.lower()
-            is_wled_preset = (
-                platform == "wled"
-                or "wled" in low
-                or "_voreinstellung" in low
-                or "_preset" in low
-            )
-            presets.append(
-                {
-                    "entity_id": eid,
-                    "name": fn,
-                    "state": st.state,
-                    "options": list(st.attributes.get("options", [])),
-                    "area_id": area_id,
-                    "kind": "wled_preset" if is_wled_preset else "scene_select",
-                    **({"device_id": wled_device_id} if wled_device_id else {}),
-                    "platform": platform,
-                    "integration": integration,
-                }
-            )
+            catalog["presets"].append(_preset_entry(st, entry) | wled)
         elif dom == "switch":
-            switches.append(
-                {
-                    "entity_id": eid,
-                    "name": fn,
-                    "state": st.state,
-                    "area_id": area_id,
-                    "kind": "switch",
-                    "platform": platform,
-                    "integration": integration,
-                    "secondary": True,
-                }
+            catalog["switches"].append(
+                {**entry, "state": st.state, "kind": "switch", "secondary": True}
             )
         elif dom == "input_boolean":
-            blockers.append({"entity_id": eid, "name": fn, "state": st.state})
+            catalog["blockers"].append(named)
         elif dom == "automation":
-            automations.append(
-                {"entity_id": eid, "name": fn, "state": st.state, "area_id": area_id}
-            )
+            catalog["automations"].append({**named, "area_id": entry["area_id"]})
 
         if dom in _CONDITION_DOMAINS:
-            conditions.append({"entity_id": eid, "name": fn, "state": st.state})
+            catalog["condition_entities"].append(named)
+        _add_room_inputs(catalog, st, entry)
 
-        # Room building blocks (an entity may appear in several lists).
-        device_class = str(st.attributes.get("device_class") or "")
-        entry = {
-            "entity_id": eid,
-            "name": fn,
-            "area_id": area_id,
-            "device_class": device_class,
-            "platform": platform,
-            "integration": integration,
-        }
-        label_text = f"{eid} {fn}"
-        if dom == "binary_sensor" and (
-            device_class in MOTION_CLASSES
-            or (not device_class and _MOTION_NAME_RE.search(label_text))
-        ):
-            motion.append(entry)
-        elif dom == "input_boolean":
-            motion.append({**entry, "secondary": True})
-        elif dom == "binary_sensor" and (
-            device_class in WINDOW_CLASSES
-            or (not device_class and _WINDOW_NAME_RE.search(label_text))
-        ):
-            windows.append(entry)
-        elif dom == "sensor" and device_class == "illuminance":
-            lux.append(entry)
-        if dom == "event":
-            event_types = st.attributes.get("event_types")
-            if (
-                isinstance(event_types, (list, tuple))
-                and event_types
-                and not any(_BUTTON_EVENT_HINT_RE.search(str(t)) for t in event_types)
-            ):
-                buttons.append({**entry, "secondary": True})
-            else:
-                buttons.append(entry)
-        elif dom in ("input_button", "button") or (
-            dom == "sensor" and (eid.endswith("_action") or eid.endswith("_click"))
-        ):
-            buttons.append(entry)
-        elif dom in ("switch", "input_boolean") or (
-            dom == "binary_sensor"
-            and device_class not in MOTION_CLASSES
-            and device_class not in WINDOW_CLASSES
-        ):
-            buttons.append({**entry, "secondary": True})
+    known = {b["entity_id"] for b in catalog["buttons"]}
+    for trigger in device_triggers or []:
+        eid = trigger.get("entity_id")
+        if isinstance(eid, str) and eid not in known:
+            known.add(eid)
+            catalog["buttons"].append(trigger)
+    return catalog
 
-    if device_triggers:
-        seen_btn = {b["entity_id"] for b in buttons}
-        for dt_entry in device_triggers:
-            dt_eid = dt_entry.get("entity_id")
-            if isinstance(dt_eid, str) and dt_eid not in seen_btn:
-                seen_btn.add(dt_eid)
-                buttons.append(dt_entry)
 
-    devices = _iter_devices(dev_reg)
-    wled_devices = []
+def _light_entry(
+    st: State, entry: dict[str, Any], ent_reg: er.EntityRegistry | None
+) -> dict[str, Any]:
+    kind, platform = _detect_light_kind(st.entity_id, st, ent_reg)
+    attrs = st.attributes
+    return {
+        **entry,
+        "state": st.state,
+        "brightness": attrs.get("brightness"),
+        "rgb_color": attrs.get("rgb_color"),
+        "color_temp_kelvin": attrs.get("color_temp_kelvin"),
+        "is_group": kind in ("hue_group", "group"),
+        "kind": kind,
+        "platform": platform,
+        "supported_color_modes": list(attrs.get("supported_color_modes") or []),
+        "effect_list": list(attrs.get("effect_list") or [])[:60],
+    }
+
+
+def _preset_entry(st: State, entry: dict[str, Any]) -> dict[str, Any]:
+    low = st.entity_id.lower()
+    is_wled = entry["platform"] == "wled" or any(
+        part in low for part in ("wled", "_voreinstellung", "_preset")
+    )
+    return {
+        **entry,
+        "state": st.state,
+        "options": list(st.attributes.get("options", [])),
+        "kind": "wled_preset" if is_wled else "scene_select",
+    }
+
+
+def _add_room_inputs(
+    catalog: dict[str, list[dict[str, Any]]], st: State, entry: dict[str, Any]
+) -> None:
+    """Sensors, windows and buttons of a room. An entity may appear in several lists."""
+    eid = st.entity_id
+    dom = entity_domain(eid)
+    device_class = str(st.attributes.get("device_class") or "")
+    entry = {**entry, "device_class": device_class}
+    secondary = {**entry, "secondary": True}
+    label = f"{eid} {entry['name']}"
+
+    if dom == "binary_sensor" and (
+        device_class in MOTION_CLASSES or (not device_class and _MOTION_NAME_RE.search(label))
+    ):
+        catalog["motion"].append(entry)
+    elif dom == "input_boolean":
+        catalog["motion"].append(secondary)
+    elif dom == "binary_sensor" and (
+        device_class in WINDOW_CLASSES or (not device_class and _WINDOW_NAME_RE.search(label))
+    ):
+        catalog["windows"].append(entry)
+    elif dom == "sensor" and device_class == "illuminance":
+        catalog["lux"].append(entry)
+
+    if dom == "event":
+        types = st.attributes.get("event_types")
+        no_button = (
+            isinstance(types, (list, tuple))
+            and types
+            and not any(_BUTTON_EVENT_HINT_RE.search(str(t)) for t in types)
+        )
+        catalog["buttons"].append(secondary if no_button else entry)
+    elif dom in ("input_button", "button") or (
+        dom == "sensor" and eid.endswith(("_action", "_click"))
+    ):
+        catalog["buttons"].append(entry)
+    elif dom in ("switch", "input_boolean") or (
+        dom == "binary_sensor" and device_class not in (*MOTION_CLASSES, *WINDOW_CLASSES)
+    ):
+        catalog["buttons"].append(secondary)
+
+
+def _wled_devices(
+    hass: HomeAssistant, devices: list[dict[str, Any]], ent_reg: er.EntityRegistry | None
+) -> list[dict[str, Any]]:
+    """WLED strips as one target each, whatever segments they are divided into."""
+    if not devices or ent_reg is None:
+        return []
     wled_ids = {
         entry.device_id
         for entry in ent_reg.entities.values()
         if getattr(entry, "platform", None) == "wled" and entry.device_id
-    } if devices and ent_reg is not None else set()
+    }
+    out = []
     for device in devices:
         if device["device_id"] not in wled_ids:
             continue
@@ -539,34 +534,21 @@ def build_catalog(
             continue
         state = hass.states.get(light) if light else None
         preset_state = hass.states.get(preset) if preset else None
-        wled_devices.append({
-            **device,
-            "entity_id": target,
-            "kind": "wled_device",
-            "platform": "wled",
-            "state": state.state if state else "unavailable",
-            "light_entity_id": light,
-            "preset_entity_id": preset,
-            "options": list(preset_state.attributes.get("options") or []) if preset_state else [],
-        })
-
-    return {
-        "areas": areas,
-        "devices": devices,
-        "wled_devices": wled_devices,
-        "lights": lights,
-        "scenes": scenes,
-        "presets": presets,
-        "switches": switches,
-        "blockers": blockers,
-        "motion": motion,
-        "windows": windows,
-        "buttons": buttons,
-        "lux": lux,
-        "automations": automations,
-        "condition_entities": conditions,
-        "combined_candidates": detect_combined_candidates(hass, combined_lights),
-    }
+        out.append(
+            {
+                **device,
+                "entity_id": target,
+                "kind": "wled_device",
+                "platform": "wled",
+                "state": state.state if state else "unavailable",
+                "light_entity_id": light,
+                "preset_entity_id": preset,
+                "options": (
+                    list(preset_state.attributes.get("options") or []) if preset_state else []
+                ),
+            }
+        )
+    return out
 
 
 async def async_build_catalog(

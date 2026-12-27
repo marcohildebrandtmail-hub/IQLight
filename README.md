@@ -6,6 +6,13 @@ Lokale Home-Assistant-Integration für **Licht nach Bewegung, Tageszeit und Modu
 
 [Installation](#installation) · [Einrichtung](#einrichtung) · [Aktionen](#aktionen-für-automatisierungen) · [Entitäten](#home-assistant-entitäten) · [Hilfe bei Problemen](#hilfe-bei-problemen) · [Grenzen](#bekannte-grenzen) · [Entfernen](#iqlight-entfernen)
 
+## Schneller und sparsamer (v0.45.1)
+
+- **Offene Seiten und Karten bekommen nur noch, was sich geändert hat.** Bisher schickte IQLight bei jeder Bewegung mehrmals den ganzen Stand aller Räume und Modi. Das entlastet vor allem Handys und Wandtablets.
+- **Die Datenbank von Home Assistant wächst langsamer.** Die Raumsensoren speichern dort nur noch ihren Zustand und nicht mehr alle Einzelheiten. Die stehen weiter im **Protokoll**.
+- **Die Dashboard-Karte lässt sich ohne YAML bearbeiten**, zeichnet sich nur noch neu, wenn sich darauf etwas ändert, und trennt Modusnamen nicht mehr mitten im Wort.
+- Beim Bearbeiten eines Modus fehlt die Auswahl „Zusätzliche Blocker-Helfer“, wenn sie keine Wirkung hätte.
+
 ## Weniger Meldungen, mehr Hilfe (v0.45.0)
 
 - **Kombi-Leuchten laden wieder**, wenn der Bereich gelöscht wurde, in dem sie liegen. In neueren Versionen von Home Assistant fehlten sie dann ganz.
@@ -418,7 +425,7 @@ Alles wird auf der Seite **IQLight** eingestellt, YAML ist nicht nötig.
 4. **Alte Automatisierungen ausschalten:** Schalte die alte Bewegungsmelder-Automatisierung eines Raums aus, sobald IQLight ihn übernimmt. Mit dem [Raumschalter](#raumschalter-umbauphase) geht das Raum für Raum.
 5. **Weitere Modi**, zum Beispiel für eine Party, mit **Neuer Modus** anlegen. In den Regeln eines Raums übernimmt **Aktuelles Licht des Raums übernehmen** das Licht, wie es gerade ist.
 
-Die Karte für das Dashboard:
+Die Karte **IQLight Lichtprofile** steht beim Bearbeiten eines Dashboards unter **Karte hinzufügen**. In YAML:
 
 ```yaml
 type: custom:iqlight-card
