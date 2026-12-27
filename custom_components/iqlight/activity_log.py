@@ -8,6 +8,7 @@ The running action travels in a ContextVar: nothing has to be passed around.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import time
 from collections import deque
@@ -17,6 +18,7 @@ from contextvars import ContextVar
 from typing import Any
 
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
 
 from .const import DOMAIN
 
@@ -28,6 +30,7 @@ DAY_SECONDS = 86400
 # rewrites today's entries, and a file is reused (overwritten) 8 days later.
 SLOT_COUNT = RETENTION_DAYS + 1
 SAVE_DELAY_SECONDS = 30.0
+SWITCH_TIMEOUT_SECONDS = 10
 # Only a safety net against a runaway sensor filling the memory.
 MAX_ENTRIES = 30000
 
@@ -167,7 +170,14 @@ async def async_switch(
         action.add(items)
     try:
         extra = {} if context is None else {"context": context}
-        await hass.services.async_call(domain, service, data, blocking=True, **extra)
+        try:
+            async with asyncio.timeout(SWITCH_TIMEOUT_SECONDS):
+                await hass.services.async_call(domain, service, data, blocking=True, **extra)
+        except TimeoutError as err:
+            # Without a limit one dead lamp would hold up all others for good.
+            raise HomeAssistantError(
+                f"keine Antwort nach {SWITCH_TIMEOUT_SECONDS} Sekunden"
+            ) from err
     except Exception as err:
         for item in items:
             item["error"] = str(err) or type(err).__name__

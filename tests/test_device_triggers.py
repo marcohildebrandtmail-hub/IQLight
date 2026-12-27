@@ -221,6 +221,7 @@ class TestDeviceTriggers(unittest.TestCase):
             hass,
             lambda: restored,
             lambda: restored.profiles["normal"],
+            call_later=lambda _delay, _work: lambda: None,
         )
         self.assertEqual(engine.tracked_entities(), [])
         self.assertEqual(engine.tracked_device_triggers(), sorted([tid_up, tid_down]))

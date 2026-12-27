@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import logging
 import re
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from typing import Any
 
@@ -23,6 +25,8 @@ from .room_models import (
     Room,
     RoomBehavior,
 )
+
+_LOGGER = logging.getLogger(__name__)
 
 _ID_RE = re.compile(r"[^a-z0-9_]+")
 _COLOR_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
@@ -673,6 +677,8 @@ class Configuration:
     light_calibrations: dict[str, LightCalibration] = field(default_factory=dict)
     daylight: DaylightPlan = field(default_factory=DaylightPlan)
     seed_version: int = 0
+    # What `from_dict` had to leave out because it is damaged.
+    unreadable: list[str] = field(default_factory=list)
 
     def ensure_seeded(self) -> None:
         """Add starter modes once; deleted starter modes stay deleted afterwards."""
@@ -755,31 +761,25 @@ class Configuration:
             cfg.ensure_builtins()
             cfg.ensure_seeded()
             return cfg
-        profiles: dict[str, LightProfile] = {}
-        raw_profiles = raw.get("profiles", {})
-        if isinstance(raw_profiles, dict):
-            for pid, pdata in raw_profiles.items():
-                if isinstance(pdata, dict):
-                    merged = {**pdata, "id": pdata.get("id") or pid}
-                    prof = LightProfile.from_dict(merged)
-                    profiles[prof.id] = prof
-        rooms: dict[str, Room] = {}
-        raw_rooms = raw.get("rooms", {})
-        if isinstance(raw_rooms, dict):
-            for rid, rdata in raw_rooms.items():
-                if isinstance(rdata, dict):
-                    room = Room.from_dict({**rdata, "id": rdata.get("id") or rid})
-                    rooms[room.id] = room
-        combined_lights: dict[str, CombinedLight] = {}
-        raw_combined = raw.get("combined_lights", {})
-        if isinstance(raw_combined, dict):
-            for cid, cdata in raw_combined.items():
-                if isinstance(cdata, dict):
-                    try:
-                        cl = CombinedLight.from_dict({**cdata, "id": cdata.get("id") or cid})
-                    except ValueError:
-                        continue
-                    combined_lights[cl.id] = cl
+        unreadable: list[str] = []
+
+        def _entries(key: str, kind: str, parse: Callable[[dict[str, Any]], Any]) -> dict[str, Any]:
+            """One damaged entry must not keep all others from loading."""
+            entries: dict[str, Any] = {}
+            stored = raw.get(key)
+            for eid, data in stored.items() if isinstance(stored, dict) else ():
+                if not isinstance(data, dict):
+                    continue
+                try:
+                    entry = parse({**data, "id": data.get("id") or eid})
+                except (TypeError, ValueError) as err:
+                    name = f"{kind} „{data.get('name') or eid}“"
+                    _LOGGER.error("IQLight kann %s nicht lesen: %s", name, err)
+                    unreadable.append(name)
+                    continue
+                entries[entry.id] = entry
+            return entries
+
         light_calibrations: dict[str, LightCalibration] = {}
         raw_cals = raw.get("light_calibrations", {})
         if isinstance(raw_cals, dict):
@@ -796,13 +796,16 @@ class Configuration:
         except (TypeError, ValueError):
             seed_version = 0
         cfg = cls(
-            profiles=profiles,
+            profiles=_entries("profiles", "Modus", LightProfile.from_dict),
             settings=GlobalSettings.from_dict(raw.get("settings")),
-            rooms=rooms,
-            combined_lights=combined_lights,
+            rooms=_entries("rooms", "Raum", Room.from_dict),
+            combined_lights=_entries(
+                "combined_lights", "Kombi-Leuchte", CombinedLight.from_dict
+            ),
             light_calibrations=light_calibrations,
             daylight=DaylightPlan.from_dict(raw.get("daylight")),
             seed_version=seed_version,
+            unreadable=unreadable,
         )
         cfg.ensure_builtins()
         cfg.ensure_seeded()

@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Coroutine
 from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
@@ -107,6 +107,7 @@ class IQLightRuntime:
         )
         self.delivery = SmartDelivery(
             hass,
+            call_later=self._call_later,
             track_state=self._track_delivery_states,
             on_change=self.publish,
             get_calibrations=lambda: self.config.light_calibrations,
@@ -117,6 +118,7 @@ class IQLightRuntime:
             lambda: self.active_profile,
             # Motion time windows follow the HA time zone, not the container's (often UTC).
             now_hm=lambda: dt_util.now().strftime("%H:%M"),
+            call_later=self._call_later,
             delivery=self.delivery,
             on_change=self.publish,
             get_phase=self.current_phase,
@@ -127,6 +129,7 @@ class IQLightRuntime:
         self.target_check = TargetCheck(
             hass,
             new_context=Context,
+            call_later=self._call_later,
             on_note=self.rooms.record_delivery_note,
             area_of=lambda eid: _resolve_area_id(eid, er.async_get(hass), dr.async_get(hass)),
         )
@@ -146,6 +149,15 @@ class IQLightRuntime:
         self._max_elevation: tuple[Any, float] | None = None
         self._sun_times: tuple[Any, tuple[int | None, int | None]] | None = None
 
+    def create_task(self, work: Coroutine[Any, Any, Any]) -> asyncio.Task[Any]:
+        """Run `work` as part of IQLight: unloading waits for it."""
+        return self.entry.async_create_task(self.hass, work)
+
+    def _call_later(
+        self, delay: float, factory: Callable[[], Coroutine[Any, Any, None]]
+    ) -> CALLBACK_TYPE:
+        return self.hass.loop.call_later(delay, lambda: self.create_task(factory())).cancel
+
     def _track_delivery_states(
         self, entity_ids: list[str], async_cb: AsyncStateCallback
     ) -> CALLBACK_TYPE:
@@ -153,7 +165,7 @@ class IQLightRuntime:
         def _on_event(event: Event) -> None:
             if self.stopped:
                 return
-            self.hass.async_create_task(
+            self.create_task(
                 async_cb(
                     event.data.get("entity_id", ""),
                     event.data.get("old_state"),
@@ -423,11 +435,11 @@ class IQLightRuntime:
         self._last_phase_id = phase_id
         self.publish()
         # Also with every switch off: a room may follow its scene „Natürliches Licht“.
-        self.hass.async_create_task(self.rooms.async_phase_changed())
+        self.create_task(self.rooms.async_phase_changed())
 
     @callback
     def _tick_base_light(self) -> None:
-        self.hass.async_create_task(self.rooms.base.async_tick())
+        self.create_task(self.rooms.base.async_tick())
 
     async def save_daylight(
         self,
@@ -614,7 +626,7 @@ class IQLightRuntime:
             def _on_state_change(event: Event) -> None:
                 if self.stopped:
                     return
-                self.hass.async_create_task(
+                self.create_task(
                     self.rooms.async_handle_state_change(
                         event.data.get("entity_id", ""),
                         event.data.get("old_state"),
@@ -625,7 +637,7 @@ class IQLightRuntime:
             self._room_unsub = async_track_state_change_event(self.hass, tracked, _on_state_change)
 
         if device_triggers := self.rooms.tracked_device_triggers():
-            self._device_trigger_task = self.hass.async_create_task(
+            self._device_trigger_task = self.create_task(
                 self._async_bind_device_triggers(self._device_trigger_gen, device_triggers)
             )
 
@@ -679,8 +691,8 @@ class IQLightRuntime:
         for listener in list(self._listeners):
             try:
                 listener()
-            except Exception as err:  # noqa: BLE001
-                _LOGGER.debug("IQLight subscriber error: %s", err)
+            except Exception:  # one broken page or entity must not stop the others
+                _LOGGER.exception("IQLight konnte den neuen Stand nicht weitergeben")
 
     def _cancel_repeat(self) -> None:
         if self._repeat_task is not None and not self._repeat_task.done():
@@ -720,7 +732,7 @@ class IQLightRuntime:
             ):
                 return
             if str(new_state.state) == target_state:
-                self.hass.async_create_task(_reset())
+                self.create_task(_reset())
 
         self._auto_reset_unsub = async_track_state_change_event(
             self.hass, [reset_entity], _on_state_change
@@ -904,6 +916,14 @@ class IQLightRuntime:
             transition if transition is not None else profile.transition
         )
         self.delivery.cancel_all()
+        # First of all remember the mode: a slow lamp must not hold it up.
+        await self.store.async_save(
+            active_profile_id=profile.id,
+            last_applied_at=time.time(),
+            last_undo=undo_snapshot,
+            update_undo=update_undo,
+        )
+        self.publish()
         result = await self.delivery.deliver_items(
             PROFILE_SCOPE,
             profile_items,
@@ -911,13 +931,6 @@ class IQLightRuntime:
             transition=use_transition,
         )
         result.errors.extend(blocker_errors)
-
-        await self.store.async_save(
-            active_profile_id=profile.id,
-            last_applied_at=result.timestamp,
-            last_undo=undo_snapshot,
-            update_undo=update_undo,
-        )
         # Rooms: reset motion timers/pauses and apply each room's light for this mode.
         room_result = await self.rooms.async_mode_activated(profile, use_transition)
         result.applied += room_result.applied
@@ -930,7 +943,7 @@ class IQLightRuntime:
 
         # Schedule optional repeat passes (e.g. for power-up devices like Pergola/WLED)
         if profile.repeat_count > 1 and (profile_items or combined_affected):
-            self._repeat_task = self.hass.async_create_task(
+            self._repeat_task = self.create_task(
                 self._run_repeats(profile, use_transition)
             )
 

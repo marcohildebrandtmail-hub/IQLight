@@ -8,10 +8,9 @@ its old state.
 from __future__ import annotations
 
 import unittest
-from types import SimpleNamespace
 from typing import Any
 
-from tests._ha_stub import load_submodule
+from tests._ha_stub import FakeEntry, load_submodule
 from tests.test_rooms import Clock, FakeStates, run
 from tests.test_runtime import FakeHass as RuntimeHass
 
@@ -683,7 +682,7 @@ class RuntimeTests(unittest.IsolatedAsyncioTestCase):
         self.hass = RuntimeHass()
         for eid in (PLUG, MIRROR, BATH, BED):
             self.hass.states.set(eid, "off")
-        self.rt = runtime_mod.IQLightRuntime(self.hass, SimpleNamespace(entry_id="x"))
+        self.rt = runtime_mod.IQLightRuntime(self.hass, FakeEntry())
         await self.rt.start()
         self.bed = await self.rt.save_room({"name": "Schlafzimmer", "motion_sensors": [BED]})
         self.room = await self.rt.save_room(

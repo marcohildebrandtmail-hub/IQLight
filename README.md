@@ -4,6 +4,13 @@ Lokale Home-Assistant-Integration für **Lichtprofile, Live-Snapshots und Automa
 
 > **Wichtig:** IQLight greift nach der Installation **nicht** in bestehende Home-Assistant-Automatisierungen ein. Alles läuft vollständig lokal und opt-in.
 
+## Schalten ist robuster (v0.43.3)
+
+- **Eine Lampe, die nicht antwortet, hält nicht mehr alles auf.** IQLight wartet höchstens 10 Sekunden auf sie und schaltet dann die übrigen. Der neue Modus gilt sofort und nicht erst nach der letzten Lampe.
+- **Kein Licht mehr, das von selbst wieder angeht:** Ging eine Lampe erst später ans Netz und öffnest du genau dann ein Fenster oder schaltest das Licht aus, bleibt sie jetzt aus.
+- Speicherst du etwas, während gerade der Modus wechselt, bleibt beides erhalten.
+- **Ein beschädigter Eintrag legt IQLight nicht mehr lahm.** Es lässt nur diesen Raum oder Modus aus, sichert den alten Stand und meldet das unter **Einstellungen → Reparaturen**.
+
 ## Eingaben gehen nicht mehr verloren (v0.43.2)
 
 - **Zwei offene Fenster überschreiben sich nicht mehr.** Änderst du einen Modus, einen Raum oder den Tagesplan auf dem Handy, während er am Rechner noch offen ist, führt IQLight beide Änderungen zusammen. Nur wenn beide dieselbe Einstellung geändert haben, fragt IQLight vor dem Überschreiben.

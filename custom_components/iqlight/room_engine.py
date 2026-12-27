@@ -165,7 +165,7 @@ class RoomEngine:
         *,
         now: Callable[[], float] = time.time,
         now_hm: Callable[[], str] | None = None,
-        call_later: CallLater | None = None,
+        call_later: CallLater,
         delivery: SmartDelivery | None = None,
         on_change: Callable[[], None] | None = None,
         get_phase: Callable[[], DayMoment | None] | None = None,
@@ -179,7 +179,7 @@ class RoomEngine:
         self._get_mode = get_mode
         self._now = now
         self._now_hm = now_hm or (lambda: time.strftime("%H:%M", time.localtime(self._now())))
-        self._call_later = call_later or self._default_call_later
+        self._call_later = call_later
         self._on_change = on_change or (lambda: None)
         self.delivery = delivery or SmartDelivery(
             hass,
@@ -204,12 +204,6 @@ class RoomEngine:
         self.quiet = QuietLocks(self)
 
     # ------------------------------------------------------------------ helpers
-    def _default_call_later(
-        self, delay: float, factory: Callable[[], Coroutine[Any, Any, None]]
-    ) -> Callable[[], None]:
-        handle = self.hass.loop.call_later(delay, lambda: self.hass.async_create_task(factory()))
-        return handle.cancel
-
     def _eff(self, room: Room, mode: LightProfile | None = None) -> Room:
         """The room with the light assignment of `mode` (default: the active mode).
 

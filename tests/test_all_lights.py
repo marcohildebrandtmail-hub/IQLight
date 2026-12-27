@@ -3,9 +3,8 @@
 from __future__ import annotations
 
 import unittest
-from types import SimpleNamespace
 
-from tests._ha_stub import load_submodule
+from tests._ha_stub import FakeEntry, load_submodule
 from tests.test_rooms import Harness, _config_with_room, room_models, run
 from tests.test_runtime import LIGHT, FakeHass, _mode, runtime_mod
 
@@ -172,7 +171,7 @@ class RuntimeSwitchAllTests(unittest.IsolatedAsyncioTestCase):
     async def test_repeat_of_the_mode_does_not_switch_the_light_on_again(self) -> None:
         hass = FakeHass()
         hass.states.set(LIGHT, "off")
-        rt = runtime_mod.IQLightRuntime(hass, SimpleNamespace(entry_id="x"))
+        rt = runtime_mod.IQLightRuntime(hass, FakeEntry())
         await rt.start()
         self.addAsyncCleanup(rt.stop)
         await rt.save_room({"name": "Küche", "lights": [LIGHT]})

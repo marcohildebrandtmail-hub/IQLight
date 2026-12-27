@@ -141,6 +141,8 @@ class _ScopeDelivery:
     # deliver_items() is still switching: entities a newer command took over meanwhile.
     dispatching: bool = False
     superseded: set[str] = field(default_factory=set)
+    # Late commands on their way: a newer command for the lamp removes its entry.
+    late: dict[str, object] = field(default_factory=dict)
     # What caused this delivery, so late retries are logged with the same trigger.
     origin: Action | None = None
 
@@ -164,7 +166,7 @@ class SmartDelivery:
         hass: HomeAssistant,
         *,
         now: Callable[[], float] = time.time,
-        call_later: CallLater | None = None,
+        call_later: CallLater,
         track_state: TrackStateFn | None = None,
         on_change: Callable[[], None] | None = None,
         on_note: NoteListener | None = None,
@@ -172,7 +174,7 @@ class SmartDelivery:
     ) -> None:
         self.hass = hass
         self._now = now
-        self._call_later = call_later or self._default_call_later
+        self._call_later = call_later
         self._track_state = track_state
         self._on_change = on_change or (lambda: None)
         self._get_calibrations = get_calibrations or (lambda: {})
@@ -219,12 +221,6 @@ class SmartDelivery:
                 listener(scope, text)
             except Exception as err:  # noqa: BLE001
                 _LOGGER.debug("IQLight delivery note listener error: %s", err)
-
-    def _default_call_later(
-        self, delay: float, factory: Callable[[], Coroutine[Any, Any, None]]
-    ) -> Callable[[], None]:
-        handle = self.hass.loop.call_later(delay, lambda: self.hass.async_create_task(factory()))
-        return handle.cancel
 
     def _next_gen(self) -> int:
         self._gen += 1
@@ -329,6 +325,7 @@ class SmartDelivery:
         for eid in entities:
             sc.pending_items.pop(eid, None)
             sc.verify_items.pop(eid, None)
+            sc.late.pop(eid, None)
         if sc.dispatching:
             sc.superseded.update(entities)
         elif sc.has_work():
@@ -729,11 +726,15 @@ class SmartDelivery:
             cal_item = self._apply_calibration(item)
             # A lamp that has to stay off is only switched if it came back lit.
             dark = item.state == "off" and not self._is_on(entity_id)
+            token = sc.late[entity_id] = object()
             applied, err = (
                 (True, None) if dark else await apply_item(self.hass, cal_item, sc.transition)
             )
             if self._scopes.get(scope) is not sc or sc.generation != gen:
                 return
+            if sc.late.get(entity_id) is not token:
+                return  # switched by a newer command meanwhile: do not check the old one
+            del sc.late[entity_id]
             elapsed = max(0.0, self._now() - sc.started_at)
             if applied and not dark:
                 self._emit_note(scope, f"Nachgeliefert ({elapsed:.1f} s): {name}")

@@ -247,14 +247,14 @@ class TargetCheck:
         *,
         new_context: Callable[[], Any],
         now: Callable[[], float] = time.time,
-        call_later: CallLater | None = None,
+        call_later: CallLater,
         on_note: Callable[[str, str], None] | None = None,
         area_of: Callable[[str], str | None] | None = None,
     ) -> None:
         self.hass = hass
         self._new_context = new_context
         self._now = now
-        self._call_later = call_later or self._default_call_later
+        self._call_later = call_later
         self._on_note = on_note or (lambda _room_id, _text: None)
         self._area_of = area_of or (lambda _entity_id: None)
         self._commands: dict[str, Command] = {}  # lamp -> the last command for it
@@ -264,12 +264,6 @@ class TargetCheck:
         # Lamp -> (wanted, shown) for lamps that answer with their own values, e.g. because
         # they cannot dim that low. Asking again would not change that.
         self._accepted: dict[str, deque[tuple[Look, Look]]] = {}
-
-    def _default_call_later(
-        self, delay: float, factory: Callable[[], Coroutine[Any, Any, None]]
-    ) -> Callable[[], None]:
-        handle = self.hass.loop.call_later(delay, lambda: self.hass.async_create_task(factory()))
-        return handle.cancel
 
     # ----------------------------------------------------------------- commands
     def sending(

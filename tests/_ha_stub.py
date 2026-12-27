@@ -45,6 +45,15 @@ class FakeContext:
         self.id = f"context-{FakeContext._count}"
 
 
+class FakeEntry:
+    """The config entry of IQLight."""
+
+    entry_id = "x"
+
+    def async_create_task(self, hass: Any, work: Any) -> Any:
+        return hass.async_create_task(work)
+
+
 class FakeBus:
     """Home Assistant's event bus: calls the listeners at once."""
 
@@ -95,6 +104,8 @@ def install_ha_stubs() -> None:
     core.Event = Any
     core.callback = lambda func: func
 
+    exceptions = types.ModuleType("homeassistant.exceptions")
+    exceptions.HomeAssistantError = type("HomeAssistantError", (Exception,), {})
     config_entries = types.ModuleType("homeassistant.config_entries")
     config_entries.ConfigEntry = object
     event = types.ModuleType("homeassistant.helpers.event")
@@ -148,6 +159,7 @@ def install_ha_stubs() -> None:
     sys.modules["homeassistant.helpers.area_registry"] = ar
     sys.modules["homeassistant.helpers.device_registry"] = dr
     sys.modules["homeassistant.helpers.entity_registry"] = er
+    sys.modules["homeassistant.exceptions"] = exceptions
     sys.modules["homeassistant.config_entries"] = config_entries
     sys.modules["homeassistant.helpers.event"] = event
     sys.modules["homeassistant.helpers.storage"] = storage
