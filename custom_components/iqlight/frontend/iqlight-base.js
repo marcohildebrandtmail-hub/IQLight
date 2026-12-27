@@ -1,10 +1,11 @@
-/* IQLight 0.45.2 · Grundlicht: weak light instead of "off", per room and mode */
-import { escapeHtml } from "./iqlight-utils.js?v=0.45.2";
+/* IQLight 0.46.0 · Grundlicht: weak light instead of "off", per room and mode */
+import { escapeHtml } from "./iqlight-utils.js?v=0.46.0";
 import {
   CONDITION_STATES,
   automationOptionsHtml,
   buildSlotSelectOptionsHtml,
   effectiveActivate,
+  findEntry,
   hexToRgb,
   isRelayTarget,
   isSubPanelOpen,
@@ -17,7 +18,7 @@ import {
   roomOnlyRelays,
   slotOptionsScenes,
   targetLights,
-} from "./iqlight-rooms.js?v=0.45.2";
+} from "./iqlight-rooms.js?v=0.46.0";
 
 export const EMPTY_BASE_LIGHT = {
   enabled: false,
@@ -45,6 +46,8 @@ const COLORS = [
   ["kelvin", "Weißton"],
   ["rgb", "Farbe"],
 ];
+// Single lamps on motion: without a colour they get the one of the other lamps.
+const MOTION_COLORS = [["", "Wie die anderen Lampen"], ...COLORS.slice(1)];
 
 /** The room's base light with every field filled in; a copy, safe to edit. */
 export function baseLight(rs) {
@@ -205,16 +208,32 @@ function renderDayPoint(rid, key, label, point) {
     }`;
 }
 
+/** The colours to choose from for one lamp: what it can do, and what is set already. */
+function lampColors(cat, id, look, colors) {
+  const modes = findEntry(cat, id)?.supported_color_modes || [];
+  if (!modes.length) return colors;
+  const color = modes.some((m) => ["hs", "xy", "rgb", "rgbw", "rgbww"].includes(m));
+  return colors.filter(
+    ([key]) =>
+      !key ||
+      (key === "rgb" ? color || look.rgb : color || modes.includes("color_temp") || look.kelvin)
+  );
+}
+
 /** Brightness and colour of one light; `path` leads to it inside the base light. */
-function renderLook(rid, path, look) {
+function renderLook(rid, path, look, colors = COLORS) {
   const attr = `data-bl="${escapeHtml(rid)}|${escapeHtml(path)}`;
   const color = look.rgb ? "rgb" : look.kelvin ? "kelvin" : "";
   return `<label class="field">Helligkeit (%)
       <input type="number" min="1" max="100" step="1" value="${look.brightness_pct}" ${attr}|brightness_pct" />
     </label>
-    <label class="field">Lichtfarbe
-      <select ${attr}|color">${options(COLORS, color)}</select>
-    </label>
+    ${
+      colors.length > 1
+        ? `<label class="field">Lichtfarbe
+      <select ${attr}|color">${options(colors, color)}</select>
+    </label>`
+        : ""
+    }
     ${color === "rgb" ? `<label class="field">Farbe wählen <input type="color" value="${rgbToHex(look.rgb)}" ${attr}|rgb" /></label>` : ""}
     ${color === "kelvin" ? `<div class="field kelvin-field" style="grid-column:1 / -1;">${renderKelvinSlider(rid, `${path}|kelvin`, look.kelvin, "data-bl")}</div>` : ""}`;
 }
@@ -239,10 +258,11 @@ function renderChoice(room, cat, key, choice, modes, label, { relay, query }) {
     }`;
 }
 
-/** Lamps with a brightness and colour of their own. */
-function renderOwnLooks(room, cat, base, lamps, openSubPanels) {
-  const count = lamps.filter((id) => base.own[id]).length;
-  const key = `base-own:${room.id}`;
+/** Lamps with a brightness and colour of their own: `own` of the Grundlicht or, as part
+ *  "motion_own", those of the motion rule. `more` is shown above the lamps. */
+function renderOwnLooks(room, cat, own, lamps, openSubPanels, { part = "own", colors = COLORS, more = "" } = {}) {
+  const count = lamps.filter((id) => own[id]).length;
+  const key = `${part === "own" ? "base-own" : "motion-own"}:${room.id}`;
   const open = isSubPanelOpen(openSubPanels, key, count > 0);
   return `<div style="margin-top:10px;">
       <button type="button" class="subpanel-toggle" data-subpanel="${escapeHtml(key)}" data-default-open="${count ? "1" : "0"}">
@@ -252,17 +272,51 @@ function renderOwnLooks(room, cat, base, lamps, openSubPanels) {
       </button>
       ${
         open
-          ? lamps
+          ? more +
+            lamps
               .map(
                 (id) => `<div class="room-box" style="margin-top:8px;padding:10px 12px;">
-                  <label class="check-row" style="margin:0;"><input type="checkbox" data-bl-own="${escapeHtml(room.id)}|${escapeHtml(id)}" ${base.own[id] ? "checked" : ""} /> <b>${escapeHtml(nameOf(cat, id))}</b></label>
-                  ${base.own[id] ? `<div class="form-grid compact" style="margin-top:8px;">${renderLook(room.id, `own|${id}`, base.own[id])}</div>` : ""}
+                  <label class="check-row" style="margin:0;"><input type="checkbox" data-bl-own="${escapeHtml(room.id)}|${part}|${escapeHtml(id)}" ${own[id] ? "checked" : ""} /> <b>${escapeHtml(nameOf(cat, id))}</b></label>
+                  ${own[id] ? `<div class="form-grid compact" style="margin-top:8px;">${renderLook(room.id, `${part}|${id}`, own[id], lampColors(cat, id, own[id], colors))}</div>` : ""}
                 </div>`
               )
               .join("")
           : ""
       }
     </div>`;
+}
+
+/** The lamps motion switches on in this room and mode that can be dimmed. */
+export function motionLamps(room, rs, cat) {
+  const sources = (room.motion_sensors || []).map((id) => {
+    const own = rs?.motion_targets?.[id];
+    return own === undefined ? room.motion_targets?.[id] : own;
+  });
+  return targetLights(room).filter(
+    (id) => !isRelayTarget(cat, id) && sources.some((ids) => !Array.isArray(ids) || ids.includes(id))
+  );
+}
+
+/** „Einzelne Lampen abweichend einstellen“ in the card „Bewegungsmelder“ of a room on „Eigene“.
+ *  `scene`: motion switches a scene, `daylight`: it follows the Tagesverlauf. */
+export function renderMotionLamps(room, rs, cat, openSubPanels = null, { scene = false, daylight = false } = {}) {
+  const lamps = motionLamps(room, rs, cat);
+  const own = rs.motion_light_overrides || {};
+  if (!lamps.length) return "";
+  if (scene) {
+    return lamps.some((id) => own[id])
+      ? `<div class="item-meta" style="margin-top:10px;">Einzelne Lampen sind abweichend eingestellt. Das gilt nicht, solange bei Bewegung eine Szene geschaltet wird.</div>`
+      : "";
+  }
+  const hint = daylight
+    ? "Eine abweichende Lampe hat zu jeder Tageszeit diese Helligkeit, die anderen folgen dem Tagesverlauf. Feste Werte und Szenen einer Tagesphase gehen vor."
+    : "Die anderen Lampen bekommen das normale Licht bei Bewegung.";
+  return renderOwnLooks(room, cat, own, lamps, openSubPanels, {
+    part: "motion_own",
+    colors: MOTION_COLORS,
+    more: `<div class="item-meta" style="margin-top:6px;">${hint}</div>
+      <div style="margin-top:8px;">${testButton(escapeHtml(room.id), "motion", "Licht bei Bewegung testen")}</div>`,
+  });
 }
 
 function renderConditions(scope, cat, key, list, query) {
@@ -413,7 +467,7 @@ export function renderBaseLight(room, rs, profile, cat, openSubPanels = null, { 
                 )
                 .join("")}
             </div>
-            ${dimmable.length > 1 ? renderOwnLooks(room, cat, base, dimmable, openSubPanels) : ""}`
+            ${dimmable.length > 1 ? renderOwnLooks(room, cat, base.own, dimmable, openSubPanels) : ""}`
       }
       ${renderTimes(rid, base, sun)}
       <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:10px;">
@@ -463,6 +517,16 @@ export function setBaseField(base, path, el) {
   const field = rest.pop();
   const target = part === "own" ? base.own[rest[0]] : base[part];
   if (!target) return;
+  if (["offset_minutes", "time"].includes(field)) {
+    target[field] =
+      field === "time"
+        ? el.value || EMPTY_BASE_LIGHT[part].time
+        : Math.max(-720, Math.min(720, Math.round(Number(el.value)) || 0));
+  } else setLookField(target, field, el);
+}
+
+/** Write one form field into a light: brightness, colour or what kind of light it is. */
+export function setLookField(target, field, el) {
   if (field === "color") {
     // Weißton and Farbe exclude each other.
     target.kelvin = el.value === "kelvin" ? (target.kelvin ?? EMPTY_BASE_LIGHT.light.kelvin) : null;
@@ -471,10 +535,7 @@ export function setBaseField(base, path, el) {
   else if (field === "kelvin") target.kelvin = Number(el.value);
   else if (field === "brightness_pct") {
     target.brightness_pct = Math.max(1, Math.min(100, Math.round(Number(el.value)) || 1));
-  } else if (field === "offset_minutes") {
-    target.offset_minutes = Math.max(-720, Math.min(720, Math.round(Number(el.value)) || 0));
-  } else if (field === "time") target.time = el.value || EMPTY_BASE_LIGHT[part].time;
-  else target[field] = el.value;
+  } else target[field] = el.value;
 }
 
 /** What „Eigene“ starts with: the room's stored values, the first time the global ones. */
@@ -490,14 +551,29 @@ export function ownBaseLight(profile, rs, room, cat) {
   return base;
 }
 
+/** What a lamp starts with when it gets its own light on motion: what motion gives now. */
+export function newMotionLook(profile, rs, daylight = null) {
+  const light = baseMotionLight(profile?.room_defaults, rs);
+  const pct = light?.mode === "light" ? light.brightness_pct : (daylight?.brightness_pct ?? 100);
+  return { ...EMPTY_BASE_LIGHT.light, brightness_pct: Math.round(pct), kelvin: null };
+}
+
 /** Bind the cards in `root`. `settingsFor(scope)` returns the object that holds `base_light`:
- *  a room's settings, or for the scope "default" the mode itself. */
+ *  a room's settings, or for the scope "default" the mode itself. Single lamps on motion
+ *  (part "motion_own") are stored next to it, in `motion_light_overrides`. */
 export function bindBaseLight(root, panel, { settingsFor, markDirty, profile = null }) {
   const edit = (rid, change) => {
     const rs = settingsFor(rid);
     const base = baseLight(rs);
     change(base);
     rs.base_light = base;
+    markDirty();
+  };
+  const editMotionLamps = (rid, change) => {
+    const rs = settingsFor(rid);
+    const own = { ...(rs.motion_light_overrides || {}) };
+    change(own, rs);
+    rs.motion_light_overrides = own;
     markDirty();
   };
   const on = (attr, event, handler) =>
@@ -523,7 +599,14 @@ export function bindBaseLight(root, panel, { settingsFor, markDirty, profile = n
   root.querySelectorAll("[data-bl]").forEach((el) => {
     const [rid, ...path] = el.dataset.bl.split("|");
     const typed = ["number", "time", "color"].includes(el.type);
-    const apply = () => edit(rid, (base) => setBaseField(base, path, el));
+    const [part, lamp] = path;
+    const apply = () =>
+      part === "motion_own"
+        ? editMotionLamps(rid, (own) => {
+            own[lamp] = { ...own[lamp] };
+            setLookField(own[lamp], path.at(-1), el);
+          })
+        : edit(rid, (base) => setBaseField(base, path, el));
     if (typed) {
       el.addEventListener("input", () => {
         if (el.value === "" || el.value === "-") return;
@@ -539,9 +622,10 @@ export function bindBaseLight(root, panel, { settingsFor, markDirty, profile = n
       }
       // Show what counts, e.g. 100 after typing 500.
       if (el.type === "number") {
-        const base = baseLight(settingsFor(rid));
-        const field = path.at(-1);
-        el.value = (path[0] === "own" ? base.own[path[1]] : base[path[0]])[field];
+        const rs = settingsFor(rid);
+        const base = baseLight(rs);
+        const own = { own: base.own, motion_own: rs.motion_light_overrides }[part];
+        el.value = (own ? own[lamp] : base[part])[path.at(-1)];
       }
       refreshTexts(rid);
     });
@@ -559,13 +643,21 @@ export function bindBaseLight(root, panel, { settingsFor, markDirty, profile = n
     });
     panel._render();
   });
-  on("data-bl-own", "change", (el, [rid, eid]) => {
-    edit(rid, (base) => {
-      if (el.checked) {
-        const { brightness_pct, kelvin, rgb } = base.light;
-        base.own[eid] = { ...EMPTY_BASE_LIGHT.light, brightness_pct, kelvin, rgb };
-      } else delete base.own[eid];
-    });
+  on("data-bl-own", "change", (el, [rid, part, eid]) => {
+    if (part === "motion_own") {
+      editMotionLamps(rid, (own, rs) => {
+        const follows = rs.behavior?.motion_daylight;
+        if (el.checked) own[eid] = newMotionLook(profile, rs, follows ? panel._state?.daylight_status : null);
+        else delete own[eid];
+      });
+    } else {
+      edit(rid, (base) => {
+        if (el.checked) {
+          const { brightness_pct, kelvin, rgb } = base.light;
+          base.own[eid] = { ...EMPTY_BASE_LIGHT.light, brightness_pct, kelvin, rgb };
+        } else delete base.own[eid];
+      });
+    }
     panel._render();
   });
   on("data-bl-rm", "click", (_el, [rid, key, id]) => {

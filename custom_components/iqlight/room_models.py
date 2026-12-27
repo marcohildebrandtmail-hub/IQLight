@@ -930,6 +930,21 @@ class LightChoice:
             scenes=scenes,
         )
 
+    def coloured_like(self, other: LightChoice) -> LightChoice:
+        """Without a colour of its own a lamp takes the one the other lamps get."""
+        if self.kelvin or self.rgb:
+            return self
+        return replace(self, kelvin=other.kelvin, rgb=other.rgb)
+
+
+def _own_looks(raw: Any, default: LightChoice) -> dict[str, LightChoice]:
+    """Lamps with a brightness and colour of their own; a scene is no choice there."""
+    return {
+        lamp.strip(): replace(LightChoice.from_dict(look, default), mode="light", scenes=[])
+        for lamp, look in (raw.items() if isinstance(raw, dict) else ())
+        if isinstance(lamp, str) and _domain(lamp) in CONTROL_DOMAINS
+    }
+
 
 DAY_POINT_TYPES = ("time", "sunrise", "sunset")
 
@@ -1023,7 +1038,6 @@ class BaseLight:
         if not isinstance(raw, dict):
             return base
         light = LightChoice.from_dict(raw.get("light"), base.light)
-        own = raw.get("own")
         return cls(
             enabled=bool(raw.get("enabled", False)),
             always=bool(raw.get("always", False)),
@@ -1031,11 +1045,7 @@ class BaseLight:
             end=DayPoint.from_dict(raw.get("end"), base.end),
             light=light,
             lights=_entity_list(raw.get("lights"), CONTROL_DOMAINS),
-            own={
-                lamp: replace(LightChoice.from_dict(look, light), mode="light", scenes=[])
-                for lamp, look in (own.items() if isinstance(own, dict) else ())
-                if _domain(lamp) in CONTROL_DOMAINS
-            },
+            own=_own_looks(raw.get("own"), light),
             motion=LightChoice.from_dict(raw.get("motion"), base.motion, allow_rule=True),
             conditions=_conditions(raw.get("conditions")),
             pause_conditions=_conditions(raw.get("pause_conditions")),
@@ -1088,6 +1098,9 @@ class ModeRoomSettings:
     motion_time_from: str | None = None
     motion_time_to: str | None = None
     sensor_overrides: dict[str, SensorOverride] = field(default_factory=dict)
+    # Lamps that get a brightness and colour of their own on motion. Without a colour they
+    # take the one of the other lamps. A scene decides about all of its lamps.
+    motion_light_overrides: dict[str, LightChoice] = field(default_factory=dict)
     switch_overrides: dict[str, SwitchOverride] = field(default_factory=dict)
     window_overrides: dict[str, WindowOverride] = field(default_factory=dict)
     # Tagesverlauf tweaks (room level, independent of Global/Eigene like the time window).
@@ -1150,10 +1163,11 @@ class ModeRoomSettings:
             variant.lights = _replace_ids(variant.lights, old, new) or variant.lights
         base = self.base_light
         base.lights = _replace_ids(base.lights, old, new) or base.lights
-        for lamp in [t for t in base.own if t in old]:
-            value = base.own.pop(lamp)
-            if new is not None:
-                base.own[new] = value
+        _replace_keys(base.own, old, new)
+        _replace_keys(self.motion_light_overrides, old, new)
+        parked = self.parked.get("use_global_motion", {}).get("motion_light_overrides")
+        if isinstance(parked, dict):
+            _replace_keys(parked, old, new)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -1175,6 +1189,9 @@ class ModeRoomSettings:
             "motion_time_from": self.motion_time_from,
             "motion_time_to": self.motion_time_to,
             "sensor_overrides": {k: v.to_dict() for k, v in self.sensor_overrides.items()},
+            "motion_light_overrides": {
+                k: v.to_dict() for k, v in self.motion_light_overrides.items()
+            },
             "switch_overrides": {k: v.to_dict() for k, v in self.switch_overrides.items()},
             "window_overrides": {k: v.to_dict() for k, v in self.window_overrides.items()},
             "daylight_scale": self.daylight_scale,
@@ -1195,6 +1212,7 @@ class ModeRoomSettings:
         sensors = _overrides(raw.get("sensor_overrides"), MOTION_DOMAINS, SensorOverride.from_dict)
         switches = _overrides(raw.get("switch_overrides"), SWITCH_DOMAINS, SwitchOverride.from_dict)
         windows = _overrides(raw.get("window_overrides"), WINDOW_DOMAINS, WindowOverride.from_dict)
+        lamps = _own_looks(raw.get("motion_light_overrides"), LightChoice())
         on_activate = _choice(raw.get("on_activate"), ACTIVATE_ACTIONS, "keep")
         behavior = RoomBehavior.from_dict(raw.get("behavior"), defaults)
         base = defaults or RoomBehavior()
@@ -1219,8 +1237,8 @@ class ModeRoomSettings:
         # Device rules only exist under "Eigene": older versions also allowed them in a
         # category that is on "Global".
         motion_scene = _optional_entity(raw.get("motion_scene"), ("scene",))
-        if use_global["use_global_motion"] and any(
-            o.is_active(motion_scene) for o in sensors.values()
+        if use_global["use_global_motion"] and (
+            lamps or any(o.is_active(motion_scene) for o in sensors.values())
         ):
             make_own("use_global_motion", MOTION_CATEGORY_FIELDS)
         if use_global["use_global_switch"] and any(o.is_active() for o in switches.values()):
@@ -1274,6 +1292,7 @@ class ModeRoomSettings:
             motion_time_from=time_from,
             motion_time_to=time_to,
             sensor_overrides=sensors,
+            motion_light_overrides=lamps,
             switch_overrides=switches,
             window_overrides=windows,
             daylight_scale=int(_optional_int(raw.get("daylight_scale"), 10, 200) or 100),
@@ -1345,6 +1364,14 @@ def _replace_ids(ids: list[str], old: set[str], new: str | None) -> list[str]:
     """`ids` with every entity of `old` replaced by `new` (or dropped)."""
     replaced = (new if e in old else e for e in ids)
     return list(dict.fromkeys(e for e in replaced if e is not None))
+
+
+def _replace_keys(mapping: dict[str, Any], old: set[str], new: str | None) -> None:
+    """The settings of every entity of `old` go to `new` (or are dropped)."""
+    for lamp in [t for t in mapping if t in old]:
+        value = mapping.pop(lamp)
+        if new is not None:
+            mapping[new] = value
 
 
 def _dump_targets(mapping: dict[str, list[str] | str]) -> dict[str, list[str] | str]:
