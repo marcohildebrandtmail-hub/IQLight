@@ -24,7 +24,7 @@
     },
     "missing_entities": {
       "title": "IQLight uses devices that no longer exist",
-      "description": "These entities were deleted in Home Assistant, but IQLight still uses them:\n\n{entities}\n\nRemove them there or choose the new device. This notice then disappears on its own."
+      "description": "This was deleted in Home Assistant, but IQLight still uses them:\n\n{entities}\n\nRemove them there or choose the new device. This notice then disappears on its own."
     }
   }
 }

@@ -109,6 +109,10 @@ def install_ha_stubs() -> None:
     exceptions.HomeAssistantError = type("HomeAssistantError", (Exception,), {})
     config_entries = types.ModuleType("homeassistant.config_entries")
     config_entries.ConfigEntry = object
+    config_entries.ConfigEntryChange = config_entries.ConfigEntryState = object
+    config_entries.SIGNAL_CONFIG_ENTRY_CHANGED = "config_entry_changed"
+    dispatcher = types.ModuleType("homeassistant.helpers.dispatcher")
+    dispatcher.async_dispatcher_connect = lambda hass, signal, target: lambda: None
     event = types.ModuleType("homeassistant.helpers.event")
     event.async_track_state_change_event = lambda hass, entity_ids, cb: hass.track(entity_ids, cb)
     event.async_track_time_change = lambda hass, cb, **kwargs: lambda: None
@@ -145,6 +149,7 @@ def install_ha_stubs() -> None:
     ar.async_get = lambda hass: hass._area_reg
     dr.DeviceRegistry = _FakeRegistry
     dr.async_get = lambda hass: hass._dev_reg
+    dr.EVENT_DEVICE_REGISTRY_UPDATED = "device_registry_updated"
     er.EVENT_ENTITY_REGISTRY_UPDATED = "entity_registry_updated"
     er.EntityRegistry = _FakeRegistry
     er.async_get = lambda hass: hass._ent_reg
@@ -167,6 +172,7 @@ def install_ha_stubs() -> None:
     sys.modules["homeassistant.exceptions"] = exceptions
     sys.modules["homeassistant.helpers.issue_registry"] = ir
     sys.modules["homeassistant.config_entries"] = config_entries
+    sys.modules["homeassistant.helpers.dispatcher"] = dispatcher
     sys.modules["homeassistant.helpers.event"] = event
     sys.modules["homeassistant.helpers.storage"] = storage
     sys.modules["homeassistant.util"] = util

@@ -4,6 +4,12 @@ Lokale Home-Assistant-Integration für **Lichtprofile, Live-Snapshots und Automa
 
 > **Wichtig:** IQLight greift nach der Installation **nicht** in bestehende Home-Assistant-Automatisierungen ein. Alles läuft vollständig lokal und opt-in.
 
+## Taster bleiben verbunden (v0.44.1)
+
+- **Startet Zigbee2MQTT, Z-Wave oder eine andere Taster-Integration später als IQLight** oder wird sie neu geladen, verbindet sich IQLight von selbst wieder. Bisher blieb der Taster dann ohne Funktion, bis du etwas in IQLight gespeichert hast.
+- **Taster von Z-Wave und Tasmota lösen jetzt wirklich aus.** Sie ließen sich auswählen, taten aber nichts.
+- Löschst du ein Tastergerät, das IQLight noch verwendet, steht das unter **Einstellungen → Reparaturen**.
+
 ## IQLight geht bei Umbenennungen mit (v0.44.0)
 
 - **Benennst du eine Lampe, einen Melder oder eine Szene in Home Assistant um** (Entitäts-ID), übernimmt IQLight das sofort in allen Räumen, Modi und Kombi-Leuchten. Bisher blieb die alte ID stehen und die Lampe reagierte nicht mehr.
