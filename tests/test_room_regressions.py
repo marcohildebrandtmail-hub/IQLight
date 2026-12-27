@@ -74,6 +74,76 @@ class LightsGoOffAgainTests(unittest.TestCase):
 
         run(go())
 
+    def test_variant_applied_at_once_ends_with_its_split_lights(self) -> None:
+        cfg, room = _config_with_room()
+        prof = _settings(cfg, room, variants=[_bed_variant(apply_immediately=True)])
+        prof.room_defaults.motion_off_minutes = 5.0
+        h = Harness(cfg)
+        h.hass.states.set("input_boolean.im_bett", "off")
+
+        async def go():
+            await h.change(MOTION, "on")
+            await h.change("input_boolean.im_bett", "on")
+            self.assertEqual(h.engine.active_variant(room).name, "Im Bett")
+            await h.change("input_boolean.im_bett", "off")
+            self.assertEqual(h.hass.states.get(LIGHT).state, "on")
+            await h.change(MOTION, "off")
+            await h.clock.advance(5 * 60 + 1)
+            self.assertEqual(h.hass.states.get(LIGHT).state, "off")
+            self.assertEqual(h.hass.states.get(LED).state, "off")
+
+        run(go())
+
+    def test_variant_applied_at_once_uses_the_light_of_the_room(self) -> None:
+        scene = "scene.kueche_abend"
+        cases = {
+            "nothing chosen": ({}, None),
+            "fixed light": (
+                {
+                    "base_light": {
+                        "enabled": True,
+                        "motion": {"mode": "light", "brightness_pct": 40, "kelvin": 3000},
+                    }
+                },
+                102,
+            ),
+            "scene": ({"motion_scene": scene}, scene),
+        }
+        for name, (rules, expected) in cases.items():
+            with self.subTest(name):
+                cfg, room = _config_with_room()
+                variant = {"light_mode": "default", "lights": [], "apply_immediately": True}
+                prof = _settings(
+                    cfg, room, use_global_motion=False, variants=[_bed_variant(**variant)], **rules
+                )
+                prof.rooms[room.id].behavior.motion_daylight = False
+                h = Harness(cfg)
+                h.hass.states.set(LIGHT, "off", supported_color_modes=["color_temp"])
+                h.hass.states.set(scene, "x", entity_id=[LIGHT])
+                h.hass.states.set("input_boolean.im_bett", "off")
+                run(h.change("input_boolean.im_bett", "on"))
+                calls = h.hass.services.calls
+                if expected == scene:
+                    self.assertIn(("scene", "turn_on", {"entity_id": scene}), calls)
+                    continue
+                self.assertEqual(h.hass.states.get(LIGHT).state, "on")
+                sent = [d for dom, _s, d in calls if dom == "light"][-1]
+                self.assertEqual(sent.get("brightness"), expected)
+
+    def test_hue_scene_of_a_group_made_of_the_lights_of_the_room(self) -> None:
+        """Hue scenes only name their Hue group, the room may list the single lamps."""
+        scene = "scene.zone_abend"
+        for members, fits in (([LIGHT], True), ([LIGHT, "light.flur"], False)):
+            with self.subTest(members=members):
+                h = Harness(_config_with_room()[0])
+                h.hass.states.set(
+                    "light.zone", "off", is_hue_group=True, friendly_name="Zone", entity_id=members
+                )
+                h.hass.states.set(scene, "x", group_name="zone")
+                h.hass.states.async_all = lambda states=h.hass.states: list(states._map.values())
+                self.assertEqual(h.engine._scene_fits([LIGHT, LED], scene), fits)
+                self.assertEqual(h.engine._scene_members(scene), {"light.zone", *members})
+
     def test_old_group_leaves_light_taken_over_by_the_switch(self) -> None:
         cfg, room = _config_with_room()
         prof = _settings(cfg, room, variants=[_bed_variant()], switch_targets={SWITCH: [LIGHT]})

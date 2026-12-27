@@ -229,3 +229,20 @@ async def test_unloading_iqlight_detaches_everything(hass, remote, start_iqlight
     rt = await start_iqlight()
     assert await hass.config_entries.async_unload(rt.entry.entry_id)
     assert not remote.listeners
+
+
+async def test_page_offers_the_buttons(hass, remote, start_iqlight, hass_ws_client) -> None:
+    async def buttons() -> dict[str, dict[str, Any]]:
+        await client.send_json_auto_id({"type": "iqlight/catalog"})
+        found = (await client.receive_json())["result"]["buttons"]
+        return {b["name"]: b for b in found if b["entity_id"].startswith("device_trigger.")}
+
+    await start_iqlight()
+    client = await hass_ws_client(hass)
+    offline = await buttons()  # the integration does not run yet: only what a room uses
+    assert "Remote · Button 1" in offline
+    await remote.start()
+    online = await buttons()
+    assert set(online) == {"Remote · Button 0", "Remote · Button 1"}
+    assert online["Remote · Button 1"]["entity_id"] == remote.button
+    assert online["Remote · Button 1"]["device_id"] == remote.device.id

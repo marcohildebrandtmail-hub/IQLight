@@ -6,19 +6,21 @@ from functools import partial
 from typing import Any
 
 from homeassistant.components.binary_sensor import BinarySensorEntity
-from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import Event, HomeAssistant, callback
 from homeassistant.helpers import area_registry as ar
-from homeassistant.helpers.entity_platform import AddEntitiesCallback
+from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .entity import IQLightEntity, async_sync_entities
-from .runtime import IQLightRuntime
+from .runtime import IQLightConfigEntry, IQLightRuntime
+
+# Everything is pushed and IQLight orders its commands itself.
+PARALLEL_UPDATES = 0
 
 
 async def async_setup_entry(
     hass: HomeAssistant,
-    entry: ConfigEntry,
-    async_add_entities: AddEntitiesCallback,
+    entry: IQLightConfigEntry,
+    async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     runtime: IQLightRuntime = entry.runtime_data
     area_reg = ar.async_get(hass)

@@ -7,7 +7,7 @@ from typing import Any
 import voluptuous as vol
 from homeassistant.components import websocket_api
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.exceptions import HomeAssistantError
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 
 from .activity_log import SOURCES
 from .combined_lights import BRIGHTNESS_MODES, LightCalibration
@@ -35,10 +35,14 @@ def _merge_args(msg: dict) -> dict[str, Any]:
     return {"base": msg.get("base"), "overwrite": msg["overwrite"]}
 
 
+def loaded_runtime(hass: HomeAssistant) -> IQLightRuntime | None:
+    entries = hass.config_entries.async_loaded_entries(DOMAIN)
+    return entries[0].runtime_data if entries else None
+
+
 def get_runtime(hass: HomeAssistant) -> IQLightRuntime:
-    instance = hass.data.get(DOMAIN, {}).get("runtime")
-    if instance is None or instance.stopped:
-        raise HomeAssistantError("IQLight ist nicht geladen")
+    if (instance := loaded_runtime(hass)) is None:
+        raise ServiceValidationError("IQLight ist nicht geladen")
     return instance
 
 
@@ -200,10 +204,9 @@ async def ws_catalog(
     connection: websocket_api.ActiveConnection,
     msg: dict,
 ) -> None:
-    instance = hass.data.get(DOMAIN, {}).get("runtime")
-    active = instance is not None and not instance.stopped
-    combined = list(instance.config.combined_lights.values()) if active else None
-    configured = instance.rooms.tracked_device_triggers() if active else None
+    instance = loaded_runtime(hass)
+    combined = list(instance.config.combined_lights.values()) if instance else None
+    configured = instance.rooms.tracked_device_triggers() if instance else None
     cat = await async_build_catalog(
         hass, combined_lights=combined, configured_switches=configured
     )
@@ -227,9 +230,7 @@ def ws_preview_capture(
     connection: websocket_api.ActiveConnection,
     msg: dict,
 ) -> None:
-    instance = hass.data.get(DOMAIN, {}).get("runtime")
-    if instance is not None and instance.stopped:
-        instance = None
+    instance = loaded_runtime(hass)
     exclude = (
         instance.backing_channel_entities()
         if not msg.get("entities") and instance is not None

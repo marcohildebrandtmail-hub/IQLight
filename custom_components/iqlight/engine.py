@@ -2,16 +2,12 @@
 
 from __future__ import annotations
 
-import asyncio
-import logging
 from typing import Any
 
 from homeassistant.core import HomeAssistant
 
 from .activity_log import async_switch, record_failure
-from .models import ExecutionResult, GlobalSettings, LightProfile, ProfileItem
-
-_LOGGER = logging.getLogger(__name__)
+from .models import GlobalSettings, LightProfile, ProfileItem
 
 
 def _set_transition(data: dict[str, Any], item: ProfileItem, default_transition: float) -> None:
@@ -91,61 +87,9 @@ async def apply_item(
             return True, None
 
     except Exception as err:  # noqa: BLE001
-        _LOGGER.warning("IQLight Fehler beim Anwenden von %s: %s", eid, err)
         return False, f"{eid}: {err}"
 
     return False, f"Unbekannte Domain: {dom}"
-
-
-async def apply_items(
-    hass: HomeAssistant,
-    profile_id: str,
-    items: list[ProfileItem],
-    *,
-    transition: float = 1.0,
-    switch_settle_seconds: float = 2.0,
-) -> ExecutionResult:
-    """Apply ProfileItems in deterministic staged order."""
-    result = ExecutionResult(profile_id=profile_id)
-    if not items:
-        return result
-
-    switches_on = [i for i in items if i.domain == "switch" and i.state == "on"]
-    switches_off = [i for i in items if i.domain == "switch" and i.state != "on"]
-    scenes = [i for i in items if i.domain == "scene"]
-    selects = [i for i in items if i.domain in ("select", "input_select")]
-    lights = [i for i in items if i.domain == "light"]
-
-    async def _run_batch(batch: list[ProfileItem]) -> None:
-        if not batch:
-            return
-        outcomes = await asyncio.gather(
-            *(apply_item(hass, item, transition) for item in batch),
-            return_exceptions=False,
-        )
-        for applied, err in outcomes:
-            if applied:
-                result.applied += 1
-            elif err:
-                result.errors.append(err)
-            else:
-                result.skipped += 1
-
-    # Stage 1: Power switches ON (e.g. Pergola / LED controllers)
-    if switches_on:
-        await _run_batch(switches_on)
-        if switch_settle_seconds > 0 and (scenes or selects or lights):
-            await asyncio.sleep(switch_settle_seconds)
-
-    # Stage 2: Scenes & WLED/Select presets
-    await _run_batch(scenes)
-    await _run_batch(selects)
-
-    # Stage 3: Individual lights & switches OFF
-    await _run_batch(lights)
-    await _run_batch(switches_off)
-
-    return result
 
 
 async def sync_external_blockers(

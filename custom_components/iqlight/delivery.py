@@ -376,7 +376,6 @@ class SmartDelivery:
         try:
             await async_switch(self.hass, "switch", "turn_on", {"entity_id": off_switches})
         except Exception as err:  # noqa: BLE001
-            _LOGGER.warning("IQLight switch.turn_on fehlgeschlagen: %s", err)
             return 0, [f"switch.turn_on: {err}"], False
         for eid in off_switches:
             self.mark_powered(eid)
@@ -403,7 +402,6 @@ class SmartDelivery:
             await async_switch(self.hass, "switch", "turn_off", {"entity_id": [power_switch]})
             return None
         except Exception as err:  # noqa: BLE001
-            _LOGGER.warning("IQLight switch.turn_off fehlgeschlagen: %s", err)
             self._cut_at.pop(power_switch, None)
             return f"switch.turn_off: {err}"
 
@@ -658,7 +656,6 @@ class SmartDelivery:
             await async_switch(self.hass, "scene", "turn_on", {"entity_id": scene_id})
             result.applied += 1
         except Exception as err:  # noqa: BLE001
-            _LOGGER.warning("IQLight scene.turn_on %s fehlgeschlagen: %s", scene_id, err)
             result.errors.append(f"scene.turn_on: {err}")
             if self._scopes.get(scope) is sc:
                 self.cancel_scope(scope)
@@ -763,10 +760,8 @@ class SmartDelivery:
                 elapsed = max(0.0, self._now() - sc.started_at)
                 name = _friendly_name(self.hass, entity_id)
                 self._emit_note(scope, f"Nachgeliefert ({elapsed:.1f} s): {name}")
-            except Exception as err:  # noqa: BLE001
-                _LOGGER.warning(
-                    "IQLight Szene %s Nachlieferung fehlgeschlagen: %s", scene_id, err
-                )
+            except Exception:  # noqa: BLE001
+                _LOGGER.debug("Szene %s ließ sich nicht nachliefern", scene_id)
             if not watch:
                 sc.pending_scenes.pop(scene_id, None)
             changed = True
@@ -878,8 +873,8 @@ class SmartDelivery:
                     )
                 if self._scopes.get(scope) is sc and sc.generation == generation:
                     self._emit_note(scope, "Szene nachgezogen (nach Vorschalt-Schalter)")
-            except Exception as err:  # noqa: BLE001
-                _LOGGER.warning("IQLight Szene-Verify %s fehlgeschlagen: %s", scene_id, err)
+            except Exception:  # noqa: BLE001
+                _LOGGER.debug("Szene %s ließ sich nicht nachziehen", scene_id)
         self._cleanup_if_idle(scope, sc)
 
     async def _run_wake(self, scope: str, generation: int) -> None:

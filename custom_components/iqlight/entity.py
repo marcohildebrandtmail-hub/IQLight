@@ -5,17 +5,16 @@ from __future__ import annotations
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 
-from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
 from homeassistant.helpers.entity import Entity
-from homeassistant.helpers.entity_platform import AddEntitiesCallback
+from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .const import DOMAIN, NAME, VERSION
 from .room_models import Room
-from .runtime import IQLightRuntime
+from .runtime import IQLightConfigEntry, IQLightRuntime
 
 
 @contextmanager
@@ -30,9 +29,9 @@ def user_errors() -> Iterator[None]:
 @callback
 def async_sync_entities(
     hass: HomeAssistant,
-    entry: ConfigEntry,
+    entry: IQLightConfigEntry,
     platform: str,
-    async_add_entities: AddEntitiesCallback,
+    async_add_entities: AddConfigEntryEntitiesCallback,
     wanted: Callable[[], dict[str, Callable[[], IQLightEntity]]],
 ) -> Callable[[], None]:
     """Keep the entities of a platform in step with the rooms, lights or areas they show.

@@ -155,6 +155,8 @@ async def async_switch(
     It passes its own `context` when it repeats a command itself.
     """
     items: list[dict[str, Any]] = []
+    ids = data.get("entity_id") or []
+    ids = [ids] if isinstance(ids, str) else ids
     check = (getattr(hass, "data", None) or {}).get(DOMAIN, {}).get("target_check")
     if context is None and check is not None:
         try:
@@ -181,7 +183,34 @@ async def async_switch(
     except Exception as err:
         for item in items:
             item["error"] = str(err) or type(err).__name__
+        log_outcome(hass, ids, f"{domain}.{service}", err)
         raise
+    log_outcome(hass, ids, f"{domain}.{service}")
+
+
+_failing: set[str] = set()
+
+
+def log_outcome(
+    hass: HomeAssistant, entity_ids: Iterable[str], what: str, err: Exception | None = None
+) -> None:
+    """Tell the system log once when an entity stops following, and once when it is back.
+
+    Every single failure is in the Protokoll of IQLight.
+    """
+    if err is not None:
+        if new := sorted(set(entity_ids) - _failing):
+            _failing.update(new)
+            _LOGGER.warning("%s ist fehlgeschlagen für %s: %s", what, ", ".join(new), err)
+        return
+    # Home Assistant leaves out unreachable entities without an error.
+    if back := {
+        eid
+        for eid in _failing.intersection(entity_ids)
+        if getattr(hass.states.get(eid), "state", None) != "unavailable"
+    }:
+        _failing.difference_update(back)
+        _LOGGER.info("Lässt sich wieder schalten: %s", ", ".join(sorted(back)))
 
 
 @contextmanager

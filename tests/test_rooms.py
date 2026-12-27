@@ -1351,7 +1351,7 @@ class EngineTests(unittest.TestCase):
 
             # Disable master switch: timers reset and no events react.
             cfg.settings.enabled = False
-            h.engine.reset_all()
+            h.engine.reset_disabled()
             self.assertEqual(h.engine.room_status(room)["status"], "disabled")
             self.assertIsNone(h.engine.room_status(room)["paused_until"])
 

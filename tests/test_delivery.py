@@ -333,6 +333,52 @@ class SmartDeliveryTests(unittest.TestCase):
 
         run(go())
 
+    def test_scene_that_cannot_be_sent_is_reported_and_forgotten(self) -> None:
+        h = DeliveryHarness()
+        h.hass.states.set("light.boot", "unavailable")
+        h.hass.states.set("switch.relais", "unavailable")
+        h.hass.states.set("scene.abend", "x", entity_id=["light.boot"])
+        send = h.hass.services.async_call
+
+        async def broken(domain: str, *args: Any, **kwargs: Any) -> None:
+            if domain == "scene":
+                raise RuntimeError("Funkstille")
+            await send(domain, *args, **kwargs)
+
+        h.hass.services.async_call = broken
+        res = run(
+            h.delivery.deliver_scene(
+                "flur", "scene.abend", accompanying_relays=["switch.relais", "switch.fehlt"]
+            )
+        )
+        self.assertEqual(
+            res.errors, ["Entität nicht gefunden: switch.fehlt", "scene.turn_on: Funkstille"]
+        )
+        self.assertEqual(h.delivery.pending_for_scope("flur"), [])
+
+    def test_relay_that_does_not_switch_is_reported(self) -> None:
+        h = DeliveryHarness()
+        h.hass.states.set("switch.strom", "off")
+        h.hass.states.set("light.a", "off")
+
+        async def broken(*_args: Any, **_kwargs: Any) -> None:
+            raise RuntimeError("Funkstille")
+
+        h.hass.services.async_call = broken
+        items = [
+            models.ProfileItem(entity_id="light.a", brightness=100),
+            models.ProfileItem(entity_id="light.fehlt"),
+        ]
+        res = run(h.delivery.deliver_items("flur", items, power_switches=["switch.strom"]))
+        self.assertEqual(
+            res.errors,
+            [
+                "switch.turn_on: Funkstille",
+                "Entität nicht gefunden: light.fehlt",
+                "light.a: Funkstille",
+            ],
+        )
+
     def test_gentle_wakeup_calls_update_entity_only_for_still_offline(self) -> None:
         h = DeliveryHarness()
         h.hass.states.set("switch.badspiegel", "off")

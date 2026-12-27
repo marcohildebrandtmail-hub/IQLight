@@ -363,19 +363,6 @@ def _parse_single_text(text: str) -> tuple[str, str, bool] | None:
     return None
 
 
-def split_channel_role(name: str, entity_id: str = "") -> tuple[str, str] | None:
-    """Extract (base_name, 'warm' | 'cold') from a channel friendly name or entity_id."""
-    parsed = _parse_single_text(name)
-    if parsed is not None:
-        return parsed[0], parsed[1]
-    if entity_id:
-        slug_part = entity_id.split(".", 1)[-1].replace("_", " ")
-        parsed = _parse_single_text(slug_part)
-        if parsed is not None:
-            return parsed[0], parsed[1]
-    return None
-
-
 def prettify_pair_name(raw_base: str, *, from_compact: bool = False) -> str:
     """Clean up a detected pair base name, expanding HW/HK and VW/VK hints."""
     cleaned = _TRAILING_SEP_RE.sub("", re.sub(r"\s+", " ", (raw_base or "").strip()))

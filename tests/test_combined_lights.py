@@ -161,10 +161,10 @@ class TestCombinedLights(unittest.TestCase):
             ("Beet mitte kw", ("Beet mitte", "cold")),
         ]
         for label, expected in cases:
-            self.assertEqual(combined.split_channel_role(label), expected)
-        self.assertIsNone(combined.split_channel_role("Light 0"))
-        self.assertIsNone(combined.split_channel_role("LED 47"))
-        self.assertIsNone(combined.split_channel_role("Duschfach"))
+            self.assertEqual(combined._parse_single_text(label)[:2], expected)
+        self.assertIsNone(combined._parse_single_text("Light 0"))
+        self.assertIsNone(combined._parse_single_text("LED 47"))
+        self.assertIsNone(combined._parse_single_text("Duschfach"))
 
     def test_detect_all_real_shelly_patterns_without_false_positives(self) -> None:
         raw_pairs = [

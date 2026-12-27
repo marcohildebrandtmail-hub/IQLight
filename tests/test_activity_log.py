@@ -199,7 +199,7 @@ class RoomTests(unittest.TestCase):
                 raise RuntimeError("Zeitüberschreitung")
 
             h.hass.services.async_call = _fail
-            with self.assertLogs(rooms.room_engine._LOGGER, "WARNING"):
+            with self.assertLogs(activity_log._LOGGER, "WARNING"):
                 await h.change(MOTION, "on")
             (entry,) = h.engine.log.query()["entries"]
             self.assertEqual({i["error"] for i in entry["items"]}, {"Zeitüberschreitung"})

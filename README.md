@@ -1,8 +1,18 @@
 # IQLight
 
-Lokale Home-Assistant-Integration für **Lichtprofile, Live-Snapshots und Automatik-Sperren** mit eigener deutscher Seitenleiste und Lovelace-Karte – nach dem gleichen modularen Prinzip wie [IQAlarm](https://github.com/marcohildebrandtmail-hub/IQAlarm).
+Lokale Home-Assistant-Integration für **Licht nach Bewegung, Tageszeit und Modus** mit eigener deutscher Seitenleiste und Lovelace-Karte – nach dem gleichen modularen Prinzip wie [IQAlarm](https://github.com/marcohildebrandtmail-hub/IQAlarm).
 
 > **Wichtig:** IQLight greift nach der Installation **nicht** in bestehende Home-Assistant-Automatisierungen ein. Alles läuft vollständig lokal und opt-in.
+
+[Installation](#installation) · [Einrichtung](#einrichtung) · [Aktionen](#aktionen-für-automatisierungen) · [Entitäten](#home-assistant-entitäten) · [Hilfe bei Problemen](#hilfe-bei-problemen) · [Grenzen](#bekannte-grenzen) · [Entfernen](#iqlight-entfernen)
+
+## Weniger Meldungen, mehr Hilfe (v0.45.0)
+
+- **Kombi-Leuchten laden wieder**, wenn der Bereich gelöscht wurde, in dem sie liegen. In neueren Versionen von Home Assistant fehlten sie dann ganz.
+- **Neue Kombi-Leuchten heißen nur noch so, wie du sie nennst**, zum Beispiel „Tresen“ statt „IQLight Tresen“. Bestehende behalten ihre Entitäts-ID.
+- **Eine Lampe, die nicht reagiert, steht nur noch einmal im Systemprotokoll** und noch einmal, wenn sie wieder schaltet. Bisher kam bei jedem Versuch eine neue Zeile.
+- **Diagnosedaten herunterladen:** Unter **Einstellungen → Geräte & Dienste → IQLight** bekommst du über die drei Punkte eine Datei mit Räumen, Modi, Zuständen und den letzten Schaltvorgängen für die Fehlersuche. Deine Sonnenzeiten sind darin unkenntlich, Namen von Räumen und Lampen nicht.
+- Diese Anleitung beschreibt jetzt auch Aktionen, Grenzen, Hilfe bei Problemen und das Entfernen.
 
 ## Klare Rechte und Meldungen (v0.44.2)
 
@@ -283,7 +293,7 @@ Der Nachlauf der Deckenleuchte lässt die Nischen an. Ein Tastendruck pausiert d
 - Unter **Räume** öffnet **Modus-Regeln** die Regeln des Raums. Zum Bearbeiten oder Löschen des Raums öffnest du das Dreipunktmenü.
 - Auf jeder Raumkarte steht, welche Regeln im aktiven Modus gelten, z. B. **Global | Global | Eigene | Global**, in der Reihenfolge Bewegungsmelder, Helligkeit, Lichtschalter, Fenster. Ein Strich heißt: Diese Regel gibt es im Raum nicht.
 - Der **Hauptschalter** bleibt beim Scrollen oben rechts erreichbar. Ist er aus, kannst du über **Raumschalter** einzelne Räume freigeben.
-- Auf schmalen Bildschirmen heißen die Tabs für Kombi-Leuchten, Live-Snapshot und Einstellungen **Kombi**, **Snapshot** und **System**.
+- Auf schmalen Bildschirmen heißen die Tabs für Tagesverlauf und Kombi-Leuchten **Tag** und **Kombi**.
 
 ## Funktionen
 
@@ -339,7 +349,7 @@ IQLight ist die eine Stelle, die entscheidet, was das Licht in jedem Raum tut. S
 | **Halloween**, **Weihnachten**, **Geburtstag Sophie**, **Silvester** | Feste Lichtstimmung pro Raum, keine Bewegungsmelder, Schalter gesperrt |
 | **Freies Design** | Nichts wird geschaltet, Schalter schalten an/aus |
 
-Alle Modi sind frei bearbeitbar und bis auf **Natürliches Licht** löschbar, eigene Modi kommen über **„Neuer Modus“** oder den **Live-Snapshot** dazu.
+Alle Modi sind frei bearbeitbar und bis auf **Natürliches Licht** löschbar, eigene Modi kommen über **„Neuer Modus“** oder die Aktion `iqlight.capture_profile` dazu.
 
 ### Räume
 
@@ -366,7 +376,7 @@ Im Tab **Räume** bekommt jeder Raum einen eigenen farbig markierten Kasten mit:
 
 ### Weiterhin enthalten
 
-- **Live-Snapshot:** Lichter frei einstellen und als Modus speichern
+- **Licht übernehmen:** Lichter frei einstellen und in den Regeln eines Raums als feste Lichtstimmung übernehmen
 - **Gestaffelte Ausführung** (Strom-Schalter → Szenen/WLED-Presets → Einzellichter), **Undo-Backup**, **Auto-Reset** (z. B. bei „Im Bett“)
 - Optionale **Blocker-Synchronisation** und `binary_sensor`-Sperren für bestehende Automationen, die du noch nicht umgestellt hast
 
@@ -384,28 +394,99 @@ Im Tab **Räume** bekommt jeder Raum einen eigenen farbig markierten Kasten mit:
 | `switch.iqlight_raumschalter_<raum>` | Raumschalter pro Raum: nur bei Hauptschalter AUS verfügbar, schaltet IQLight für diesen einen Raum an |
 | `switch.iqlight_freies_design` | 1-Klick-Schalter für *Freies Design* (Automatik sperren ohne Lichtwechsel), nur solange es den Modus gibt |
 
-## Installation über HACS
+## Installation
 
-1. In Home Assistant **HACS → Benutzerdefinierte Repositories** öffnen
-2. Repository hinzufügen: `https://github.com/marcohildebrandtmail-hub/IQLight` (Kategorie: **Integration**)
-3. **IQLight** herunterladen und Home Assistant neu starten
-4. Unter **Einstellungen → Geräte & Dienste → Integration hinzufügen** nach **IQLight** suchen und hinzufügen
+IQLight braucht Home Assistant 2025.12 oder neuer. Nach der Installation arbeitet es ohne Konto und ohne Internetverbindung.
 
-## Dashboard-Karte
+**Mit dem Marketplace von Home Assistant** (ab 2026.12):
+
+1. **Einstellungen → Marketplace** öffnen und oben rechts **Über Link hinzufügen** wählen
+2. `https://github.com/marcohildebrandtmail-hub/IQLight` einfügen, **IQLight** installieren und Home Assistant neu starten. Der Marketplace verlangt dafür einmalig eine Verbindung mit GitHub
+3. Unter **Einstellungen → Geräte & Dienste → Integration hinzufügen** nach **IQLight** suchen und hinzufügen
+
+**Mit HACS:** Unter **HACS → Benutzerdefinierte Repositories** dieselbe Adresse mit der Kategorie **Integration** hinzufügen, danach weiter wie oben.
+
+Beim Hinzufügen fragt IQLight nichts ab. Danach steht **IQLight** in der Seitenleiste. Nur Administratoren sehen die Seite. Die Dashboard-Karte dürfen alle benutzen, die in Home Assistant schalten dürfen.
+
+## Einrichtung
+
+Alles wird auf der Seite **IQLight** eingestellt, YAML ist nicht nötig.
+
+1. **Räume:** Räume anlegen oder mit **Aus HA-Bereichen anlegen** übernehmen, dann Lampen, Bewegungsmelder, Schalter und Fenster zuordnen.
+2. **Modi:** Im Modus **Natürliches Licht** in den Globalen Vorgaben festlegen, was Bewegungsmelder, Helligkeit, Schalter und Fenster tun. Ein Raum folgt ihnen (**Global**) oder bekommt je Kasten **Eigene** Regeln.
+3. **Tagesverlauf:** Helligkeit und Farbtemperatur für die Tageszeiten einstellen.
+4. **Alte Automatisierungen ausschalten:** Schalte die alte Bewegungsmelder-Automatisierung eines Raums aus, sobald IQLight ihn übernimmt. Mit dem [Raumschalter](#raumschalter-umbauphase) geht das Raum für Raum.
+5. **Weitere Modi**, zum Beispiel für eine Party, mit **Neuer Modus** anlegen. In den Regeln eines Raums übernimmt **Aktuelles Licht des Raums übernehmen** das Licht, wie es gerade ist.
+
+Die Karte für das Dashboard:
 
 ```yaml
 type: custom:iqlight-card
 title: Lichtprofile
 ```
 
-## Dienste
+## Aktionen für Automatisierungen
 
-- `iqlight.activate_profile` – Modus aktivieren (`profile_id`: ID oder Name)
-- `iqlight.pause_room` / `iqlight.resume_room` – Bewegungsmelder eines Raums pausieren / fortsetzen (`room_id`: ID oder Name)
-- `iqlight.reset_normal`, `iqlight.restore_previous`, `iqlight.capture_profile`
+Raum und Modus wählst du in der Oberfläche aus einer Liste. In YAML gehen Name oder ID.
 
-## Umstieg von bestehenden Automationen
+| Aktion | Felder | Was sie tut |
+|---|---|---|
+| `iqlight.activate_profile` | `profile_id` (nötig), `transition` in Sekunden, 0 bis 30 | Startet einen Modus |
+| `iqlight.reset_normal` | `restore_previous`, normal aus | Geht zurück zu **Natürliches Licht**, auf Wunsch mit dem Licht von vorher |
+| `iqlight.restore_previous` | keine | Stellt das Licht von vor dem letzten Moduswechsel wieder her |
+| `iqlight.pause_room` | `room_id` (nötig), `minutes`, 1 bis 720, normal 30 | Bewegungsmelder des Raums ruhen so lange |
+| `iqlight.resume_room` | `room_id` (nötig) | Beendet die Pause sofort |
+| `iqlight.capture_profile` | `name` (nötig), `profile_id` zum Überschreiben, `areas`, `include_off` (normal aus), `include_presets` (normal an), `lock_automations` | Speichert das Licht, wie es gerade ist, als Modus |
 
-1. Räume anlegen und im Modus **Natürliches Licht** pro Raum die Szene bei Bewegung wählen
-2. Pro Raum die alte Bewegungsmelder-Automation in Home Assistant deaktivieren
-3. Party-/Feiertags-Modi mit fester Lichtstimmung füllen – Blocker-Helfer werden überflüssig
+Beispiel: Freitags um 20 Uhr startet ein Modus, aber nur, wenn jemand zu Hause ist.
+
+```yaml
+alias: Filmabend am Freitag
+triggers:
+  - trigger: time
+    at: "20:00:00"
+conditions:
+  - condition: time
+    weekday: fri
+  - condition: numeric_state
+    entity_id: zone.home
+    above: 0
+actions:
+  - action: iqlight.activate_profile
+    data:
+      profile_id: Filmabend
+      transition: 5
+```
+
+## Woher IQLight seine Werte hat
+
+IQLight fragt keine Geräte ab. Home Assistant meldet jede Änderung an Lampen, Meldern, Schaltern und Fenstern, und IQLight reagiert sofort darauf. Nur der Tagesverlauf wird jede Minute neu berechnet. IQLight arbeitet mit jeder Lampe, die in Home Assistant eine `light`- oder `switch`-Entität hat, zum Beispiel Hue, WLED, Shelly, Matter oder Zigbee.
+
+## Hilfe bei Problemen
+
+**Das Licht geht bei Bewegung nicht an.** Die Raumkarte in der **Übersicht** zeigt, was der Raum gerade tut und was zuletzt passiert ist. Häufige Gründe: Der Hauptschalter ist aus, der Raum ist pausiert, ein Fenster ist offen, es ist zu hell oder der Modus sperrt die Bewegungsmelder.
+
+**Das Licht geht an oder aus und niemand weiß, warum.** Im **Protokoll** steht jede Schaltung der letzten 7 Tage mit Auslöser. Steht sie dort nicht, war es nicht IQLight, sondern zum Beispiel eine alte Automatisierung.
+
+**Eine Lampe folgt nicht.** Steht sie in Home Assistant auf **Nicht verfügbar**, schaltet IQLight sie nach, sobald sie innerhalb einer Minute wieder da ist. Unter **Einstellungen → Reparaturen** steht, wenn IQLight etwas verwendet, das es nicht mehr gibt.
+
+**Eine Hue-Szene lässt andere Lampen mit angehen.** Hue-Szenen gelten immer für ihre ganze Hue-Zone. Lege in der Hue-App eine Zone nur mit den gewünschten Lampen an.
+
+**Nach einem Update sieht die Seite alt aus.** Die App einmal ganz schließen und neu öffnen, im Browser mit Strg + F5 neu laden.
+
+Hilft das nicht, lade unter **Einstellungen → Geräte & Dienste → IQLight** über die drei Punkte die **Diagnosedaten herunter** und [melde das Problem](https://github.com/marcohildebrandtmail-hub/IQLight/issues). In der Datei stehen die Namen deiner Räume, Lampen und Modi. Sieh sie dir vorher an, denn Meldungen auf GitHub sind öffentlich.
+
+## Bekannte Grenzen
+
+- Schalter, die direkt mit ihrer Lampe verbunden sind, zum Beispiel ein Hue-Dimmer in der Hue-App, kann IQLight nicht sperren.
+- Die Helligkeit je Lampe gilt nicht für Hue-Szenen und WLED-Voreinstellungen, weil dort die Lampe selbst die Werte kennt.
+- Ist eine Lampe schon an, wenn Home Assistant neu startet, geht sie erst nach der nächsten Bewegung wieder von selbst aus.
+- IQLight lässt sich nur einmal hinzufügen.
+
+## IQLight entfernen
+
+1. Unter **Einstellungen → Geräte & Dienste → IQLight** die drei Punkte öffnen und **Löschen** wählen. Kam IQLight aus dem Marketplace, fragt Home Assistant gleich, ob es auch deinstalliert werden soll
+2. Kam es aus HACS, dort entfernen. Danach Home Assistant neu starten
+3. Die Karte `custom:iqlight-card` aus deinen Dashboards nehmen und Automatisierungen mit `iqlight.`-Aktionen anpassen
+
+Räume und Modi bleiben gespeichert, damit sie nach einem neuen Hinzufügen wieder da sind. Willst du auch sie löschen, entferne die Dateien `iqlight.configuration` und, falls vorhanden, `iqlight.configuration_backup` aus dem Ordner `.storage` deiner Home-Assistant-Konfiguration.

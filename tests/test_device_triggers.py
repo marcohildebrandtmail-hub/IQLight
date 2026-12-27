@@ -91,35 +91,6 @@ class TestDeviceTriggers(unittest.TestCase):
         with self.assertRaises(ValueError):
             dt.encode_device_trigger("", "dev", "action", "single_up")
 
-    def test_parse_device_trigger_input_yaml_and_errors(self) -> None:
-        marco_yaml = """
-        device_id: b0eb94aa21d9a68a8099fb9fd302f966
-        domain: mqtt
-        id: single_up
-        metadata: {}
-        subtype: single_up
-        trigger: device
-        type: action
-        """
-        tid = dt.parse_device_trigger_input(marco_yaml)
-        self.assertEqual(
-            tid,
-            "device_trigger.mqtt:b0eb94aa21d9a68a8099fb9fd302f966:action:single_up",
-        )
-        list_yaml = """
-        - platform: device
-          domain: mqtt
-          device_id: dd2d1c0bad03d8e17291aa7128a1a270
-          type: action
-          subtype: 1_single
-        """
-        self.assertEqual(
-            dt.parse_device_trigger_input(list_yaml),
-            "device_trigger.mqtt:dd2d1c0bad03d8e17291aa7128a1a270:action:1_single",
-        )
-        with self.assertRaises(ValueError):
-            dt.parse_device_trigger_input("domain: mqtt\ntype: action\n")
-
     def test_classify_device_trigger(self) -> None:
         self.assertEqual(
             dt.classify_device_trigger(

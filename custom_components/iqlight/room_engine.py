@@ -657,7 +657,6 @@ class RoomEngine:
             await async_switch(self.hass, domain, service, data)
             return None
         except Exception as err:  # noqa: BLE001
-            _LOGGER.warning("IQLight %s.%s fehlgeschlagen: %s", domain, service, err)
             return f"{domain}.{service}: {err}"
 
     async def _lights(
@@ -3483,12 +3482,6 @@ class RoomEngine:
                 self.reset_room(rid)
                 self.base.clear(rid)
                 self._forget_contacts(rid)
-
-    def reset_all(self) -> None:
-        """Cancel all timers and forget runtime light ownership flags."""
-        self.stop()
-        self.states.clear()
-        self.base.runs.clear()
 
     # ------------------------------------------------------------------- status
     def room_status(self, room: Room) -> dict[str, Any]:

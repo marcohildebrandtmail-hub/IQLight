@@ -10,19 +10,21 @@ from functools import partial
 from typing import Any
 
 from homeassistant.components.scene import ATTR_TRANSITION, Scene
-from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers.entity_platform import AddEntitiesCallback
+from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .entity import IQLightRoomEntity, async_sync_entities, user_errors
 from .room_models import Room
-from .runtime import IQLightRuntime
+from .runtime import IQLightConfigEntry, IQLightRuntime
+
+# Everything is pushed and IQLight orders its commands itself.
+PARALLEL_UPDATES = 0
 
 
 async def async_setup_entry(
     hass: HomeAssistant,
-    entry: ConfigEntry,
-    async_add_entities: AddEntitiesCallback,
+    entry: IQLightConfigEntry,
+    async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     runtime: IQLightRuntime = entry.runtime_data
     async_sync_entities(

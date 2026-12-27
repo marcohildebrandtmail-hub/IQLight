@@ -17,18 +17,16 @@ from homeassistant.components.light import (
     LightEntity,
     LightEntityFeature,
 )
-from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import Event, HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
-from homeassistant.helpers import entity_registry as er
-from homeassistant.helpers.entity_platform import AddEntitiesCallback
+from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.event import async_track_state_change_event
 from homeassistant.helpers.restore_state import RestoreEntity
 
-from .activity_log import current_action, describe_call, record_failure
+from .activity_log import current_action, describe_call, log_outcome, record_failure
 from .combined_lights import CombinedLight, cct_to_channels, channels_to_cct
 from .entity import IQLightEntity, async_sync_entities
-from .runtime import IQLightRuntime
+from .runtime import IQLightConfigEntry, IQLightRuntime
 
 _LOGGER = logging.getLogger(__name__)
 _UNAVAILABLE = ("unavailable", "unknown")
@@ -38,11 +36,14 @@ CHANNEL_ROUNDING = 2
 # says nothing about the colour to come back with.
 CHANNEL_SETTLE_SECONDS = 5.0
 
+# Everything is pushed and IQLight orders its commands itself.
+PARALLEL_UPDATES = 0
+
 
 async def async_setup_entry(
     hass: HomeAssistant,
-    entry: ConfigEntry,
-    async_add_entities: AddEntitiesCallback,
+    entry: IQLightConfigEntry,
+    async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     runtime: IQLightRuntime = entry.runtime_data
     async_sync_entities(
@@ -60,13 +61,15 @@ async def async_setup_entry(
 class IQLightCombinedLight(IQLightEntity, RestoreEntity, LightEntity):
     """Virtual CCT light exposing brightness + kelvin over a warm/cold channel pair."""
 
-    _attr_has_entity_name = False
     _attr_supported_color_modes = {ColorMode.COLOR_TEMP}
     _attr_color_mode = ColorMode.COLOR_TEMP
     _attr_supported_features = LightEntityFeature.TRANSITION
 
     def __init__(self, runtime: IQLightRuntime, light_id: str, name: str) -> None:
         super().__init__(runtime, f"cct_{light_id}", name)
+        # Like a light group it is a lamp of the house and no part of the IQLight device,
+        # which would also put "IQLight" in front of the name the user has chosen.
+        self._attr_device_info = None
         self._light_id = light_id
         self._last_brightness: int = 255
         self._last_kelvin: int = 3000
@@ -172,13 +175,8 @@ class IQLightCombinedLight(IQLightEntity, RestoreEntity, LightEntity):
         }
 
     def _sync_area(self) -> None:
-        cfg = self._cfg()
-        if cfg is None or not cfg.area_id or self.hass is None or not self.entity_id:
-            return
-        ent_reg = er.async_get(self.hass)
-        entry = ent_reg.async_get(self.entity_id)
-        if entry is not None and not entry.area_id:
-            ent_reg.async_update_entity(self.entity_id, area_id=cfg.area_id)
+        if (cfg := self._cfg()) is not None:
+            self.runtime.sync_combined_entity_area(cfg, self.entity_id, only_empty=True)
 
     def _bind_channel_listener(self) -> None:
         cfg = self._cfg()
@@ -272,12 +270,13 @@ class IQLightCombinedLight(IQLightEntity, RestoreEntity, LightEntity):
         self, cfg: CombinedLight, what: str, results: list[BaseException | None]
     ) -> list[Exception]:
         """Log every channel that did not follow and return the errors."""
+        name = f"Kombi-Leuchte {cfg.name} ({what})"
         failed: list[Exception] = []
         for eid, res in zip((cfg.warm_entity_id, cfg.cold_entity_id), results, strict=True):
             if isinstance(res, Exception):
                 failed.append(res)
                 record_failure(eid, str(res))
-                _LOGGER.warning("IQLight Kombi-Leuchte %s (%s) %s: %s", cfg.name, eid, what, res)
+            log_outcome(self.hass, [eid], name, res if isinstance(res, Exception) else None)
         return failed
 
     async def _set_channel(

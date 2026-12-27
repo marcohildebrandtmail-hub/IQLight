@@ -1,4 +1,4 @@
-/* IQLight 0.44.2 · rooms tab and per-mode room rules · zero dependencies */
+/* IQLight 0.45.0 · rooms tab and per-mode room rules · zero dependencies */
 import {
   LIGHT_KIND_META,
   brightnessToPercent,
@@ -13,7 +13,7 @@ import {
   openDraft,
   percentToBrightness,
   roomKindMeta,
-} from "./iqlight-utils.js?v=0.44.2";
+} from "./iqlight-utils.js?v=0.45.0";
 import {
   bindLampMatch,
   dropLampMatch,
@@ -21,8 +21,8 @@ import {
   renderLampLevel,
   renderLampMatch,
   saveLampMatch,
-} from "./iqlight-match.js?v=0.44.2";
-import { bindCardDrag } from "./iqlight-sort.js?v=0.44.2";
+} from "./iqlight-match.js?v=0.45.0";
+import { bindCardDrag } from "./iqlight-sort.js?v=0.45.0";
 import {
   EMPTY_BASE_LIGHT,
   activeBaseLight,
@@ -36,7 +36,7 @@ import {
   renderBaseStatus,
   renderGlobalBaseLight,
   usesGlobalBase,
-} from "./iqlight-base.js?v=0.44.2";
+} from "./iqlight-base.js?v=0.45.0";
 
 export const SWITCH_ACTIONS = [
   ["ignore", "Nichts tun (Schalter gesperrt)"],
@@ -3371,7 +3371,6 @@ export function renderSingleRoomModeBody(profile, room, cat, openSubPanels = nul
   );
   let switchBadgeLabel = switchActionShort(b.switch_action);
   let switchBadgeCls = b.switch_action === "ignore" ? "badge-lock" : "badge-info";
-  let showCustomSwitchBadge = false;
   if (switches.length === 1 && activeSwitchOvs.length === 1) {
     const singleOv = rs.switch_overrides?.[switches[0]];
     if (singleOv?.enabled === false) {
@@ -3382,7 +3381,6 @@ export function renderSingleRoomModeBody(profile, room, cat, openSubPanels = nul
       switchBadgeLabel = switchActionShort(effSwAction);
       switchBadgeCls = effSwAction === "ignore" ? "badge-lock" : "badge-info";
     }
-    showCustomSwitchBadge = false;
   }
 
   const renderSwitchOverrideRow = (eid, { showReset = false } = {}) => {
@@ -3805,7 +3803,6 @@ export function renderSingleRoomModeBody(profile, room, cat, openSubPanels = nul
               <ha-icon icon="mdi:light-switch" style="--mdc-icon-size:17px;"></ha-icon>
               Lichtschalter / Taster
               ${multiIndividual && activeSwitchOvs.length === switches.length ? "" : `<span class="badge ${switchBadgeCls}">${escapeHtml(switchBadgeLabel)}</span>`}
-              ${showCustomSwitchBadge ? `<span class="badge badge-info">eigene Regel</span>` : ""}
               ${!gSwitch && switches.length > 1 && activeSwitchOvs.length > 0 ? `<span class="badge badge-info">${activeSwitchOvs.length} Tasten individuell</span>` : ""}
               <span style="margin-left:auto;">${renderSegToggle(room.id, "use_global_switch", gSwitch)}</span>
             </div>

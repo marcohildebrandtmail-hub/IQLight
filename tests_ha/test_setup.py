@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+from unittest.mock import patch
+
+import pytest
+from homeassistant.components import frontend
 from homeassistant.config_entries import SOURCE_USER, ConfigEntryState
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
@@ -40,3 +44,39 @@ async def test_motion_switches_the_light_of_a_room(
     hass.states.async_set("binary_sensor.motion", "on")
     await hass.async_block_till_done()
     assert hass.states.get("light.a").state == "on"
+
+
+@pytest.mark.parametrize(
+    ("error", "state"),
+    [
+        (OSError("disk"), ConfigEntryState.SETUP_RETRY),
+        (ValueError("damaged"), ConfigEntryState.SETUP_ERROR),
+    ],
+)
+async def test_storage_problems(
+    hass: HomeAssistant, add_iqlight, error: Exception, state: ConfigEntryState
+) -> None:
+    with patch("custom_components.iqlight.store.IQLightStore.async_load", side_effect=error):
+        entry = await add_iqlight()
+    assert entry.state is state
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    assert entry.state is ConfigEntryState.LOADED
+
+
+async def test_failed_setup_leaves_nothing_behind(hass: HomeAssistant, add_iqlight) -> None:
+    with patch.object(
+        hass.config_entries, "async_forward_entry_setups", side_effect=RuntimeError
+    ):
+        entry = await add_iqlight()
+    assert entry.state is ConfigEntryState.SETUP_ERROR
+    assert "iqlight" not in hass.data[frontend.DATA_PANELS]
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    assert entry.state is ConfigEntryState.LOADED
+    assert "iqlight" in hass.data[frontend.DATA_PANELS]
+
+
+async def test_a_foreign_page_is_not_replaced(hass: HomeAssistant, add_iqlight) -> None:
+    frontend.async_register_built_in_panel(hass, "iframe", frontend_url_path="iqlight")
+    entry = await add_iqlight()
+    assert entry.state is ConfigEntryState.SETUP_ERROR
+    assert hass.data[frontend.DATA_PANELS]["iqlight"].component_name == "iframe"
