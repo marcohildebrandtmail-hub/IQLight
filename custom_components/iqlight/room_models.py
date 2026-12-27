@@ -1150,7 +1150,9 @@ class ModeRoomSettings:
         base = self.base_light
         base.lights = _replace_ids(base.lights, old, new) or base.lights
         for lamp in [t for t in base.own if t in old]:
-            base.own[new] = base.own.pop(lamp)
+            value = base.own.pop(lamp)
+            if new is not None:
+                base.own[new] = value
 
     def to_dict(self) -> dict[str, Any]:
         return {

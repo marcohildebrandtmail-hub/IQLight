@@ -1,0 +1,6 @@
+# Python 3.14, the version most people run
+-c https://raw.githubusercontent.com/home-assistant/core/2026.12.3/homeassistant/package_constraints.txt
+pytest-homeassistant[bluetooth]==2026.12.3
+home-assistant-frontend
+home-assistant-intents
+hassil

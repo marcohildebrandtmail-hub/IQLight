@@ -1,6 +1,6 @@
 name: Release IQLight
 # Creates a GitHub release automatically whenever the version in
-# manifest.json changes on main, so HACS offers the update in Home Assistant.
+# manifest.json changes on main and all tests pass, so Home Assistant offers the update.
 on:
   push:
     branches: [main]
@@ -9,10 +9,17 @@ on:
       - .github/workflows/release.yml
   workflow_dispatch:
 permissions:
-  contents: write
+  contents: read
 jobs:
+  validate:
+    uses: ./.github/workflows/validate.yml
+    with:
+      skip_hacs: true
   release:
+    needs: validate
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
       - name: Read version

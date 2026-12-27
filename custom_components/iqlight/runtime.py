@@ -46,6 +46,7 @@ from .daylight import (
 from .delivery import PROFILE_SCOPE, AsyncStateCallback, SmartDelivery, is_available
 from .device_triggers import parse_device_trigger
 from .engine import sync_external_blockers
+from .entity_refs import replace_entity_id
 from .models import (
     Configuration,
     ExecutionResult,
@@ -287,6 +288,7 @@ class IQLightRuntime:
 
     async def start(self) -> None:
         await self.store.async_load()
+        await self._register_combined_lights()
         await self.log.async_load()
         self.rooms.base.load(await self._base_store.async_load())
         self._start_target_check()
@@ -1370,6 +1372,42 @@ class IQLightRuntime:
         )
 
     # --------------------------------------------------------- combined lights
+    def _register_combined_light(self, cl: CombinedLight) -> str:
+        """Reserve the light in the entity registry and return its real entity_id.
+
+        Rooms refer to the light before its entity exists. Home Assistant alone decides
+        which ID it gets, so ask for it instead of guessing.
+        """
+        return (
+            er.async_get(self.hass)
+            .async_get_or_create(
+                "light",
+                DOMAIN,
+                f"{DOMAIN}_cct_{cl.id}",
+                config_entry=self.entry,
+                suggested_object_id=f"iqlight_{cl.id}",
+                original_name=cl.name,
+            )
+            .entity_id
+        )
+
+    async def _register_combined_lights(self) -> None:
+        """Reserve all lights and repair rooms that still name an ID that never existed.
+
+        Up to v0.43.0 rooms got `light.iqlight_<id>`, while Home Assistant since 2026.4
+        created `light.iqlight_iqlight_<id>`.
+        """
+        ent_reg = er.async_get(self.hass)
+        raw = before = self.config.to_dict()
+        for cl in self.config.ordered_combined_lights():
+            eid = self._register_combined_light(cl)
+            guessed = f"light.iqlight_{cl.id}"
+            if eid != guessed and ent_reg.async_get(guessed) is None:
+                raw = replace_entity_id(raw, guessed, eid)
+        if raw != before:
+            _LOGGER.info("IQLight hat falsche IDs von Kombi-Leuchten in Räumen berichtigt")
+            await self.store.async_save(config=Configuration.from_dict(raw))
+
     def combined_light_entity_id(self, light_id: str) -> str:
         """Return the HA entity_id for a configured combined CCT light."""
         ent_reg = er.async_get(self.hass)
@@ -1447,7 +1485,7 @@ class IQLightRuntime:
         """Create or update a combined CCT light and optionally update matching rooms."""
         cl = self._prepare_combined_light(raw_light)
         self.config.combined_lights[cl.id] = cl
-        eid = self.combined_light_entity_id(cl.id)
+        eid = self._register_combined_light(cl)
         rooms_updated = self._sync_combined_in_rooms(cl, eid) if replace_in_rooms else []
         await self.store.async_save(config=self.config)
         self._sync_combined_entity_area(cl, eid)
@@ -1473,7 +1511,7 @@ class IQLightRuntime:
             self.config.combined_lights[cl.id] = cl
             used.add(cl.warm_entity_id)
             used.add(cl.cold_entity_id)
-            eid = self.combined_light_entity_id(cl.id)
+            eid = self._register_combined_light(cl)
             if replace_in_rooms:
                 for rid in self._sync_combined_in_rooms(cl, eid):
                     if rid not in rooms_updated:
