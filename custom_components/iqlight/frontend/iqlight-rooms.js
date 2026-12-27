@@ -1,4 +1,4 @@
-/* IQLight 0.45.2 · rooms tab and per-mode room rules · zero dependencies */
+/* IQLight 0.46.0 · rooms tab and per-mode room rules · zero dependencies */
 import {
   LIGHT_KIND_META,
   brightnessToPercent,
@@ -13,7 +13,7 @@ import {
   openDraft,
   percentToBrightness,
   roomKindMeta,
-} from "./iqlight-utils.js?v=0.45.2";
+} from "./iqlight-utils.js?v=0.46.0";
 import {
   bindLampMatch,
   dropLampMatch,
@@ -21,8 +21,8 @@ import {
   renderLampLevel,
   renderLampMatch,
   saveLampMatch,
-} from "./iqlight-match.js?v=0.45.2";
-import { bindCardDrag } from "./iqlight-sort.js?v=0.45.2";
+} from "./iqlight-match.js?v=0.46.0";
+import { bindCardDrag } from "./iqlight-sort.js?v=0.46.0";
 import {
   EMPTY_BASE_LIGHT,
   activeBaseLight,
@@ -35,8 +35,9 @@ import {
   renderBaseLight,
   renderBaseStatus,
   renderGlobalBaseLight,
+  renderMotionLamps,
   usesGlobalBase,
-} from "./iqlight-base.js?v=0.45.2";
+} from "./iqlight-base.js?v=0.46.0";
 
 export const SWITCH_ACTIONS = [
   ["ignore", "Nichts tun (Schalter gesperrt)"],
@@ -684,6 +685,7 @@ export function emptyRoomSettings(defaults) {
     motion_time_from: null,
     motion_time_to: null,
     sensor_overrides: {},
+    motion_light_overrides: {},
     switch_overrides: {},
     window_overrides: {},
     daylight_scale: 100,
@@ -966,10 +968,11 @@ function roomCardSelector(roomId) {
   return roomId && /^[\w-]+$/.test(roomId) ? `[data-room-card="${roomId}"]` : "#rooms-list";
 }
 
+// Rules of single devices per category, they only exist under "Eigene".
 const OVERRIDE_KEYS = {
-  use_global_motion: "sensor_overrides",
-  use_global_switch: "switch_overrides",
-  use_global_window: "window_overrides",
+  use_global_motion: ["sensor_overrides", "motion_light_overrides"],
+  use_global_switch: ["switch_overrides"],
+  use_global_window: ["window_overrides"],
 };
 
 /** Number of device rules of one kind that actually change something. */
@@ -2794,13 +2797,14 @@ export function bindRoomsTab(panel) {
 
 /* ------------------------------------------------- mode editor: room rules */
 
-/** Under "Global" every device follows the global rule: list them, point to "Eigene". */
-function globalDeviceHint(label, devices, cat) {
+/** Under "Global" every device follows the global rule: list them, point to "Eigene".
+ *  `what` can be set one by one there, also if there is only one of `devices`. */
+function globalDeviceHint(label, devices, cat, what = "") {
   if (!devices.length) return "";
   const names = devices.map((eid) => `<b>${escapeHtml(nameOf(cat, eid))}</b>`).join(", ");
   const more =
-    devices.length > 1
-      ? `<div class="item-meta" style="margin-top:2px;">Alle folgen der globalen Vorgabe. Einzeln abweichend einstellen: „Eigene“ wählen.</div>`
+    devices.length > 1 || what
+      ? `<div class="item-meta" style="margin-top:2px;">Alle folgen der globalen Vorgabe. ${what ? `${what} einzeln` : "Einzeln"} abweichend einstellen: „Eigene“ wählen.</div>`
       : "";
   return `<div class="item-meta" style="margin-top:8px;">${escapeHtml(label)}: ${names}</div>${more}`;
 }
@@ -3340,7 +3344,7 @@ export function renderSingleRoomModeBody(profile, room, cat, openSubPanels = nul
 
   let motionOverridesHtml = "";
   if (gMotion) {
-    motionOverridesHtml = globalDeviceHint("Bewegungsmelder", motionSensors, cat);
+    motionOverridesHtml = globalDeviceHint("Bewegungsmelder", motionSensors, cat, relay ? "" : "Lampen und Melder");
   } else if (motionSensors.length === 1) {
     const eid = motionSensors[0];
     if (activeMotionOvs.length === 0) {
@@ -3728,6 +3732,14 @@ export function renderSingleRoomModeBody(profile, room, cat, openSubPanels = nul
                     !isSubPanelOpen(openSubPanels, `mscene:${room.id}`, false)
                       ? `<button type="button" class="btn btn-sm" style="margin-top:6px;" data-subpanel="mscene:${escapeHtml(room.id)}" data-default-open="0"><ha-icon icon="mdi:palette-outline"></ha-icon> Erweitert: Szene statt Licht an</button>`
                       : ""
+                  }
+                  ${
+                    gMotion || relay
+                      ? ""
+                      : renderMotionLamps(room, rs, cat, openSubPanels, {
+                          scene: baseMotion ? baseMotion.mode === "scene" : !b.motion_daylight && Boolean(rs.motion_scene),
+                          daylight: b.motion_daylight,
+                        })
                   }
                   ${renderMotionTimeWindow(room, rs, defaults, gMotion)}
                   ${motionOverridesHtml}`
@@ -4450,7 +4462,7 @@ function bindSingleRoomModeEvents(panel, p, { onDirty = null, root = null } = {}
     el.addEventListener("click", () => {
       const [rid, field, val] = el.dataset.mrcat.split("|");
       const rs = settingsFor(rid);
-      const key = OVERRIDE_KEYS[field];
+      const keys = OVERRIDE_KEYS[field] || [];
       const useGlobal = val === "1";
       ensureOwnFlags(rs);
       if (field === "use_global_base_light") {
@@ -4470,7 +4482,7 @@ function bindSingleRoomModeEvents(panel, p, { onDirty = null, root = null } = {}
         // Park the own values (incl. device rules) so "Eigene" can bring them back later.
         const parked = { behavior: {} };
         for (const k of CATEGORY_FIELDS[field] || []) parked.behavior[k] = rs.behavior[k];
-        if (key) {
+        for (const key of keys) {
           parked[key] = rs[key] || {};
           rs[key] = {};
         }
@@ -4485,7 +4497,9 @@ function bindSingleRoomModeEvents(panel, p, { onDirty = null, root = null } = {}
           rs.behavior[k] =
             parked?.behavior && k in parked.behavior ? parked.behavior[k] : p.room_defaults[k];
         }
-        if (key && parked?.[key]) rs[key] = { ...parked[key], ...(rs[key] || {}) };
+        for (const key of keys) {
+          if (parked?.[key]) rs[key] = { ...parked[key], ...(rs[key] || {}) };
+        }
         if (field === "use_global_activate") {
           rs.on_activate = parked?.on_activate || p.room_defaults.activate_action;
         }

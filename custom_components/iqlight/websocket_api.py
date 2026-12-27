@@ -613,7 +613,7 @@ def ws_shorten_off(
         vol.Required("room_id"): str,
         vol.Required("settings"): dict,
         vol.Optional("transition", default=1.0): vol.Coerce(float),
-        # Test the Grundlicht or its motion light instead of the light at mode start.
+        # Test the Grundlicht or the light on motion instead of the light at mode start.
         vol.Optional("base_part"): vol.In(("light", "motion")),
     }
 )

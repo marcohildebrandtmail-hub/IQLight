@@ -6,6 +6,16 @@ Lokale Home-Assistant-Integration für **Licht nach Bewegung, Tageszeit und Modu
 
 [Installation](#installation) · [Einrichtung](#einrichtung) · [Aktionen](#aktionen-für-automatisierungen) · [Entitäten](#home-assistant-entitäten) · [Hilfe bei Problemen](#hilfe-bei-problemen) · [Grenzen](#bekannte-grenzen) · [Entfernen](#iqlight-entfernen)
 
+## Lampen bei Bewegung einzeln einstellen (v0.46.0)
+
+Beim Grundlicht ging es schon, jetzt geht es auch bei Bewegung: Jede dimmbare Lampe kann eine **eigene Helligkeit und Lichtfarbe** bekommen. Du findest es je Modus unter **Räume → Modus-Regeln → Bewegungsmelder → „Eigene“ → Einzelne Lampen abweichend einstellen**.
+
+- Hake eine Lampe an und stelle Helligkeit und Lichtfarbe ein. Alle anderen bekommen weiter das normale Licht bei Bewegung.
+- Mit der Lichtfarbe **„Wie die anderen Lampen“** ändert sich nur die Helligkeit. Folgt der Raum dem Tagesverlauf, wandert der Weißton weiter mit.
+- Im Tagesverlauf hat eine abweichende Lampe zu jeder Tageszeit dieselbe Helligkeit. Feste Werte und Szenen einer einzelnen Tagesphase gehen vor.
+- **Licht bei Bewegung testen** zeigt das Ergebnis sofort, auch vor dem Speichern.
+- Schaltet der Raum bei Bewegung eine Szene, bestimmt sie weiter alle ihre Lampen. Relais gehen nur an oder aus.
+
 ## Modus „Geburtstag“ (v0.45.2)
 
 - **Der mitgelieferte Partymodus heißt bei neuen Installationen nur noch „Geburtstag“.** Deine vorhandenen Modi behalten Namen und Einstellungen.
@@ -378,7 +388,7 @@ Im Tab **Räume** bekommt jeder Raum einen eigenen farbig markierten Kasten mit:
 ### Pro Modus und Raum einstellbar
 
 - **Beim Aktivieren des Modus:** global für alle Räume oder je Raum eigen: nichts ändern, Licht aus, Licht an (Helligkeit, Weißton oder Farbe), je Raum zusätzlich Szene aktivieren oder eine feste Lichtstimmung (Helligkeit, RGB-Farbe, Kelvin + W/N/K-Schnelltasten, Effekte, WLED-Presets & Szenen – mit **Live-Test** und 1-Klick-Übernahme des aktuellen Raumlichts)
-- **Bewegungsmeldern:** an/aus, Szene bei Bewegung, Aktion bei **keiner** Bewegung (aus, Szene B, Modus-Licht wiederherstellen oder an lassen) nach X Minuten, **nur bei Dunkelheit** (`sun.sun`), **Zeitfenster** (auch über Mitternacht), nur unter X Lux – und **jeder einzelne Melder** abschaltbar oder mit eigener Szene, Aus-Aktion/-Szene, Nachlaufzeit, Lux-Grenze und Dunkelheitsregel
+- **Bewegungsmeldern:** an/aus, Szene bei Bewegung oder **eigene Helligkeit und Lichtfarbe je Lampe**, Aktion bei **keiner** Bewegung (aus, Szene B, Modus-Licht wiederherstellen oder an lassen) nach X Minuten, **nur bei Dunkelheit** (`sun.sun`), **Zeitfenster** (auch über Mitternacht), nur unter X Lux – und **jeder einzelne Melder** abschaltbar oder mit eigener Szene, Aus-Aktion/-Szene, Nachlaufzeit, Lux-Grenze und Dunkelheitsregel
 - **Lichtschalter:** nichts tun (gesperrt), an/aus, hell (nochmal = aus), aus, Szene (nochmal = aus) oder Modus-Licht wiederherstellen; nach „Licht an“ Bewegungsmelder X Minuten pausieren, nach „Licht aus“ sperren, bis X Minuten niemand gesehen wurde – **jeder Schalter einzeln** sperr- und konfigurierbar (mit eigenem Debounce pro Taste und korrekter Filterung von Release-/Repeat-Events)
 - **Fenster / Türen offen:** keine Auswirkung, Bewegungsmelder ignorieren, Licht aus, **Licht aus & Bewegung sperren** oder Licht an (solange offen oder für eine feste Zeit) – auch **jedes Fenster einzeln** einstellbar
 - Jeder Modus hat **Standardregeln für alle Räume**, einzelne Räume können **eigene Regeln** bekommen; bestehende Modi lassen sich mit **„Duplizieren“** schnell als Vorlage nutzen

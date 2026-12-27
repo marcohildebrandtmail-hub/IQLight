@@ -692,7 +692,9 @@ class RoomEngine:
         grouped: bool = True,
         targets: list[str] | None = None,
         append: bool = False,
+        own: dict[str, LightChoice] | None = None,
     ) -> tuple[int, list[str]]:
+        """Switch the lamps of `room` (or just `targets`) all alike; `own`: except these."""
         scope = self._scope(room) if append else self._prepare_delivery(room, grouped=grouped)
         targets = room.lights if targets is None else targets
         lights = list(dict.fromkeys(
@@ -729,7 +731,10 @@ class RoomEngine:
         applied += sw_applied
         errors.extend(sw_errors)
 
-        online_lights: dict[tuple[int | None, int | None], list[str]] = {}
+        looks = {self._light_entity(target): look for target, look in (own or {}).items()}
+        online_lights: dict[
+            tuple[int | None, int | None, tuple[int, ...] | None], list[str]
+        ] = {}
         onoff_lights: list[str] = []
         online_switches: list[str] = []
         offline_items: list[ProfileItem] = []
@@ -745,15 +750,27 @@ class RoomEngine:
             modes = (getattr(st, "attributes", None) or {}).get("supported_color_modes")
             onoff = bool(modes) and set(modes) == {"onoff"}
             pct = 100 if brightness_pct is None and eid in dimmed else brightness_pct
-            target_pct = None if onoff else pct
             target_kelvin = kelvin if not modes or "color_temp" in modes else None
-            if not kelvin and dimmed.get(eid) and self.supports_kelvin(eid):
+            rgb = None
+            if (look := looks.get(eid)) is not None and not onoff:
+                pct, rgb = look.brightness_pct, look.rgb
+                if look.kelvin and self.supports_kelvin(eid):
+                    target_kelvin = look.kelvin
+                elif rgb:
+                    target_kelvin = None
+            target_pct = None if onoff else pct
+            if (
+                not (kelvin or target_kelvin or rgb)
+                and dimmed.get(eid)
+                and self.supports_kelvin(eid)
+            ):
                 target_kelvin = self._white_now()
             item = ProfileItem(
                 entity_id=eid,
                 state="on",
                 brightness=None if onoff or pct is None else max(1, round(pct * 255 / 100)),
                 color_temp_kelvin=target_kelvin,
+                rgb_color=list(rgb) if rgb else None,
                 # Keep "ohne Fade" for lights delivered later.
                 transition=0.0 if transition == 0 else None,
             )
@@ -770,7 +787,8 @@ class RoomEngine:
             if onoff:
                 onoff_lights.append(eid)
             else:
-                online_lights.setdefault((target_pct, target_kelvin), []).append(eid)
+                values = (target_pct, target_kelvin, tuple(rgb) if rgb else None)
+                online_lights.setdefault(values, []).append(eid)
             if power_switched_on:
                 waiting, check = self.delivery.after_power_on(item, set(lights))
                 offline_items.extend(waiting)
@@ -794,13 +812,17 @@ class RoomEngine:
                 errors.append(err)
             else:
                 applied += len(onoff_lights)
-        for (target_pct, target_kelvin), entities in online_lights.items():
-            data: dict[str, Any] = {"entity_id": entities, **fade}
-            if target_kelvin is not None:
-                data["color_temp_kelvin"] = target_kelvin
-            if target_pct is not None:
-                data["brightness_pct"] = target_pct
-            err = await self._call("light", service, data)
+
+        async def _turn_on(values: tuple[Any, ...], entities: list[str]) -> str | None:
+            names = ("brightness_pct", "color_temp_kelvin", "rgb_color")
+            data = {k: v for k, v in zip(names, values, strict=True) if v is not None}
+            return await self._call("light", service, {"entity_id": entities, **fade, **data})
+
+        # Together, so that lamps with different values come on at the same moment.
+        outcomes = await asyncio.gather(
+            *(_turn_on(values, entities) for values, entities in online_lights.items())
+        )
+        for err, entities in zip(outcomes, online_lights.values(), strict=True):
             if err:
                 errors.append(err)
             else:
@@ -923,15 +945,15 @@ class RoomEngine:
         unrestricted: bool,
         with_relays: bool = False,
         targets: list[str] | None = None,
-    ) -> bool:
-        """Apply one scene across eligible groups only if it cannot escape the selection."""
+    ) -> ExecutionResult | None:
+        """Apply one scene across eligible groups, None if it would escape the selection."""
         lights = targets if targets is not None else [eid for g in groups for eid in g.lights]
         scope = room.id
         if unrestricted:
             self._cancel_room_delivery(room.id)
         else:
             if not self._scene_fits(lights, scene):
-                return False
+                return None
             for group in groups:
                 self._prepare_delivery(group, grouped=True)
             if len(groups) == 1:
@@ -942,7 +964,7 @@ class RoomEngine:
                 if self._is_relay(eid):
                     relays.append(eid)
         self._note(room, f"{source} → Szene {scene}")
-        await self.delivery.deliver_scene(
+        return await self.delivery.deliver_scene(
             scope,
             scene,
             watch_candidates=room.lights if unrestricted else lights,
@@ -950,7 +972,6 @@ class RoomEngine:
             cancel_existing=False,
             accompanying_relays=relays,
         )
-        return True
 
     async def _apply_mode_light(
         self,
@@ -1111,14 +1132,12 @@ class RoomEngine:
     async def async_preview_base(
         self, room: Room, settings: ModeRoomSettings, part: str
     ) -> ExecutionResult:
-        """Live-test the Grundlicht ("light") or its motion light ("motion")."""
+        """Live-test the Grundlicht ("light") or what motion gives ("motion")."""
         room = room.with_mode_targets(settings)
         base = settings.base_light
         with self._action("manual", room):
             if part == "motion":
-                return await self.apply_choice(
-                    room, list(room.lights), base.motion, "Vorschau Licht bei Bewegung"
-                )
+                return await self._preview_motion(room, settings)
             return await self.apply_choice(
                 room,
                 self.base.targets(room, base),
@@ -1126,6 +1145,24 @@ class RoomEngine:
                 "Vorschau Grundlicht",
                 own=base.own,
             )
+
+    async def _preview_motion(self, room: Room, settings: ModeRoomSettings) -> ExecutionResult:
+        # A light the mode itself sets would keep the motion light of the Grundlicht away.
+        settings = replace(settings, use_global_activate=False, on_activate="keep")
+        mode = replace(self._get_mode(), rooms={room.id: settings})
+        groups = self._motion_groups(room)
+        source = "Vorschau Licht bei Bewegung"
+        res = await self._normal_motion_light(
+            room, groups, mode, source, unrestricted=not room.has_targets
+        )
+        if res is None:
+            res = ExecutionResult(profile_id=f"room:{room.id}")
+            self._note(room, f"{source} → Licht an")
+            for group in groups:
+                applied, errors = await self._plain_motion_light(group, mode)
+                res.applied += applied
+                res.errors.extend(errors)
+        return res
 
     async def async_mode_activated(
         self, mode: LightProfile, transition: float = 1.0, *, apply_lights: bool = True
@@ -1369,6 +1406,7 @@ class RoomEngine:
 
             source = f"Zustand ({variant.name})"
             unrestricted = not room.has_targets
+            shown: ExecutionResult | bool | None
             if variant.light_mode == "scene" and variant.scene:
                 shown = await self._input_scene(
                     room, groups, variant.scene, source, unrestricted=unrestricted
@@ -1383,7 +1421,7 @@ class RoomEngine:
             if not shown:
                 self._note(room, f"{source} → Licht an")
                 for group in groups:
-                    await self._lights(group, on=True)
+                    await self._plain_motion_light(group, mode)
             for group in groups:
                 self._schedule_motion_off(group, mode)
         self._on_change()
@@ -1418,6 +1456,10 @@ class RoomEngine:
                     room, groups, mode, source, unrestricted=unrestricted
                 ):
                     self._note(room, f"{source} → Normalbetrieb")
+                    own = mode.room_settings(room.id).motion_light_overrides
+                    for group in groups:
+                        if targets := [t for t in group.lights if t in own]:
+                            await self._plain_motion_light(group, mode, targets)
                 for group in groups:
                     self._follow_motion_rule(group, mode, variant_applied=False)
                     if self._behavior(mode, raw_room).motion_enabled:
@@ -1480,30 +1522,44 @@ class RoomEngine:
         *,
         unrestricted: bool,
         scene: str | None = None,
-    ) -> bool:
-        """The light the rules give for motion. False if they only say "Licht an".
+    ) -> ExecutionResult | None:
+        """The light the rules give for motion. None if they only say "Licht an".
 
         `scene`: the own scene of a sensor, it replaces the one of the room.
         """
         settings = mode.room_settings(room.id)
-        if settings.motion_light is not None:
-            if not scene or not await self._input_scene(
-                room, groups, scene, source, unrestricted=unrestricted
-            ):
-                await self.apply_choice(
-                    room, [t for g in groups for t in g.lights], settings.motion_light, source
+        own = settings.motion_light_overrides
+        if (light := settings.motion_light) is not None:
+            if scene and (
+                res := await self._input_scene(
+                    room, groups, scene, source, unrestricted=unrestricted
                 )
-            return True
+            ):
+                return res
+            return await self.apply_choice(
+                room,
+                [t for g in groups for t in g.lights],
+                light,
+                source,
+                own={lamp: look.coloured_like(light) for lamp, look in own.items()},
+            )
         phase = self.daylight_phase(room, mode)
         if phase is not None:
-            await self._apply_daylight(
-                room, groups, phase, settings, unrestricted=unrestricted, source=source
+            return await self._apply_daylight(
+                room, groups, phase, settings, unrestricted=unrestricted, source=source, own=own
             )
-            return True
-        scene = scene or settings.motion_scene
-        return bool(scene) and await self._input_scene(
-            room, groups, scene, source, unrestricted=unrestricted
-        )
+        if scene := scene or settings.motion_scene:
+            return await self._input_scene(
+                room, groups, scene, source, unrestricted=unrestricted
+            )
+        return None
+
+    async def _plain_motion_light(
+        self, group: Room, mode: LightProfile, targets: list[str] | None = None
+    ) -> tuple[int, list[str]]:
+        """"Licht an": as the lamps were the last time, except those with their own look."""
+        own = mode.room_settings(group.id).motion_light_overrides
+        return await self._lights(group, on=True, targets=targets, own=own)
 
     async def async_motion_detected(
         self, room: Room, sensor: str, *, door_scene: str | None = None, door: bool = False
@@ -1590,7 +1646,7 @@ class RoomEngine:
             if items:
                 await self._restore_items(group, items)
             else:
-                await self._lights(group, on=True)
+                await self._plain_motion_light(group, mode)
 
     def _uniform_items(
         self,
@@ -2109,7 +2165,10 @@ class RoomEngine:
         if moment is None:
             return await self._lights(room, on=True, grouped=False)
         # Same values motion would give now, but no scene and nothing stays off.
-        items = self.daylight_items(room.lights, moment, mode.room_settings(room.id))
+        settings = mode.room_settings(room.id)
+        items = self.daylight_items(
+            room.lights, moment, settings, own=settings.motion_light_overrides
+        )
         res = await self.delivery.deliver_items(
             self._prepare_delivery(room, grouped=False),
             [replace(i, state="on") if i.state == "off" else i for i in items],
@@ -2840,11 +2899,14 @@ class RoomEngine:
         exclude: set[str] | None = None,
         allow_selects: bool = True,
         values_only: bool = False,
+        own: dict[str, LightChoice] | None = None,
     ) -> list[ProfileItem]:
         """Light commands for this moment: fixed per-light values win, else brightness/kelvin.
 
-        `values_only` (curve follow-up) leaves lights with fixed values alone.
+        `values_only` (curve follow-up) leaves lights with fixed values alone. `own`: lamps
+        with their own look at any time of day; without a colour they take the white of now.
         """
+        own = own or {}
         room_phase = settings.daylight_phases.get(moment.phase.id)
         bri_pct, kelvin = moment_light_values(
             moment, settings.daylight_phases, settings.daylight_scale
@@ -2871,7 +2933,16 @@ class RoomEngine:
                 out.append(fixed.pop(eid))
                 continue
             domain = eid.split(".", 1)[0]
-            if domain == "light":
+            if domain == "light" and (look := own.get(target)) is not None:
+                follows = self.supports_kelvin(eid) and not (look.kelvin or look.rgb)
+                if follows or not values_only:
+                    look = look.coloured_like(LightChoice(kelvin=kelvin))
+                    out.extend(
+                        self._uniform_items(
+                            [target], look.brightness_pct, kelvin=look.kelvin, rgb=look.rgb
+                        )
+                    )
+            elif domain == "light":
                 out.append(
                     ProfileItem(
                         entity_id=eid,
@@ -2902,12 +2973,13 @@ class RoomEngine:
         transition: float = 1.0,
         values_only: bool = False,
         exclude: set[str] | None = None,
+        own: dict[str, LightChoice] | None = None,
     ) -> ExecutionResult:
         """Switch `groups` to the moment: optional phase scene, then every other light.
 
         `values_only` only nudges brightness/kelvin along the curve (no scene, no
         fixed per-light values): used between two phases. Lights in `exclude` stay
-        as they are.
+        as they are, those in `own` have their own look (motion only).
         """
         phase = moment.phase
         room_phase = settings.daylight_phases.get(phase.id)
@@ -2945,6 +3017,7 @@ class RoomEngine:
             exclude=covered,
             allow_selects=whole_room and not values_only,
             values_only=values_only,
+            own=own,
         )
         if items:
             res = await self.delivery.deliver_items(
@@ -3133,6 +3206,14 @@ class RoomEngine:
                     if (rs := self._control(g)).scene_items is not None
                     for eid in rs.scene_left
                 }
+                # The scene „Natürliches Licht“ is for all lamps alike, motion is not.
+                own = {
+                    target: look
+                    for g in groups
+                    if self._control(g).scene_items is None
+                    for target in g.lights
+                    if (look := settings.motion_light_overrides.get(target)) is not None
+                }
                 with self._action("daylight", room) as action:
                     if values_only:
                         action.note(
@@ -3149,6 +3230,7 @@ class RoomEngine:
                         transition=fade,
                         values_only=values_only,
                         exclude=left_alone,
+                        own=own,
                     )
 
     async def async_preview_daylight(
@@ -3157,7 +3239,13 @@ class RoomEngine:
         """Test a phase/moment in one room (whole room, independent of the active mode)."""
         with self._action("manual", room):
             return await self._apply_daylight(
-                room, [room], moment, settings, unrestricted=True, source="Test"
+                room,
+                [room],
+                moment,
+                settings,
+                unrestricted=True,
+                source="Test",
+                own=settings.motion_light_overrides,
             )
 
     # --------------------------------------------------------- Vorschalt-Schalter
