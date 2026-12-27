@@ -57,7 +57,7 @@ class FakeHass:
         ent_map = {eid: _Entry(area_id=aid) for eid, aid in (ent_areas or {}).items()}
         area_map = {aid: _Area(id=aid, name=aid.title()) for aid in set((ent_areas or {}).values())}
         self._ent_reg = types.SimpleNamespace(async_get=lambda k: ent_map.get(k))
-        self._dev_reg = types.SimpleNamespace(async_get=lambda k: None)
+        self._dev_reg = types.SimpleNamespace(async_get=lambda k: None, devices=[])
         self._area_reg = types.SimpleNamespace(async_list_areas=lambda: list(area_map.values()))
 
 

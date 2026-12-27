@@ -13,6 +13,7 @@ from homeassistant.const import EVENT_CALL_SERVICE, EVENT_STATE_CHANGED
 from homeassistant.core import CALLBACK_TYPE, Context, Event, HomeAssistant, callback
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.event import (
     async_track_state_change_event,
     async_track_time_change,
@@ -46,7 +47,7 @@ from .daylight import (
 from .delivery import PROFILE_SCOPE, AsyncStateCallback, SmartDelivery, is_available
 from .device_triggers import parse_device_trigger
 from .engine import sync_external_blockers
-from .entity_refs import replace_entity_id
+from .entity_refs import places_of, replace_entity_id
 from .merge import ConflictError, merge_edited
 from .models import (
     Configuration,
@@ -84,6 +85,7 @@ _FIELD_NAMES = {
     "phases": "Tagesphasen",
 }
 BASE_SAVE_DELAY = 1.0
+MISSING_ISSUE = "missing_entities"
 
 
 class IQLightRuntime:
@@ -145,6 +147,7 @@ class IQLightRuntime:
         self._device_trigger_task: asyncio.Task[None] | None = None
         self._device_trigger_gen = 0
         self._phase_unsub: CALLBACK_TYPE | None = None
+        self._registry_unsub: CALLBACK_TYPE | None = None
         self._last_phase_id: str | None = None
         self._max_elevation: tuple[Any, float] | None = None
         self._sun_times: tuple[Any, tuple[int | None, int | None]] | None = None
@@ -271,7 +274,7 @@ class IQLightRuntime:
             self._apply_enabled_state()
             if self.enabled:
                 await self.rooms.async_sync_automations(self.active_profile)
-        await self.store.async_save(config=self.config)
+        await self._save_config()
         self.publish()
         return self.enabled
 
@@ -292,7 +295,7 @@ class IQLightRuntime:
             # Lights already on are handed to motion control so they time out normally.
             self.rooms.adopt_leftover_light(room, self.active_profile)
             await self.rooms.async_sync_automations(self.active_profile, [room])
-        await self.store.async_save(config=self.config)
+        await self._save_config()
         self.publish()
         return self.room_switch_on(room_id)
 
@@ -318,10 +321,78 @@ class IQLightRuntime:
         await self.log.async_load()
         self.rooms.base.load(await self._base_store.async_load())
         self._start_target_check()
+        self._registry_unsub = self.hass.bus.async_listen(
+            er.EVENT_ENTITY_REGISTRY_UPDATED, self._on_registry_updated
+        )
         self._refresh_auto_reset_listener()
         self._refresh_room_listener()
         self._last_phase_id = (phase := self.current_phase()) and phase.id
         self._phase_unsub = async_track_time_change(self.hass, self._on_minute, second=5)
+
+    async def _save_config(self) -> None:
+        await self.store.async_save(config=self.config)
+        self._report_missing()
+
+    # ------------------------------------------- renamed and deleted entities
+    @callback
+    def _on_registry_updated(self, event: Event) -> None:
+        data = event.data
+        if data["action"] == "update":
+            if old := data.get("old_entity_id"):
+                self.create_task(self._rename_entity(old, data["entity_id"]))
+        elif data["action"] == "remove":
+            self._report_missing(data["entity_id"])
+        else:
+            self._report_missing()
+
+    async def _rename_entity(self, old: str, new: str) -> None:
+        """An entity got a new ID in Home Assistant: use it in all rooms and modes."""
+        raw = self.config.to_dict()
+        renamed = replace_entity_id(raw, old, new)
+        if renamed == raw:
+            return
+        undo = self.store.last_undo
+        if undo is not None:
+            undo = UndoSnapshot.from_dict(replace_entity_id(undo.to_dict(), old, new))
+        await self.store.async_save(
+            config=Configuration.from_dict(renamed), last_undo=undo, update_undo=True
+        )
+        _LOGGER.info("IQLight verwendet jetzt %s statt %s", new, old)
+        self._refresh_auto_reset_listener()
+        self._refresh_room_listener()
+        self.publish()
+
+    @callback
+    def _report_missing(self, removed: str | None = None) -> None:
+        """Keep the notice about deleted entities that rooms or modes still use."""
+        issue = ir.async_get(self.hass).async_get_issue(DOMAIN, MISSING_ISSUE)
+        missing = {*issue.data["entities"]} if issue is not None and issue.data else set()
+        if removed is not None:
+            missing.add(removed)
+        if not missing:
+            return
+        registry = er.async_get(self.hass)
+        places = {
+            eid: found
+            for eid in sorted(missing)
+            if registry.async_get(eid) is None and (found := places_of(self.config, eid))
+        }
+        if not places:
+            ir.async_delete_issue(self.hass, DOMAIN, MISSING_ISSUE)
+            return
+        ir.async_create_issue(
+            self.hass,
+            DOMAIN,
+            MISSING_ISSUE,
+            data={"entities": list(places)},
+            is_fixable=False,
+            is_persistent=True,
+            severity=ir.IssueSeverity.WARNING,
+            translation_key=MISSING_ISSUE,
+            translation_placeholders={
+                "entities": "\n".join(f"- `{e}`: {', '.join(p)}" for e, p in places.items())
+            },
+        )
 
     # ------------------------------------------------------------- Tagesverlauf
     def _sun_minutes(self, day: Any) -> tuple[int | None, int | None]:
@@ -454,7 +525,7 @@ class IQLightRuntime:
                 "Der Tagesplan", raw_plan, base, self.config.daylight.to_dict(), overwrite
             )
         )
-        await self.store.async_save(config=self.config)
+        await self._save_config()
         self._last_phase_id = None
         self._on_minute(None)
         self.publish()
@@ -504,6 +575,9 @@ class IQLightRuntime:
         if self._phase_unsub is not None:
             self._phase_unsub()
             self._phase_unsub = None
+        if self._registry_unsub is not None:
+            self._registry_unsub()
+            self._registry_unsub = None
         self.delivery.stop()
         self.rooms.stop()
         self._stop_target_check()
@@ -1133,7 +1207,7 @@ class IQLightRuntime:
             self.config.profiles[created.id] = created
             saved = created
 
-        await self.store.async_save(config=self.config)
+        await self._save_config()
         self.publish()
         return saved
 
@@ -1205,7 +1279,7 @@ class IQLightRuntime:
         raw_profile = {**raw_profile, "updated_at": time.time()}
         profile = LightProfile.from_dict(raw_profile)
         self.config.profiles[profile.id] = profile
-        await self.store.async_save(config=self.config)
+        await self._save_config()
         self._refresh_auto_reset_listener()
         if profile.id == self.active_profile_id:
             self.rooms.rules_changed()
@@ -1236,7 +1310,7 @@ class IQLightRuntime:
         }
         created = LightProfile.from_dict(data)
         self.config.profiles[created.id] = created
-        await self.store.async_save(config=self.config)
+        await self._save_config()
         self.publish()
         return created
 
@@ -1263,7 +1337,7 @@ class IQLightRuntime:
         ]
         for prof in updated:
             self.config.profiles[prof.id] = prof
-        await self.store.async_save(config=self.config)
+        await self._save_config()
         if self.active_profile_id in targets:
             self.rooms.rules_changed()
             self._refresh_room_listener()
@@ -1288,6 +1362,7 @@ class IQLightRuntime:
             else self.active_profile_id
         )
         await self.store.async_save(config=self.config, active_profile_id=new_active)
+        self._report_missing()
         self._refresh_auto_reset_listener()
         self._refresh_room_listener()
         self.publish()
@@ -1300,7 +1375,7 @@ class IQLightRuntime:
             **raw_settings,
         }
         self.config.settings = GlobalSettings.from_dict(merged)
-        await self.store.async_save(config=self.config)
+        await self._save_config()
         self._apply_enabled_state()
         self.publish()
         return self.config.settings
@@ -1365,7 +1440,7 @@ class IQLightRuntime:
                 # The running off timer was reset with the old light list: start it anew.
                 self.rooms.adopt_leftover_light(room, self.active_profile)
             await self.rooms.async_sync_automations(self.active_profile, [room])
-        await self.store.async_save(config=self.config)
+        await self._save_config()
         self._refresh_room_listener()
         self.publish()
         return room
@@ -1387,7 +1462,7 @@ class IQLightRuntime:
         try:
             for entry in ordered:
                 entry.sort_order = (new_ids.index(entry.id) + 1) * 10
-            await self.store.async_save(config=self.config)
+            await self._save_config()
         except Exception:
             for entry, order in old:
                 entry.sort_order = order
@@ -1406,18 +1481,9 @@ class IQLightRuntime:
         for room in self.config.rooms.values():
             for rule in room.power_rules.values():
                 rule.warm_rooms = [r for r in rule.warm_rooms if r != room_id]
-        await self.store.async_save(config=self.config)
+        await self._save_config()
         self._refresh_room_listener()
         self.publish()
-        ent_reg = er.async_get(self.hass)
-        for domain, key in (
-            ("sensor", "room"),
-            ("switch", "room_enabled"),
-            ("scene", "natural_light"),
-        ):
-            eid = ent_reg.async_get_entity_id(domain, DOMAIN, f"{DOMAIN}_{key}_{room_id}")
-            if eid:
-                ent_reg.async_remove(eid)
 
     async def pause_room(self, room_id: str, minutes: float) -> None:
         room = self.get_room(room_id)
@@ -1584,7 +1650,7 @@ class IQLightRuntime:
         self.config.combined_lights[cl.id] = cl
         eid = self._register_combined_light(cl)
         rooms_updated = self._sync_combined_in_rooms(cl, eid) if replace_in_rooms else []
-        await self.store.async_save(config=self.config)
+        await self._save_config()
         self._sync_combined_entity_area(cl, eid)
         self._refresh_room_listener()
         self.publish()
@@ -1615,7 +1681,7 @@ class IQLightRuntime:
                         rooms_updated.append(rid)
             created.append({**cl.to_dict(), "entity_id": eid})
         if created:
-            await self.store.async_save(config=self.config)
+            await self._save_config()
             for item in created:
                 cl = self.config.combined_lights[item["id"]]
                 self._sync_combined_entity_area(cl, item["entity_id"])
@@ -1624,7 +1690,7 @@ class IQLightRuntime:
         return created, rooms_updated
 
     async def delete_combined_light(self, light_id: str) -> None:
-        """Delete a combined CCT light, remove it from rooms and clean up entity registry."""
+        """Delete a combined CCT light, remove it from rooms. Its entity follows on its own."""
         if light_id not in self.config.combined_lights:
             raise ValueError(f"Kombi-Leuchte nicht gefunden: {light_id}")
         eid = self.combined_light_entity_id(light_id)
@@ -1634,13 +1700,9 @@ class IQLightRuntime:
                 self.rooms.reset_room(room.id)
                 room.replace_lights({eid})
                 self._replace_mode_target_lights(room.id, {eid})
-        await self.store.async_save(config=self.config)
+        await self._save_config()
         self._refresh_room_listener()
         self.publish()
-        ent_reg = er.async_get(self.hass)
-        if ent_reg is not None and hasattr(ent_reg, "async_remove"):
-            if ent_reg.async_get(eid) is not None:
-                ent_reg.async_remove(eid)
 
     # ------------------------------------------------------- light calibration
     def combined_light_for_entity(self, entity_id: str) -> CombinedLight | None:
@@ -1665,7 +1727,7 @@ class IQLightRuntime:
             self.config.light_calibrations.pop(eid, None)
         else:
             self.config.light_calibrations[eid] = cal
-        await self.store.async_save(config=self.config)
+        await self._save_config()
         self.publish()
         return cal.to_dict()
 

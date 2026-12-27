@@ -90,6 +90,7 @@ def install_ha_stubs() -> None:
     ar = types.ModuleType("homeassistant.helpers.area_registry")
     dr = types.ModuleType("homeassistant.helpers.device_registry")
     er = types.ModuleType("homeassistant.helpers.entity_registry")
+    ir = types.ModuleType("homeassistant.helpers.issue_registry")
 
     @dataclass
     class FakeState:
@@ -144,10 +145,14 @@ def install_ha_stubs() -> None:
     ar.async_get = lambda hass: hass._area_reg
     dr.DeviceRegistry = _FakeRegistry
     dr.async_get = lambda hass: hass._dev_reg
+    er.EVENT_ENTITY_REGISTRY_UPDATED = "entity_registry_updated"
     er.EntityRegistry = _FakeRegistry
     er.async_get = lambda hass: hass._ent_reg
 
+    ir.async_get = lambda hass: types.SimpleNamespace(async_get_issue=lambda domain, key: None)
+
     helpers.area_registry = ar
+    helpers.issue_registry = ir
     helpers.device_registry = dr
     helpers.entity_registry = er
     ha.core = core
@@ -160,6 +165,7 @@ def install_ha_stubs() -> None:
     sys.modules["homeassistant.helpers.device_registry"] = dr
     sys.modules["homeassistant.helpers.entity_registry"] = er
     sys.modules["homeassistant.exceptions"] = exceptions
+    sys.modules["homeassistant.helpers.issue_registry"] = ir
     sys.modules["homeassistant.config_entries"] = config_entries
     sys.modules["homeassistant.helpers.event"] = event
     sys.modules["homeassistant.helpers.storage"] = storage

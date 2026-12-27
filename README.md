@@ -4,6 +4,12 @@ Lokale Home-Assistant-Integration für **Lichtprofile, Live-Snapshots und Automa
 
 > **Wichtig:** IQLight greift nach der Installation **nicht** in bestehende Home-Assistant-Automatisierungen ein. Alles läuft vollständig lokal und opt-in.
 
+## IQLight geht bei Umbenennungen mit (v0.44.0)
+
+- **Benennst du eine Lampe, einen Melder oder eine Szene in Home Assistant um** (Entitäts-ID), übernimmt IQLight das sofort in allen Räumen, Modi und Kombi-Leuchten. Bisher blieb die alte ID stehen und die Lampe reagierte nicht mehr.
+- **Löschst du ein Gerät, das IQLight noch verwendet**, steht unter **Einstellungen → Reparaturen**, in welchem Raum oder Modus es noch eingetragen ist.
+- Benennst du einen Raum in IQLight um, heißen sein Sensor, sein Schalter und seine Szene in Home Assistant gleich mit um. Das gilt auch für die Sperr-Sensoren der Bereiche. Gelöschte Räume und Bereiche hinterlassen keine toten Einträge mehr.
+
 ## Schalten ist robuster (v0.43.3)
 
 - **Eine Lampe, die nicht antwortet, hält nicht mehr alles auf.** IQLight wartet höchstens 10 Sekunden auf sie und schaltet dann die übrigen. Der neue Modus gilt sofort und nicht erst nach der letzten Lampe.

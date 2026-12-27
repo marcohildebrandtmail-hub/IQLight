@@ -42,9 +42,7 @@ class TestRoomSorting(IsolatedAsyncioTestCase):
             room = room_models.Room.from_dict({"name": name})
             config.rooms[room.id] = room
         initial = [r.id for r in config.ordered_rooms()]
-        state = SimpleNamespace(
-            config=config, store=SimpleNamespace(async_save=AsyncMock()), publish=lambda: None
-        )
+        state = SimpleNamespace(config=config, _save_config=AsyncMock(), publish=lambda: None)
         await reorder_rooms(state, initial[::-1], initial)
         self.assertEqual([r.id for r in config.ordered_rooms()], initial[::-1])
         reloaded = models.Configuration.from_dict(config.to_dict())
@@ -53,7 +51,7 @@ class TestRoomSorting(IsolatedAsyncioTestCase):
             await reorder_rooms(state, initial, initial)
         with self.assertRaises(ValueError):
             await reorder_rooms(state, initial[:1] * 3, initial[::-1])
-        state.store.async_save.assert_awaited_once()
+        state._save_config.assert_awaited_once()
 
     async def test_failed_save_restores_order(self):
         config = models.Configuration.from_dict(None)
@@ -63,7 +61,7 @@ class TestRoomSorting(IsolatedAsyncioTestCase):
         initial = [r.id for r in config.ordered_rooms()]
         state = SimpleNamespace(
             config=config,
-            store=SimpleNamespace(async_save=AsyncMock(side_effect=OSError())),
+            _save_config=AsyncMock(side_effect=OSError()),
             publish=lambda: None,
         )
         with self.assertRaises(OSError):

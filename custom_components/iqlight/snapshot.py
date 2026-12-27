@@ -320,23 +320,15 @@ def _detect_light_kind(
     return "other", platform
 
 
-def _iter_devices(dev_reg: dr.DeviceRegistry | None) -> list[dict[str, Any]]:
-    if dev_reg is None:
-        return []
-    raw_devs = getattr(dev_reg, "devices", None) or getattr(dev_reg, "_items", None)
-    if not hasattr(raw_devs, "values"):
-        return []
+def _iter_devices(dev_reg: dr.DeviceRegistry) -> list[dict[str, Any]]:
     out: list[dict[str, Any]] = []
-    for dev in raw_devs.values():
-        if getattr(dev, "disabled_by", None):
+    for dev in dev_reg.devices:
+        if isinstance(dev, str):  # older Home Assistant versions iterate over the IDs
+            dev = dev_reg.async_get(dev)
+        if dev is None or dev.disabled_by:
             continue
-        did = getattr(dev, "id", None)
-        if not isinstance(did, str) or not did:
-            continue
-        name = str(
-            getattr(dev, "name_by_user", None) or getattr(dev, "name", None) or did
-        ).strip()
-        out.append({"device_id": did, "name": name, "area_id": getattr(dev, "area_id", None)})
+        name = str(dev.name_by_user or dev.name or dev.id).strip()
+        out.append({"device_id": dev.id, "name": name, "area_id": dev.area_id})
     out.sort(key=lambda d: (d["name"].lower(), d["device_id"]))
     return out
 

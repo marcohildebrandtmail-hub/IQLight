@@ -61,6 +61,7 @@ class FakeRegistry:
     def __init__(self, items: dict[str, Any]) -> None:
         self._items = items
         self.entities = items
+        self.devices = items
 
     def async_get(self, key: str) -> Any:
         return self._items.get(key)

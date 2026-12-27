@@ -2,14 +2,16 @@
 
 from __future__ import annotations
 
+from functools import partial
 from typing import Any
 
 from homeassistant.components.sensor import SensorEntity
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.core import HomeAssistant, callback
+from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
-from .entity import IQLightEntity
+from .entity import IQLightEntity, IQLightRoomEntity, async_sync_entities
+from .room_models import Room
 from .runtime import IQLightRuntime
 
 
@@ -19,26 +21,19 @@ async def async_setup_entry(
     async_add_entities: AddEntitiesCallback,
 ) -> None:
     runtime: IQLightRuntime = entry.runtime_data
-    known: set[str] = set()
-
-    def _new_rooms() -> list[IQLightRoomSensor]:
-        # A deleted room may come back under the same name (and so the same id).
-        known.intersection_update(runtime.config.rooms)
-        new = []
-        for room in runtime.config.ordered_rooms():
-            if room.id not in known:
-                known.add(room.id)
-                new.append(IQLightRoomSensor(runtime, room.id, room.name))
-        return new
-
-    async_add_entities([IQLightActiveProfileSensor(runtime), *_new_rooms()])
-
-    @callback
-    def _on_update() -> None:
-        if new := _new_rooms():
-            async_add_entities(new)
-
-    entry.async_on_unload(runtime.subscribe(_on_update))
+    async_sync_entities(
+        hass,
+        entry,
+        "sensor",
+        async_add_entities,
+        lambda: {
+            "active_profile": partial(IQLightActiveProfileSensor, runtime),
+            **{
+                f"room_{room.id}": partial(IQLightRoomSensor, runtime, room)
+                for room in runtime.config.ordered_rooms()
+            },
+        },
+    )
 
 
 ROOM_STATUS_TEXT = {
@@ -82,16 +77,11 @@ class IQLightActiveProfileSensor(IQLightEntity, SensorEntity):
         }
 
 
-class IQLightRoomSensor(IQLightEntity, SensorEntity):
+class IQLightRoomSensor(IQLightRoomEntity, SensorEntity):
     """Shows how a room is currently controlled (motion, paused, window, mode light)."""
 
-    def __init__(self, runtime: IQLightRuntime, room_id: str, room_name: str) -> None:
-        super().__init__(runtime, f"room_{room_id}", f"Raum {room_name}")
-        self._room_id = room_id
-
-    @property
-    def available(self) -> bool:
-        return self._room_id in self.runtime.config.rooms
+    def __init__(self, runtime: IQLightRuntime, room: Room) -> None:
+        super().__init__(runtime, f"room_{room.id}", room, "Raum")
 
     @property
     def native_value(self) -> str | None:

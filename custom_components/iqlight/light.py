@@ -6,6 +6,7 @@ import asyncio
 import logging
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
+from functools import partial
 from typing import Any
 
 from homeassistant.components.light import (
@@ -26,7 +27,7 @@ from homeassistant.helpers.restore_state import RestoreEntity
 
 from .activity_log import current_action, describe_call, record_failure
 from .combined_lights import CombinedLight, cct_to_channels, channels_to_cct
-from .entity import IQLightEntity
+from .entity import IQLightEntity, async_sync_entities
 from .runtime import IQLightRuntime
 
 _LOGGER = logging.getLogger(__name__)
@@ -44,27 +45,16 @@ async def async_setup_entry(
     async_add_entities: AddEntitiesCallback,
 ) -> None:
     runtime: IQLightRuntime = entry.runtime_data
-    known: set[str] = set()
-
-    def _new_lights() -> list[IQLightCombinedLight]:
-        # A deleted light may come back under the same name (and so the same id).
-        known.intersection_update(runtime.config.combined_lights)
-        new: list[IQLightCombinedLight] = []
-        for cl in runtime.config.ordered_combined_lights():
-            if cl.id not in known:
-                known.add(cl.id)
-                new.append(IQLightCombinedLight(runtime, cl.id, cl.name))
-        return new
-
-    if initial := _new_lights():
-        async_add_entities(initial)
-
-    @callback
-    def _on_update() -> None:
-        if new := _new_lights():
-            async_add_entities(new)
-
-    entry.async_on_unload(runtime.subscribe(_on_update))
+    async_sync_entities(
+        hass,
+        entry,
+        "light",
+        async_add_entities,
+        lambda: {
+            f"cct_{cl.id}": partial(IQLightCombinedLight, runtime, cl.id, cl.name)
+            for cl in runtime.config.ordered_combined_lights()
+        },
+    )
 
 
 class IQLightCombinedLight(IQLightEntity, RestoreEntity, LightEntity):
@@ -241,6 +231,10 @@ class IQLightCombinedLight(IQLightEntity, RestoreEntity, LightEntity):
             self._channel_unsub = None
         self._tracked_channels = None
         await super().async_will_remove_from_hass()
+
+    @callback
+    def async_entity_id_changed(self, old_entity_id: str) -> None:
+        """Nothing here depends on the entity ID either."""
 
     @contextmanager
     def _logged(self, service: str, kwargs: dict[str, Any]) -> Iterator[None]:
