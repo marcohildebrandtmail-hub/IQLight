@@ -1,4 +1,4 @@
-/* IQLight 0.44.1 · pure frontend utilities · zero dependencies */
+/* IQLight 0.44.2 · pure frontend utilities · zero dependencies */
 
 export const PRESET_ICONS = [
   "mdi:lightbulb-group",
@@ -332,6 +332,7 @@ export function liveSubscription(connection, { onState, onOpen, onError, retryMs
         drop();
         failures += 1;
         if (failures === 1) onError?.(err);
+        if (err?.code === "unauthorized") return; // trying again does not help
         timer = setTimeout(attempt, retryMs);
       }
     };

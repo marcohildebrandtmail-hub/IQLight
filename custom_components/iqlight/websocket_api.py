@@ -13,6 +13,7 @@ from .activity_log import SOURCES
 from .combined_lights import BRIGHTNESS_MODES, LightCalibration
 from .const import DOMAIN
 from .merge import ConflictError
+from .permissions import MASTER, MODE, check_user, room_switch
 from .runtime import IQLightRuntime
 from .snapshot import async_build_catalog, capture_live_items
 
@@ -86,6 +87,7 @@ def ws_get(
     connection: websocket_api.ActiveConnection,
     msg: dict,
 ) -> None:
+    check_user(hass, connection.user, MODE, read=True)
     try:
         connection.send_result(msg["id"], get_runtime(hass).snapshot())
     except HomeAssistantError as err:
@@ -99,6 +101,7 @@ def ws_subscribe(
     connection: websocket_api.ActiveConnection,
     msg: dict,
 ) -> None:
+    check_user(hass, connection.user, MODE, read=True)
     try:
         rt = get_runtime(hass)
     except HomeAssistantError as err:
@@ -137,6 +140,7 @@ async def ws_set_enabled(
     connection: websocket_api.ActiveConnection,
     msg: dict,
 ) -> None:
+    check_user(hass, connection.user, MASTER)
     try:
         rt = get_runtime(hass)
         await rt.set_enabled(bool(msg["enabled"]))
@@ -158,6 +162,7 @@ async def ws_set_room_enabled(
     connection: websocket_api.ActiveConnection,
     msg: dict,
 ) -> None:
+    check_user(hass, connection.user, room_switch(msg["room_id"]))
     try:
         rt = get_runtime(hass)
         on = await rt.set_room_enabled(msg["room_id"], bool(msg["enabled"]))
@@ -178,6 +183,7 @@ async def ws_switch_all_lights(
     connection: websocket_api.ActiveConnection,
     msg: dict,
 ) -> None:
+    check_user(hass, connection.user, MASTER)
     try:
         rt = get_runtime(hass)
         res = await rt.switch_all_lights(msg["on"])
@@ -255,6 +261,7 @@ async def ws_activate(
     connection: websocket_api.ActiveConnection,
     msg: dict,
 ) -> None:
+    check_user(hass, connection.user, MODE)
     try:
         rt = get_runtime(hass)
         res = await rt.activate_profile(
@@ -467,6 +474,7 @@ async def ws_undo(
     connection: websocket_api.ActiveConnection,
     msg: dict,
 ) -> None:
+    check_user(hass, connection.user, MODE)
     try:
         rt = get_runtime(hass)
         res = await rt.restore_previous(
@@ -553,6 +561,7 @@ async def ws_pause_room(
     connection: websocket_api.ActiveConnection,
     msg: dict,
 ) -> None:
+    check_user(hass, connection.user, room_switch(msg["room_id"]))
     try:
         rt = get_runtime(hass)
         await rt.pause_room(msg["room_id"], msg.get("minutes", 30.0))
@@ -573,6 +582,7 @@ async def ws_resume_room(
     connection: websocket_api.ActiveConnection,
     msg: dict,
 ) -> None:
+    check_user(hass, connection.user, room_switch(msg["room_id"]))
     try:
         rt = get_runtime(hass)
         await rt.resume_room(msg["room_id"])
@@ -595,6 +605,7 @@ def ws_shorten_off(
     connection: websocket_api.ActiveConnection,
     msg: dict,
 ) -> None:
+    check_user(hass, connection.user, room_switch(msg["room_id"]))
     try:
         rt = get_runtime(hass)
         rt.shorten_off_timer(msg["room_id"], msg["light"])

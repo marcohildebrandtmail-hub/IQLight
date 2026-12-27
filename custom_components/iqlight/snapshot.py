@@ -16,7 +16,7 @@ from .combined_lights import (
     detect_combined_candidates,
     uncalibrate_profile_item,
 )
-from .const import DOMAIN, MAX_UNDO_ITEMS
+from .const import DOMAIN
 from .device_triggers import async_discover_device_triggers
 from .models import ProfileItem, entity_domain
 from .wled_devices import WLED_DEVICE_PREFIX, device_light, device_preset
@@ -169,7 +169,6 @@ def capture_live_items(
     skip_light_groups: bool = True,
     exclude_entities: set[str] | None = None,
     calibrations: dict[str, LightCalibration] | None = None,
-    max_items: int = MAX_UNDO_ITEMS,
 ) -> list[ProfileItem]:
     """Capture live lighting states from Home Assistant into ProfileItems."""
     ent_reg = er.async_get(hass)
@@ -217,8 +216,6 @@ def capture_live_items(
             continue
         seen.add(st.entity_id)
         items.append(uncalibrate_profile_item(item, (calibrations or {}).get(st.entity_id)))
-        if len(items) >= max_items:
-            break
 
     return items
 

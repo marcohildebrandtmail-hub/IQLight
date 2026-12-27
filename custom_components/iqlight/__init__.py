@@ -15,16 +15,18 @@ from homeassistant.exceptions import (
     ConfigEntryError,
     ConfigEntryNotReady,
     HomeAssistantError,
-    ServiceValidationError,
 )
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.service import async_register_admin_service
 
+from .activity_log import SLOT_COUNT
 from .const import DOMAIN, NAME, PANEL_WEBCOMPONENT, PLATFORMS, VERSION
+from .entity import user_errors
+from .permissions import MODE, async_check_call, room_switch
 from .runtime import IQLightRuntime
 from .service_fields import async_setup_service_fields, id_from_input
-from .store import BACKUP_KEY
+from .store import BACKUP_KEY, make_base_store, make_log_store
 from .websocket_api import get_runtime, push_state, register
 
 _LOGGER = logging.getLogger(__name__)
@@ -193,19 +195,26 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     return True
 
 
+async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """Clean up. Rooms and modes stay stored: adding IQLight again brings them back."""
+    for store in (make_base_store(hass), *(make_log_store(hass, i) for i in range(SLOT_COUNT))):
+        await store.async_remove()
+    for issue_id in ("missing_entities", "unreadable_entries"):
+        ir.async_delete_issue(hass, DOMAIN, issue_id)
+
+
 async def _svc_activate_profile(hass: HomeAssistant, call: ServiceCall) -> None:
-    try:
-        runtime = get_runtime(hass)
+    await async_check_call(hass, call, MODE)
+    runtime = get_runtime(hass)
+    with user_errors():
         await runtime.activate_profile(
             id_from_input(runtime.config.profiles, call.data["profile_id"]),
             transition=call.data.get("transition"),
         )
-    except ValueError as err:
-        raise ServiceValidationError(str(err)) from err
 
 
 async def _svc_capture_profile(hass: HomeAssistant, call: ServiceCall) -> None:
-    try:
+    with user_errors():
         await get_runtime(hass).capture_profile(
             name=call.data["name"],
             profile_id=call.data.get("profile_id"),
@@ -214,38 +223,33 @@ async def _svc_capture_profile(hass: HomeAssistant, call: ServiceCall) -> None:
             include_presets=bool(call.data.get("include_presets", True)),
             lock_automations=call.data.get("lock_automations"),
         )
-    except ValueError as err:
-        raise ServiceValidationError(str(err)) from err
 
 
 async def _svc_reset_normal(hass: HomeAssistant, call: ServiceCall) -> None:
-    try:
+    await async_check_call(hass, call, MODE)
+    with user_errors():
         await get_runtime(hass).reset_normal(
             restore_previous=bool(call.data.get("restore_previous", False))
         )
-    except ValueError as err:
-        raise ServiceValidationError(str(err)) from err
 
 
 async def _svc_restore_previous(hass: HomeAssistant, call: ServiceCall) -> None:
-    try:
+    await async_check_call(hass, call, MODE)
+    with user_errors():
         await get_runtime(hass).restore_previous()
-    except ValueError as err:
-        raise ServiceValidationError(str(err)) from err
 
 
 async def _svc_pause_room(hass: HomeAssistant, call: ServiceCall) -> None:
-    try:
-        runtime = get_runtime(hass)
+    runtime = get_runtime(hass)
+    with user_errors():
         room_id = id_from_input(runtime.config.rooms, call.data["room_id"])
+        await async_check_call(hass, call, room_switch(room_id))
         await runtime.pause_room(room_id, call.data.get("minutes", 30.0))
-    except ValueError as err:
-        raise ServiceValidationError(str(err)) from err
 
 
 async def _svc_resume_room(hass: HomeAssistant, call: ServiceCall) -> None:
-    try:
-        runtime = get_runtime(hass)
-        await runtime.resume_room(id_from_input(runtime.config.rooms, call.data["room_id"]))
-    except ValueError as err:
-        raise ServiceValidationError(str(err)) from err
+    runtime = get_runtime(hass)
+    with user_errors():
+        room_id = id_from_input(runtime.config.rooms, call.data["room_id"])
+        await async_check_call(hass, call, room_switch(room_id))
+        await runtime.resume_room(room_id)

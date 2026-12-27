@@ -162,6 +162,21 @@ test("liveSubscription stopped while connecting leaves nothing behind", async ()
   assert.equal(conn.unsubscribed, 1);
 });
 
+test("liveSubscription does not keep asking without the right to read", async () => {
+  const conn = fakeConnection();
+  let asked = 0;
+  conn.subscribeMessage = async () => {
+    asked += 1;
+    throw { code: "unauthorized", message: "Unauthorized" };
+  };
+  const codes = [];
+  const stop = liveSubscription(conn, { onError: (err) => codes.push(err.code), retryMs: 1 });
+  await wait(20);
+  assert.equal(asked, 1);
+  assert.deepEqual(codes, ["unauthorized"]);
+  stop();
+});
+
 test("a draft remembers what it looked like when it was opened", () => {
   const saved = { name: "Bad", lights: ["light.a"] };
   const draft = openDraft(saved);

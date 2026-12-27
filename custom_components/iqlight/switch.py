@@ -12,7 +12,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .const import FREE_DESIGN_PROFILE_ID, NORMAL_PROFILE_ID
-from .entity import IQLightEntity, IQLightRoomEntity, async_sync_entities
+from .entity import IQLightEntity, IQLightRoomEntity, async_sync_entities, user_errors
 from .room_models import Room
 from .runtime import IQLightRuntime
 
@@ -91,10 +91,12 @@ class IQLightRoomSwitch(IQLightRoomEntity, SwitchEntity):
         return "mdi:home-lightbulb" if self.is_on else "mdi:home-off-outline"
 
     async def async_turn_on(self, **kwargs: Any) -> None:
-        await self.runtime.set_room_enabled(self._room_id, True)
+        with user_errors():
+            await self.runtime.set_room_enabled(self._room_id, True)
 
     async def async_turn_off(self, **kwargs: Any) -> None:
-        await self.runtime.set_room_enabled(self._room_id, False)
+        with user_errors():
+            await self.runtime.set_room_enabled(self._room_id, False)
 
 
 class IQLightFreeDesignSwitch(IQLightEntity, SwitchEntity):
@@ -110,8 +112,10 @@ class IQLightFreeDesignSwitch(IQLightEntity, SwitchEntity):
         return self.runtime.active_profile_id == FREE_DESIGN_PROFILE_ID
 
     async def async_turn_on(self, **kwargs: Any) -> None:
-        await self.runtime.activate_profile(FREE_DESIGN_PROFILE_ID)
+        with user_errors():
+            await self.runtime.activate_profile(FREE_DESIGN_PROFILE_ID)
 
     async def async_turn_off(self, **kwargs: Any) -> None:
         if self.runtime.active_profile_id == FREE_DESIGN_PROFILE_ID:
-            await self.runtime.activate_profile(NORMAL_PROFILE_ID)
+            with user_errors():
+                await self.runtime.activate_profile(NORMAL_PROFILE_ID)

@@ -1,6 +1,8 @@
-/* IQLight 0.44.1 · custom Lovelace card · zero dependencies */
-import { escapeHtml, liveSubscription } from "./iqlight-utils.js?v=0.44.1";
-import { DESIGN_CSS, LOGO, masterSwitch } from "./iqlight-design.js?v=0.44.1";
+/* IQLight 0.44.2 · custom Lovelace card · zero dependencies */
+import { escapeHtml, liveSubscription } from "./iqlight-utils.js?v=0.44.2";
+import { DESIGN_CSS, LOGO, masterSwitch } from "./iqlight-design.js?v=0.44.2";
+
+const NOT_ALLOWED = "Dein Benutzerkonto hat dafür keine Berechtigung.";
 
 const CARD_CSS = `
 ${DESIGN_CSS}
@@ -116,7 +118,10 @@ class IQLightCard extends HTMLElement {
         this._state = await this._hass.callWS({ type: "iqlight/get" });
         this._render();
       },
-      onError: () => this._render(),
+      onError: (err) => {
+        this._denied = err?.code === "unauthorized";
+        this._render();
+      },
     });
   }
 
@@ -125,7 +130,8 @@ class IQLightCard extends HTMLElement {
     try {
       return await this._hass.callWS(msg);
     } catch (err) {
-      const message = `IQLight: ${err?.message || err}`;
+      const denied = err?.code === "unauthorized";
+      const message = `IQLight: ${denied ? NOT_ALLOWED : err?.message || err}`;
       this.dispatchEvent(
         new CustomEvent("hass-notification", { bubbles: true, composed: true, detail: { message } })
       );
@@ -174,7 +180,7 @@ class IQLightCard extends HTMLElement {
     const title = this._config.title || "IQLight";
     const st = this._state;
     if (!st) {
-      this.shadowRoot.innerHTML = `<style>${CARD_CSS}</style><ha-card><div class="title">${escapeHtml(title)}</div></ha-card>`;
+      this.shadowRoot.innerHTML = `<style>${CARD_CSS}</style><ha-card><div class="title">${escapeHtml(title)}</div>${this._denied ? `<div class="status">${NOT_ALLOWED}</div>` : ""}</ha-card>`;
       return;
     }
 

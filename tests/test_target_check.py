@@ -207,6 +207,15 @@ class TargetCheckTests(unittest.IsolatedAsyncioTestCase):
         await home.wait(600)
         self.assertEqual(len(home.repeats), 1)
 
+    async def test_check_ends_although_a_lamp_reports_all_the_time(self) -> None:
+        home = self.home
+        await home.send(**BASE_LIGHT)
+        for second in range(300):
+            home.report(SPOT, brightness=3, color_temp_kelvin=2200 + second % 2)
+            await home.wait(1)
+        old = new = home.states.get(SPOT)
+        self.assertFalse(home.check.wants_state(SPOT, old, new))
+
     async def test_long_fades_are_not_disturbed(self) -> None:
         home = self.home
         for eid in (SPOT, CORNER):

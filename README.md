@@ -4,6 +4,14 @@ Lokale Home-Assistant-Integration für **Lichtprofile, Live-Snapshots und Automa
 
 > **Wichtig:** IQLight greift nach der Installation **nicht** in bestehende Home-Assistant-Automatisierungen ein. Alles läuft vollständig lokal und opt-in.
 
+## Klare Rechte und Meldungen (v0.44.2)
+
+- **Wer in Home Assistant nicht schalten darf, darf es auch über IQLight nicht mehr.** Es gelten die Rechte des Benutzers für die Auswahl „Profil“, den Hauptschalter und die Raumschalter von IQLight. Für normale Benutzer und Administratoren ändert sich nichts.
+- **Klappt ein Moduswechsel aus einem Dashboard nicht**, steht jetzt der Grund da und nicht nur „Unbekannter Fehler“, zum Beispiel wenn der Hauptschalter aus ist.
+- **Jeder Modusname ist nur noch einmal erlaubt.** Hast du schon zwei gleichnamige Modi, bekommt der zweite in der Auswahl eine Nummer.
+- **Rückgängig** stellt auch Modi mit mehr als 250 Lampen vollständig wieder her.
+- Entfernst du IQLight, werden Protokoll und Hinweise gelöscht. Räume und Modi bleiben gespeichert und sind wieder da, wenn du IQLight neu hinzufügst.
+
 ## Taster bleiben verbunden (v0.44.1)
 
 - **Startet Zigbee2MQTT, Z-Wave oder eine andere Taster-Integration später als IQLight** oder wird sie neu geladen, verbindet sich IQLight von selbst wieder. Bisher blieb der Taster dann ohne Funktion, bis du etwas in IQLight gespeichert hast.
