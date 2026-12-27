@@ -37,6 +37,16 @@ except ImportError:  # Home Assistant before 2026.12
     )
 
 
+COLOURS = {
+    "color_temp_kelvin",
+    "hs_color",
+    "rgb_color",
+    "rgbw_color",
+    "rgbww_color",
+    "xy_color",
+}
+
+
 class SimLight(LightEntity):
     """A lamp that can be slow, offline or broken."""
 
@@ -72,9 +82,8 @@ class SimLight(LightEntity):
             raise self.fail
         self._attr_is_on = on
         self._attr_brightness = kwargs.get("brightness", self._attr_brightness)
-        self._attr_color_temp_kelvin = kwargs.get(
-            "color_temp_kelvin", self._attr_color_temp_kelvin
-        )
+        for key in COLOURS & kwargs.keys():
+            setattr(self, f"_attr_{key}", kwargs[key])
         self.async_write_ha_state()
 
     async def async_turn_on(self, **kwargs: Any) -> None:

@@ -33,6 +33,17 @@ def replace_entity_id(raw: Any, old: str, new: str) -> Any:
     return raw
 
 
+def strings_in(raw: Any) -> set[str]:
+    """Every key and text in the JSON data `raw`, entity IDs among them."""
+    if isinstance(raw, str):
+        return {raw}
+    if isinstance(raw, dict):
+        return set().union(raw, *(strings_in(value) for value in raw.values()))
+    if isinstance(raw, list):
+        return set().union(*(strings_in(item) for item in raw))
+    return set()
+
+
 def places_of(config: Configuration, entity_id: str) -> list[str]:
     """Where the user finds `entity_id` in IQLight, e.g. "Raum „Bad“"."""
 

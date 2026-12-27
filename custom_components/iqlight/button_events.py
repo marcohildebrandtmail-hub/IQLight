@@ -77,6 +77,10 @@ class ButtonEvents:
             ]
         self._attach_missing()
 
+    def status(self) -> dict[str, bool]:
+        """Which of the wanted events are attached."""
+        return {sid: sid in self._attached for sid in sorted(self._wanted)}
+
     @callback
     def stop(self) -> None:
         self._wanted = {}

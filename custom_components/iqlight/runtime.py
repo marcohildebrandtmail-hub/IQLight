@@ -11,6 +11,7 @@ from typing import Any
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import EVENT_CALL_SERVICE, EVENT_STATE_CHANGED
 from homeassistant.core import CALLBACK_TYPE, Context, Event, HomeAssistant, callback
+from homeassistant.helpers import area_registry as ar
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers import issue_registry as ir
@@ -89,10 +90,13 @@ BASE_SAVE_DELAY = 1.0
 MISSING_ISSUE = "missing_entities"
 
 
+type IQLightConfigEntry = ConfigEntry[IQLightRuntime]
+
+
 class IQLightRuntime:
     """Manages IQLight state, profile execution, snapshots, and subscribers."""
 
-    def __init__(self, hass: HomeAssistant, entry: ConfigEntry) -> None:
+    def __init__(self, hass: HomeAssistant, entry: IQLightConfigEntry) -> None:
         self.hass = hass
         self.entry = entry
         self.store = IQLightStore(hass)
@@ -144,7 +148,7 @@ class IQLightRuntime:
         self._room_unsub: CALLBACK_TYPE | None = None
         self._light_unsub: CALLBACK_TYPE | None = None
         self._light_publish: asyncio.TimerHandle | None = None
-        self._buttons = ButtonEvents(
+        self.buttons = ButtonEvents(
             hass,
             on_pressed=self.rooms.async_device_trigger_fired,
             on_deleted=self._report_missing,
@@ -582,7 +586,7 @@ class IQLightRuntime:
         self.stopped = True
         self._cancel_repeat()
         self._clear_auto_reset_listener()
-        self._buttons.stop()
+        self.buttons.stop()
         self._clear_light_listener()
         if self._room_unsub is not None:
             self._room_unsub()
@@ -649,7 +653,7 @@ class IQLightRuntime:
         self._refresh_light_listener()
         self.rooms.update_power()
         active = self.rooms.any_enabled()
-        self._buttons.track(self.rooms.tracked_device_triggers() if active else [])
+        self.buttons.track(self.rooms.tracked_device_triggers() if active else [])
         if not active:
             return
         # Whatever led here (start, room switch, new rules) may start or end a Grundlicht.
@@ -1610,15 +1614,20 @@ class IQLightRuntime:
             raise ValueError("Eine Kombi-Leuchte kann nicht als Kanal verwendet werden")
         return cl
 
-    def _sync_combined_entity_area(self, cl: CombinedLight, eid: str) -> None:
-        if not cl.area_id:
-            return
+    def sync_combined_entity_area(
+        self, cl: CombinedLight, eid: str, *, only_empty: bool = False
+    ) -> None:
+        """Put the light into its area, unless that area was deleted since."""
         ent_reg = er.async_get(self.hass)
-        if ent_reg is None:
+        entry = ent_reg.async_get(eid) if cl.area_id else None
+        if (
+            entry is None
+            or entry.area_id == cl.area_id
+            or (only_empty and entry.area_id)
+            or ar.async_get(self.hass).async_get_area(cl.area_id) is None
+        ):
             return
-        entry = ent_reg.async_get(eid)
-        if entry is not None and entry.area_id != cl.area_id:
-            ent_reg.async_update_entity(eid, area_id=cl.area_id)
+        ent_reg.async_update_entity(eid, area_id=cl.area_id)
 
     async def save_combined_light(
         self, raw_light: dict[str, Any], *, replace_in_rooms: bool = True
@@ -1629,7 +1638,7 @@ class IQLightRuntime:
         eid = self._register_combined_light(cl)
         rooms_updated = self._sync_combined_in_rooms(cl, eid) if replace_in_rooms else []
         await self._save_config()
-        self._sync_combined_entity_area(cl, eid)
+        self.sync_combined_entity_area(cl, eid)
         self._refresh_room_listener()
         self.publish()
         return cl, eid, rooms_updated
@@ -1662,7 +1671,7 @@ class IQLightRuntime:
             await self._save_config()
             for item in created:
                 cl = self.config.combined_lights[item["id"]]
-                self._sync_combined_entity_area(cl, item["entity_id"])
+                self.sync_combined_entity_area(cl, item["entity_id"])
             self._refresh_room_listener()
             self.publish()
         return created, rooms_updated

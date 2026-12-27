@@ -110,7 +110,7 @@ class TestEngineAndSnapshot(unittest.TestCase):
         self.assertIn("select.treppe_2_voreinstellung", eids)
         self.assertNotIn("light.wz_gruppe", eids)
 
-    def test_engine_staged_order_and_blocker_opt_in(self) -> None:
+    def test_engine_applies_every_kind_and_blockers_are_opt_in(self) -> None:
         hass = FakeHass(
             [
                 FakeState("switch.pergola", "off"),
@@ -129,13 +129,10 @@ class TestEngineAndSnapshot(unittest.TestCase):
             models.ProfileItem(entity_id="switch.pergola", state="on"),
         ]
 
-        res = asyncio.run(
-            engine.apply_items(hass, "party", items, transition=0, switch_settle_seconds=0)
-        )
-        self.assertEqual(res.applied, 4)
-        self.assertEqual(res.errors, [])
+        for item in items:
+            self.assertEqual(asyncio.run(engine.apply_item(hass, item, 0)), (True, None))
         domains = [c[0] for c in hass.services.calls]
-        self.assertEqual(domains, ["switch", "scene", "select", "light"])
+        self.assertEqual(domains, ["light", "select", "scene", "switch"])
 
         prof = models.LightProfile(
             id="party",
@@ -183,6 +180,33 @@ class TestEngineAndSnapshot(unittest.TestCase):
             ["light.spot", "light.terrasse_1", "switch.pergola"],
         )
 
+    def test_engine_says_why_an_item_was_not_applied(self) -> None:
+        hass = FakeHass(
+            [
+                FakeState("light.weg", "unavailable"),
+                FakeState("light.kaputt", "on"),
+                FakeState("select.leer", "a"),
+                FakeState("switch.a", "on"),
+            ]
+        )
+
+        def apply(**raw: Any) -> tuple[bool, str | None]:
+            return asyncio.run(engine.apply_item(hass, models.ProfileItem(**raw), 0))
+
+        self.assertEqual(apply(entity_id="light.x"), (False, "Entität nicht gefunden: light.x"))
+        self.assertEqual(
+            apply(entity_id="light.weg"), (False, "Entität nicht erreichbar: light.weg")
+        )
+        self.assertEqual(apply(entity_id="select.leer", state="option"), (False, None))
+        self.assertEqual(apply(entity_id="switch.a", state="off"), (True, None))
+        self.assertEqual(hass.services.calls[-1][:2], ("switch", "turn_off"))
+
+        async def broken(*_args: Any, **_kwargs: Any) -> None:
+            raise RuntimeError("Funkstille")
+
+        hass.services.async_call = broken
+        self.assertEqual(apply(entity_id="light.kaputt"), (False, "light.kaputt: Funkstille"))
+
     def test_rgbw_light_keeps_white_channel(self) -> None:
         hass = FakeHass(
             [
@@ -205,7 +229,7 @@ class TestEngineAndSnapshot(unittest.TestCase):
         roundtrip = models.ProfileItem.from_dict(items[0].to_dict())
         self.assertEqual(roundtrip.rgbw_color, [255, 0, 0, 90])
 
-        asyncio.run(engine.apply_items(hass, "p", [roundtrip], transition=0))
+        asyncio.run(engine.apply_item(hass, roundtrip, 0))
         self.assertEqual(
             hass.services.calls[-1],
             (

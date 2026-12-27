@@ -40,6 +40,44 @@ class TestModels(unittest.TestCase):
         with self.assertRaises(ValueError):
             models.ProfileItem.from_dict({"entity_id": "climate.wohnzimmer", "state": "on"})
 
+    def test_every_colour_survives_and_wrong_ones_are_refused(self) -> None:
+        for key, value in {
+            "rgb_color": [1, 2, 3],
+            "rgbw_color": [1, 2, 3, 4],
+            "rgbww_color": [1, 2, 3, 4, 5],
+            "hs_color": [120.0, 50.0],
+            "xy_color": [0.3, 0.4],
+        }.items():
+            with self.subTest(key):
+                raw = {"entity_id": "light.a", "state": "on", key: value}
+                self.assertEqual(models.ProfileItem.from_dict(raw).to_dict(), raw)
+                for wrong in (value[:-1], "rot"):
+                    with self.assertRaisesRegex(ValueError, f"{key} für light.a"):
+                        models.ProfileItem.from_dict({**raw, key: wrong})
+
+    def test_damaged_stored_values_do_not_stop_loading(self) -> None:
+        self.assertIsNone(models.UndoSnapshot.from_dict("kaputt"))
+        undo = models.UndoSnapshot.from_dict(
+            {"items": [{"entity_id": "climate.a"}, {"entity_id": "light.a"}]}
+        )
+        self.assertEqual([i.entity_id for i in undo.items], ["light.a"])
+        cfg = models.Configuration.from_dict(
+            {
+                "seed_version": "alt",
+                "rooms": {"flur": "kaputt"},
+                "light_calibrations": {"light.a": 5, "switch.b": {"brightness_scale": 50}},
+            }
+        )
+        self.assertEqual(cfg.rooms, {})
+        self.assertEqual(cfg.light_calibrations, {})
+        for raw in ("kaputt", {"name": " "}):
+            with self.assertRaises(ValueError):
+                models.LightProfile.from_dict(raw)
+        self.assertEqual(
+            models.LightProfile.from_dict({"name": "A", "icon": "fa:sun"}).icon,
+            "mdi:lightbulb-group",
+        )
+
     def test_scene_and_select_state_normalization(self) -> None:
         sc = models.ProfileItem.from_dict({"entity_id": "scene.wohnzimmer_santorini"})
         self.assertEqual(sc.state, "activate")

@@ -6,15 +6,13 @@ often expose button presses only as HA device triggers (no ``event.*`` or
 
 - a compact, URL-safe canonical switch ID (``device_trigger.<d>:<id>:<type>:<sub>``)
   free of ``|`` and ``~`` so frontend attribute splits remain safe,
-- discovery + classification of device triggers for the IQLight catalog,
-- YAML/dict parsing so users can also paste HA trigger YAML directly.
+- discovery + classification of device triggers for the IQLight catalog.
 """
 
 from __future__ import annotations
 
 import logging
 import re
-import textwrap
 from collections.abc import Callable
 from typing import Any
 from urllib.parse import quote, unquote
@@ -142,59 +140,6 @@ async def trigger_config(hass: HomeAssistant, parsed: dict[str, Any]) -> dict[st
 def is_device_trigger_id(value: str) -> bool:
     """Return True if `value` is a valid encoded ``device_trigger.*`` ID."""
     return parse_device_trigger(value) is not None
-
-
-def _unwrap_trigger_mapping(raw_obj: Any) -> dict[str, Any] | None:
-    if isinstance(raw_obj, list):
-        if len(raw_obj) != 1 or not isinstance(raw_obj[0], dict):
-            return None
-        raw_obj = raw_obj[0]
-    if not isinstance(raw_obj, dict):
-        return None
-    for key in ("triggers", "trigger"):
-        inner = raw_obj.get(key)
-        if isinstance(inner, (dict, list)):
-            unwrapped = _unwrap_trigger_mapping(inner)
-            if unwrapped is not None:
-                return unwrapped
-    return raw_obj
-
-
-def parse_device_trigger_input(raw: str | dict[str, Any]) -> str:
-    """Parse pasted HA trigger YAML or a dict into a canonical ``device_trigger.*`` ID."""
-    if isinstance(raw, str):
-        text = textwrap.dedent(raw).strip()
-        if not text:
-            raise ValueError("Bitte ein Geräte-Event oder YAML einfügen")
-        if is_device_trigger_id(text):
-            return text
-        import yaml
-
-        try:
-            loaded = yaml.safe_load(text)
-        except yaml.YAMLError as err:
-            raise ValueError(f"Ungültiges YAML: {err}") from err
-        data = _unwrap_trigger_mapping(loaded)
-    elif isinstance(raw, dict):
-        data = _unwrap_trigger_mapping(raw)
-    else:
-        data = None
-
-    if not isinstance(data, dict):
-        raise ValueError("YAML muss ein Trigger-Objekt mit device_id, domain und type sein")
-
-    dev = str(data.get("device_id") or "").strip()
-    dom = str(data.get("domain") or "").strip()
-    trig_type = str(data.get("type") or "").strip()
-    subtype = data.get("subtype")
-    if not dev or not dom or not trig_type:
-        missing = [
-            k
-            for k, v in (("device_id", dev), ("domain", dom), ("type", trig_type))
-            if not v
-        ]
-        raise ValueError(f"Fehlende Felder im Geräte-Event: {', '.join(missing)}")
-    return encode_device_trigger(dom, dev, trig_type, "" if subtype is None else subtype)
 
 
 def classify_device_trigger(trig: dict[str, Any]) -> tuple[bool, bool]:
