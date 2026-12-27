@@ -538,17 +538,26 @@ class IQLightRuntime:
         base: dict[str, Any] | None = None,
         overwrite: bool = False,
     ) -> DaylightPlan:
-        """Store the global day plan; running lights follow a changed active phase."""
-        self.config.daylight = DaylightPlan.from_dict(
+        """Store the global day plan; lights that are on by motion take it over at once."""
+        plan = DaylightPlan.from_dict(
             self._merge_saved(
                 "Der Tagesplan", raw_plan, base, self.config.daylight.to_dict(), overwrite
             )
         )
+        looks = self.rooms.live.looks()
+        self.config.daylight = plan
+        changed = self.rooms.live.changed(looks)
         await self._save_config()
+        self._show_new_rules(changed)
         self._last_phase_id = None
         self._on_minute(None)
         self.publish()
         return self.config.daylight
+
+    def _show_new_rules(self, changed: dict[str, set[str]]) -> None:
+        """Not awaited: saving must not wait for slow lamps."""
+        if changed:
+            self.create_task(self.rooms.live.async_show(changed))
 
     async def preview_daylight(
         self, room_id: str, phase_id: str, raw_settings: dict[str, Any] | None = None
@@ -1254,12 +1263,15 @@ class IQLightRuntime:
 
         raw_profile = {**raw_profile, "updated_at": time.time()}
         profile = LightProfile.from_dict(raw_profile)
+        looks = self.rooms.live.looks()
         self.config.profiles[profile.id] = profile
+        changed = self.rooms.live.changed(looks)
         await self._save_config()
         self._refresh_auto_reset_listener()
         if profile.id == self.active_profile_id:
             self.rooms.rules_changed()
             self._refresh_room_listener()
+            self._show_new_rules(changed)
         self.publish()
         return profile
 
@@ -1317,12 +1329,15 @@ class IQLightRuntime:
             copy_mode_rules(source, self.config.profiles[t], room_ids, include_defaults)
             for t in targets
         ]
+        looks = self.rooms.live.looks()
         for prof in updated:
             self.config.profiles[prof.id] = prof
+        changed = self.rooms.live.changed(looks)
         await self._save_config()
         if self.active_profile_id in targets:
             self.rooms.rules_changed()
             self._refresh_room_listener()
+            self._show_new_rules(changed)
         self.publish()
         return updated
 

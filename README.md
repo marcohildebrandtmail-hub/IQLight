@@ -6,6 +6,16 @@ Lokale Home-Assistant-Integration für **Licht nach Bewegung, Tageszeit und Modu
 
 [Installation](#installation) · [Einrichtung](#einrichtung) · [Aktionen](#aktionen-für-automatisierungen) · [Entitäten](#home-assistant-entitäten) · [Hilfe bei Problemen](#hilfe-bei-problemen) · [Grenzen](#bekannte-grenzen) · [Entfernen](#iqlight-entfernen)
 
+## Neue Lichtwerte gelten sofort nach dem Speichern (v0.47.0)
+
+Bisher hast du neue Werte für das Licht bei Bewegung erst gesehen, wenn das Licht einmal aus war und danach wieder anging. Jetzt wechselt **Licht, das gerade durch Bewegung an ist, direkt beim Speichern** auf die neuen Werte. Das gilt für die Modus-Regeln der Räume, die Globalen Vorgaben und den Tagesverlauf.
+
+- Es ändern sich nur Lampen, deren Werte du geändert hast. Speicherst du etwas anderes, zum Beispiel die Ausschaltzeit, bleibt das Licht, wie es ist.
+- Maßgeblich ist die **Übersicht**: Steht dort „Per Bewegungsmelder an“ oder „An, solange offen ist“, übernimmt das Licht die neuen Werte. Licht vom Lichtschalter oder vom Modus bleibt, wie es ist.
+- Eine Lampe, die du einzeln ausgeschaltet hast, bleibt aus. Nur eine Szene schaltet wie immer alle ihre Lampen.
+- Sagt die Regel nur „Licht an“ ohne eigene Werte, bleibt eine Lampe, die schon an ist, wie sie ist.
+- Im **Protokoll** steht die Änderung als „Neue Einstellungen“.
+
 ## Lampen bei Bewegung einzeln einstellen (v0.46.0)
 
 Beim Grundlicht ging es schon, jetzt geht es auch bei Bewegung: Jede dimmbare Lampe kann eine **eigene Helligkeit und Lichtfarbe** bekommen. Du findest es je Modus unter **Räume → Modus-Regeln → Bewegungsmelder → „Eigene“ → Einzelne Lampen abweichend einstellen**.
