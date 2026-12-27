@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from functools import partial
 from typing import Any
 
 import voluptuous as vol
@@ -13,6 +14,7 @@ from .activity_log import SOURCES
 from .combined_lights import BRIGHTNESS_MODES, LightCalibration
 from .const import DOMAIN
 from .merge import ConflictError
+from .open_pages import PAGES
 from .permissions import MASTER, MODE, check_user, room_switch
 from .runtime import IQLightRuntime
 from .snapshot import async_build_catalog, capture_live_items
@@ -98,38 +100,28 @@ def ws_get(
         connection.send_error(msg["id"], "not_loaded", str(err))
 
 
-@websocket_api.websocket_command({"type": "iqlight/subscribe"})
+@websocket_api.websocket_command({"type": "iqlight/subscribe", vol.Optional("changes"): True})
 @callback
 def ws_subscribe(
     hass: HomeAssistant,
     connection: websocket_api.ActiveConnection,
     msg: dict,
 ) -> None:
+    """Live state. With `changes` first the whole state, then only what is new.
+
+    Without it (a page opened before an update of IQLight) always the whole state.
+    """
     check_user(hass, connection.user, MODE, read=True)
     try:
-        rt = get_runtime(hass)
+        state = get_runtime(hass).snapshot()
     except HomeAssistantError as err:
         connection.send_error(msg["id"], "not_loaded", str(err))
         return
 
-    @callback
-    def _push(state: dict[str, Any]) -> None:
-        connection.send_event(msg["id"], state)
-
-    # Not kept in the runtime: an open page must live on when IQLight is reloaded.
-    pages = hass.data[DOMAIN].setdefault("pages", [])
-    pages.append(_push)
-    connection.subscriptions[msg["id"]] = lambda: pages.remove(_push)
-    connection.send_result(msg["id"], rt.snapshot())
-
-
-@callback
-def push_state(hass: HomeAssistant, rt: IQLightRuntime) -> None:
-    """Send the current state to every open panel and card."""
-    if pages := hass.data[DOMAIN].get("pages"):
-        state = rt.snapshot()
-        for push in list(pages):
-            push(state)
+    connection.send_result(msg["id"])
+    connection.subscriptions[msg["id"]] = hass.data[PAGES].open(
+        partial(connection.send_event, msg["id"]), state, whole="changes" not in msg
+    )
 
 
 @websocket_api.websocket_command(

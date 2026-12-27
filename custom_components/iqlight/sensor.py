@@ -6,6 +6,7 @@ from functools import partial
 from typing import Any
 
 from homeassistant.components.sensor import SensorEntity
+from homeassistant.const import MATCH_ALL
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
@@ -81,6 +82,9 @@ class IQLightActiveProfileSensor(IQLightEntity, SensorEntity):
 
 class IQLightRoomSensor(IQLightRoomEntity, SensorEntity):
     """Shows how a room is currently controlled (motion, paused, window, mode light)."""
+
+    # Timers and texts that change with every motion. The Protokoll has them for 7 days.
+    _unrecorded_attributes = frozenset({MATCH_ALL})
 
     def __init__(self, runtime: IQLightRuntime, room: Room) -> None:
         super().__init__(runtime, f"room_{room.id}", room, "Raum")

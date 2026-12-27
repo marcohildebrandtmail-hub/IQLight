@@ -9,6 +9,7 @@ import {
   groupItemsByArea,
   itemSummary,
   liveSubscription,
+  nextState,
   moveDraft,
   openDraft,
   percentToBrightness,
@@ -130,7 +131,7 @@ test("liveSubscription comes back after a Home Assistant restart", async () => {
     retryMs: 5,
   });
   await wait(1);
-  conn.subs[0]("a");
+  conn.subs[0]({ state: "a" });
   assert.equal(conn.options.resubscribe, false);
 
   // Reconnected, but IQLight is not loaded yet: keep trying, complain only once.
@@ -142,16 +143,27 @@ test("liveSubscription comes back after a Home Assistant restart", async () => {
   await wait(20);
   assert.equal(conn.subs.length, 2);
   assert.equal(opened, 2);
-  conn.subs[0]("stale");
-  conn.subs[1]("b");
+  conn.subs[0]({ state: "stale" });
+  conn.subs[1]({ state: "b" });
   assert.deepEqual(seen, ["a", "b"]);
 
   stop();
   await wait(1);
   assert.equal(conn.unsubscribed, 1);
   assert.equal(conn.ready.length, 0);
-  conn.subs[1]("late");
+  conn.subs[1]({ state: "late" });
   assert.deepEqual(seen, ["a", "b"]);
+});
+
+test("nextState applies only what changed", () => {
+  const flur = { status: "motion" };
+  const state = nextState(null, { state: { enabled: true, rooms: [1], room_status: { flur, bad: {} } } });
+  const next = nextState(state, { changes: { enabled: false }, room_status: { bad: { status: "paused" } } });
+  assert.deepEqual(next, { enabled: false, rooms: [1], room_status: { flur, bad: { status: "paused" } } });
+  assert.equal(state.enabled, true); // the page may still be showing the old one
+  assert.deepEqual(state.room_status.bad, {});
+  const gone = nextState(next, { changes: { room_status: { flur } } });
+  assert.deepEqual(gone.room_status, { flur });
 });
 
 test("liveSubscription stopped while connecting leaves nothing behind", async () => {

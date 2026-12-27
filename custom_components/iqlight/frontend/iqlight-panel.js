@@ -1,5 +1,5 @@
-/* IQLight 0.45.0 · native ES module sidebar panel · zero build step */
-import { DESIGN_CSS, LOGO, masterSwitch } from "./iqlight-design.js?v=0.45.0";
+/* IQLight 0.45.1 · native ES module sidebar panel · zero build step */
+import { DESIGN_CSS, LOGO, masterSwitch } from "./iqlight-design.js?v=0.45.1";
 import {
   PRESET_COLORS,
   PRESET_ICONS,
@@ -13,8 +13,8 @@ import {
   openDraft,
   percentToBrightness,
   profileStatsText,
-} from "./iqlight-utils.js?v=0.45.0";
-import { bindCombinedTab, renderCombinedTab } from "./iqlight-combined.js?v=0.45.0";
+} from "./iqlight-utils.js?v=0.45.1";
+import { bindCombinedTab, renderCombinedTab } from "./iqlight-combined.js?v=0.45.1";
 import {
   bindModeRooms,
   bindRoomsTab,
@@ -24,9 +24,9 @@ import {
   renderRoomsTab,
   roomEditorDirty,
   setDaylightContext,
-} from "./iqlight-rooms.js?v=0.45.0";
-import { bindCardDrag } from "./iqlight-sort.js?v=0.45.0";
-import { bindDaylightTab, renderDaylightTab } from "./iqlight-daylight.js?v=0.45.0";
+} from "./iqlight-rooms.js?v=0.45.1";
+import { bindCardDrag } from "./iqlight-sort.js?v=0.45.1";
+import { bindDaylightTab, renderDaylightTab } from "./iqlight-daylight.js?v=0.45.1";
 import {
   OVERVIEW_CSS,
   bindOverviewTab,
@@ -35,11 +35,11 @@ import {
   litRooms,
   renderOverviewTab,
   tickOverview,
-} from "./iqlight-overview.js?v=0.45.0";
-import { LOG_CSS, bindLogTab, renderLogTab, tickLog } from "./iqlight-log.js?v=0.45.0";
+} from "./iqlight-overview.js?v=0.45.1";
+import { LOG_CSS, bindLogTab, renderLogTab, tickLog } from "./iqlight-log.js?v=0.45.1";
 
-const FRONTEND_VERSION = "0.45.0";
-const PANEL_TAG = "iqlight-panel-0-45-0";
+const FRONTEND_VERSION = "0.45.1";
+const PANEL_TAG = "iqlight-panel-0-45-1";
 
 // Lamps report their new state a moment after the command (Hue up to a few seconds).
 const LIGHTS_SETTLE_MS = 5000;
@@ -1230,7 +1230,6 @@ class IQLightPanel extends HTMLElement {
         this._renderUnlessTyping();
       },
       onOpen: async () => {
-        this._state = await this._hass.callWS({ type: "iqlight/get" });
         this._catalog = await this._hass.callWS({ type: "iqlight/catalog" });
         this._renderUnlessTyping();
       },
@@ -1832,13 +1831,11 @@ class IQLightPanel extends HTMLElement {
                  </div>`
               : ""
           }
-          <div style="margin-top:12px;">
+          ${
+            this._state?.settings?.sync_blockers_enabled // without it they have no effect
+              ? `<div style="margin-top:12px;">
             <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;margin-bottom:6px;">
-              <div style="font-size:12px;font-weight:600;">Zusätzliche Blocker-Helfer${
-                this._state?.settings?.sync_blockers_enabled
-                  ? ""
-                  : ` <span class="item-meta">(wirkt erst bei aktiver Blocker-Synchronisation)</span>`
-              }</div>
+              <div style="font-size:12px;font-weight:600;">Zusätzliche Blocker-Helfer</div>
               ${
                 cat.blockers.length > visibleBlockers.length || this._showAllBlockers
                   ? `<button type="button" class="btn btn-sm" id="ed-show-blockers">${this._showAllBlockers ? "Nur relevante zeigen" : `Alle ${cat.blockers.length} zeigen`}</button>`
@@ -1857,7 +1854,9 @@ class IQLightPanel extends HTMLElement {
                   : `<span class="item-meta">Keine passenden Helfer gefunden.</span>`
               }
             </div>
-          </div>
+          </div>`
+              : ""
+          }
         </div>
       </details>
 

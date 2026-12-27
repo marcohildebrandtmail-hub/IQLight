@@ -1,4 +1,4 @@
-/* IQLight 0.45.0 · pure frontend utilities · zero dependencies */
+/* IQLight 0.45.1 · pure frontend utilities · zero dependencies */
 
 export const PRESET_ICONS = [
   "mdi:lightbulb-group",
@@ -289,6 +289,14 @@ export async function callSave(hass, msg) {
   }
 }
 
+/** The state after `msg`: a whole one, or what changed since the message before. */
+export function nextState(state, msg) {
+  if (msg.state) return msg.state;
+  const next = { ...state, ...msg.changes };
+  if (msg.room_status) next.room_status = { ...next.room_status, ...msg.room_status };
+  return next;
+}
+
 /**
  * Live state updates that survive a Home Assistant restart.
  *
@@ -311,14 +319,17 @@ export function liveSubscription(connection, { onState, onOpen, onError, retryMs
   const open = async () => {
     const mine = ++run;
     let failures = 0;
+    let state = null; // what IQLight thinks this page has
     clearTimeout(timer);
     const attempt = async () => {
       try {
         const sub = await connection.subscribeMessage(
           (msg) => {
-            if (!stopped && mine === run) onState(msg);
+            if (stopped || mine !== run) return;
+            state = nextState(state, msg);
+            onState(state);
           },
-          { type: "iqlight/subscribe" },
+          { type: "iqlight/subscribe", changes: true },
           { resubscribe: false }
         );
         if (stopped || mine !== run) {

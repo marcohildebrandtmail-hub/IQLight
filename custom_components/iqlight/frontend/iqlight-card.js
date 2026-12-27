@@ -1,6 +1,6 @@
-/* IQLight 0.45.0 · custom Lovelace card · zero dependencies */
-import { escapeHtml, liveSubscription } from "./iqlight-utils.js?v=0.45.0";
-import { DESIGN_CSS, LOGO, masterSwitch } from "./iqlight-design.js?v=0.45.0";
+/* IQLight 0.45.1 · custom Lovelace card · zero dependencies */
+import { escapeHtml, liveSubscription } from "./iqlight-utils.js?v=0.45.1";
+import { DESIGN_CSS, LOGO, masterSwitch } from "./iqlight-design.js?v=0.45.1";
 
 const NOT_ALLOWED = "Dein Benutzerkonto hat dafür keine Berechtigung.";
 
@@ -25,7 +25,7 @@ ha-card {
 .master-btn span { display: none; }
 .grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 135px), 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 160px), 1fr));
   gap: 8px;
 }
 .tile {
@@ -114,10 +114,6 @@ class IQLightCard extends HTMLElement {
         this._state = msg;
         this._render();
       },
-      onOpen: async () => {
-        this._state = await this._hass.callWS({ type: "iqlight/get" });
-        this._render();
-      },
       onError: (err) => {
         this._denied = err?.code === "unauthorized";
         this._render();
@@ -177,11 +173,30 @@ class IQLightCard extends HTMLElement {
   }
 
   _render() {
+    // Most changes in a room are not visible here: keep the focus and what is being pressed.
+    const html = this._html();
+    if (html === this._shown) return;
+    this._shown = html;
+    this.shadowRoot.innerHTML = html;
+    this.shadowRoot.getElementById("master-btn")?.addEventListener("click", () =>
+      this._setEnabled(this._state.enabled === false)
+    );
+    this.shadowRoot.querySelectorAll("[data-id]").forEach((el) =>
+      el.addEventListener("click", () => this._activate(el.dataset.id))
+    );
+    this.shadowRoot.querySelectorAll("[data-room-switch]").forEach((el) =>
+      el.addEventListener("click", () =>
+        this._setRoomEnabled(el.dataset.roomSwitch, el.dataset.on !== "1")
+      )
+    );
+    this.shadowRoot.getElementById("undo-btn")?.addEventListener("click", () => this._undo());
+  }
+
+  _html() {
     const title = this._config.title || "IQLight";
     const st = this._state;
     if (!st) {
-      this.shadowRoot.innerHTML = `<style>${CARD_CSS}</style><ha-card><div class="title">${escapeHtml(title)}</div>${this._denied ? `<div class="status">${NOT_ALLOWED}</div>` : ""}</ha-card>`;
-      return;
+      return `<style>${CARD_CSS}</style><ha-card><div class="title">${escapeHtml(title)}</div>${this._denied ? `<div class="status">${NOT_ALLOWED}</div>` : ""}</ha-card>`;
     }
 
     const enabled = st.enabled !== false;
@@ -189,7 +204,7 @@ class IQLightCard extends HTMLElement {
     const activeRoomCount = rooms.filter((rm) => Boolean(st.room_status?.[rm.id]?.room_switch)).length;
     const partialActive = !enabled && activeRoomCount > 0;
     const canActivate = this._canActivate();
-    this.shadowRoot.innerHTML = `
+    return `
       <style>${CARD_CSS}</style>
       <ha-card>
         <div class="head">
@@ -238,17 +253,22 @@ class IQLightCard extends HTMLElement {
         }
       </ha-card>
     `;
+  }
 
-    this.shadowRoot.getElementById("master-btn")?.addEventListener("click", () => this._setEnabled(!enabled));
-    this.shadowRoot.querySelectorAll("[data-id]").forEach((el) =>
-      el.addEventListener("click", () => this._activate(el.dataset.id))
-    );
-    this.shadowRoot.querySelectorAll("[data-room-switch]").forEach((el) =>
-      el.addEventListener("click", () =>
-        this._setRoomEnabled(el.dataset.roomSwitch, el.dataset.on !== "1")
-      )
-    );
-    this.shadowRoot.getElementById("undo-btn")?.addEventListener("click", () => this._undo());
+  static getStubConfig() {
+    return {};
+  }
+
+  static getConfigForm() {
+    return {
+      schema: [{ name: "title", selector: { text: {} } }],
+      computeLabel: () => "Überschrift",
+      computeHelper: () => "Leer lassen für „IQLight“",
+    };
+  }
+
+  getGridOptions() {
+    return { columns: 12, min_columns: 6 };
   }
 
   getCardSize() {
