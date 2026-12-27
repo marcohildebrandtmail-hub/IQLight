@@ -25,6 +25,7 @@ jobs:
         with:
           node-version: "24"
       - run: for f in custom_components/iqlight/frontend/*.js; do node --check "$f" || exit 1; done
+      - run: npx --yes eslint@9.39.5 custom_components/iqlight/frontend
       - run: node --test tests/frontend/*.test.mjs
   home-assistant:
     name: Home Assistant ${{ matrix.ha }}
