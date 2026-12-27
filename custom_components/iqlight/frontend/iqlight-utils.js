@@ -1,4 +1,4 @@
-/* IQLight 0.42.0 · pure frontend utilities · zero dependencies */
+/* IQLight 0.43.0 · pure frontend utilities · zero dependencies */
 
 export const PRESET_ICONS = [
   "mdi:lightbulb-group",
@@ -50,6 +50,36 @@ export function percentToBrightness(pct) {
   const num = Number(pct);
   if (Number.isNaN(num)) return 255;
   return Math.max(1, Math.min(255, Math.round((num / 100) * 255)));
+}
+
+// The two brightnesses of the room (%) at which „Zweipunkt“ sets a lamp.
+export const LOW_POINT = 10;
+export const HIGH_POINT = 100;
+
+/** Correction of a lamp with all its values; anything missing gets its default. */
+export function calibrationOf(raw) {
+  const num = (value, fallback) => Math.round(Number(value ?? fallback));
+  return {
+    kelvin_offset: num(raw?.kelvin_offset, 0),
+    brightness_scale: num(raw?.brightness_scale, 100),
+    brightness_mode: raw?.brightness_mode === "points" ? "points" : "percent",
+    brightness_low: num(raw?.brightness_low, LOW_POINT),
+    brightness_high: num(raw?.brightness_high, HIGH_POINT),
+  };
+}
+
+/** Brightness (%) the lamp gets when the room is at `room` %, like `lamp_brightness` in Python. */
+export function lampPercent(raw, room) {
+  const cal = calibrationOf(raw);
+  let value = (room * cal.brightness_scale) / 100;
+  if (cal.brightness_mode === "points") {
+    const { brightness_low: low, brightness_high: high } = cal;
+    value =
+      room <= LOW_POINT
+        ? (room * low) / LOW_POINT
+        : low + ((room - LOW_POINT) * (high - low)) / (HIGH_POINT - LOW_POINT);
+  }
+  return Math.max(1, Math.min(100, Math.round(value)));
 }
 
 export function itemSwatchColor(item) {

@@ -6,6 +6,7 @@ import unittest
 
 from tests._ha_stub import load_submodule
 
+combined = load_submodule("combined_lights")
 const = load_submodule("const")
 models = load_submodule("models")
 
@@ -212,19 +213,21 @@ class TestModels(unittest.TestCase):
             }
         )
         cl = cfg.combined_lights["arbeitsplatte"]
-        self.assertEqual(cl.kelvin_offset, -350)
-        self.assertEqual(cl.brightness_scale, 120)
-        self.assertEqual(cfg.combined_lights["clamped"].kelvin_offset, 1500)
-        self.assertEqual(cfg.combined_lights["clamped"].brightness_scale, 25)
+        self.assertEqual(cl.calibration.kelvin_offset, -350)
+        self.assertEqual(cl.calibration.brightness_scale, 120)
+        self.assertEqual(cfg.combined_lights["clamped"].calibration.kelvin_offset, 1500)
+        self.assertEqual(cfg.combined_lights["clamped"].calibration.brightness_scale, 25)
         self.assertEqual(list(cfg.light_calibrations.keys()), ["light.hue_kueche"])
 
         restored = models.Configuration.from_dict(cfg.to_dict())
         self.assertEqual(
-            restored.light_calibrations["light.hue_kueche"].to_dict(),
-            {"kelvin_offset": 400, "brightness_scale": 80},
+            restored.light_calibrations["light.hue_kueche"],
+            combined.LightCalibration(kelvin_offset=400, brightness_scale=80),
         )
-        self.assertEqual(restored.combined_lights["arbeitsplatte"].kelvin_offset, -350)
-        self.assertEqual(restored.combined_lights["arbeitsplatte"].brightness_scale, 120)
+        self.assertEqual(
+            restored.combined_lights["arbeitsplatte"].calibration,
+            combined.LightCalibration(kelvin_offset=-350, brightness_scale=120),
+        )
 
 
 if __name__ == "__main__":

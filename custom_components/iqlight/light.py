@@ -30,6 +30,8 @@ from .runtime import IQLightRuntime
 
 _LOGGER = logging.getLogger(__name__)
 _UNAVAILABLE = ("unavailable", "unknown")
+# Shelly dimmers only know whole percents and report a brightness up to 2 of 255 off.
+CHANNEL_ROUNDING = 2
 
 
 async def async_setup_entry(
@@ -119,11 +121,10 @@ class IQLightCombinedLight(IQLightEntity, RestoreEntity, LightEntity):
                 self._last_kelvin,
                 cfg.min_kelvin,
                 cfg.max_kelvin,
-                kelvin_offset=cfg.kelvin_offset,
-                brightness_scale=cfg.brightness_scale,
+                cal=cfg.calibration,
                 mix_mode=cfg.mix_mode,
             )
-            if abs(w_live - exp_w) <= 1 and abs(c_live - exp_c) <= 1:
+            if max(abs(w_live - exp_w), abs(c_live - exp_c)) <= CHANNEL_ROUNDING:
                 return True, self._last_brightness, self._last_kelvin
         is_on, bri, kelvin = channels_to_cct(
             w_on,
@@ -132,8 +133,7 @@ class IQLightCombinedLight(IQLightEntity, RestoreEntity, LightEntity):
             c_bri,
             cfg.min_kelvin,
             cfg.max_kelvin,
-            kelvin_offset=cfg.kelvin_offset,
-            brightness_scale=cfg.brightness_scale,
+            cal=cfg.calibration,
             mix_mode=cfg.mix_mode,
         )
         if is_on:
@@ -177,8 +177,7 @@ class IQLightCombinedLight(IQLightEntity, RestoreEntity, LightEntity):
             "iqlight_combined_id": self._light_id,
             "warm_entity_id": cfg.warm_entity_id,
             "cold_entity_id": cfg.cold_entity_id,
-            "kelvin_offset": cfg.kelvin_offset,
-            "brightness_scale": cfg.brightness_scale,
+            **cfg.calibration.to_dict(),
         }
 
     def _sync_area(self) -> None:
@@ -330,8 +329,7 @@ class IQLightCombinedLight(IQLightEntity, RestoreEntity, LightEntity):
             kelvin,
             cfg.min_kelvin,
             cfg.max_kelvin,
-            kelvin_offset=cfg.kelvin_offset,
-            brightness_scale=cfg.brightness_scale,
+            cal=cfg.calibration,
             mix_mode=cfg.mix_mode,
         )
         transition = kwargs.get(ATTR_TRANSITION)

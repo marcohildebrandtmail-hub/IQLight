@@ -14,7 +14,7 @@ Multi-channel controllers like Shelly Plus RGBW PM expose separate brightness-on
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 from homeassistant.core import HomeAssistant
@@ -29,6 +29,14 @@ MIN_KELVIN_OFFSET = -1500
 MAX_KELVIN_OFFSET = 1500
 MIN_BRIGHTNESS_SCALE = 25
 MAX_BRIGHTNESS_SCALE = 200
+# Brightness per lamp, either one factor for every brightness ("percent") or what the lamp
+# gets at two brightnesses of the room ("points"). The two ranges cover the same as the
+# factor and never touch, so more light in the room always means more light on the lamp.
+BRIGHTNESS_MODES = ("percent", "points")
+LOW_POINT = 10
+HIGH_POINT = 100
+MIN_LOW, MAX_LOW = 1, 20
+MIN_HIGH, MAX_HIGH = 25, 100
 _MIN_KELVIN_LO = 1500
 _MIN_KELVIN_HI = 6500
 _MAX_KELVIN_LO = 2000
@@ -76,30 +84,81 @@ def new_combined_light_id(name: str, existing: set[str] | dict[str, Any]) -> str
 
 @dataclass
 class LightCalibration:
-    """Per-light kelvin shift and brightness scaling factor."""
+    """Per-light kelvin shift and brightness correction.
+
+    The values of the brightness mode that is not in use are kept, so nothing is lost
+    when switching back and forth.
+    """
 
     kelvin_offset: int = 0
     brightness_scale: int = 100
+    brightness_mode: str = "percent"
+    brightness_low: int = LOW_POINT  # % on the lamp when the room is at LOW_POINT %
+    brightness_high: int = HIGH_POINT  # % on the lamp when the room is at HIGH_POINT %
+
+    def keeps_brightness(self) -> bool:
+        """True if the lamp simply gets the brightness of the room."""
+        if self.brightness_mode == "points":
+            return (self.brightness_low, self.brightness_high) == (LOW_POINT, HIGH_POINT)
+        return self.brightness_scale == 100
 
     def is_identity(self) -> bool:
-        return self.kelvin_offset == 0 and self.brightness_scale == 100
+        return self.kelvin_offset == 0 and self.keeps_brightness()
 
-    def to_dict(self) -> dict[str, int]:
+    def lamp_brightness(self, room: float, full: int = 255) -> int:
+        """What the lamp gets when the room is at `room` (1..full)."""
+        if self.brightness_mode != "points":
+            return max(1, min(full, int(round(room * self.brightness_scale / 100.0))))
+        x, low, high = self._points(full)
+        if room <= x:
+            value = room * low / x
+        else:
+            value = low + (room - x) * (high - low) / (full - x)
+        # Below 1 % some dimmers (Shelly) switch the lamp off.
+        return max(1, int(round(full / 100.0)), min(full, int(round(value))))
+
+    def room_brightness(self, lamp: float, full: int = 255) -> int:
+        """Inverse of `lamp_brightness`: at which brightness the lamp gets `lamp`."""
+        if self.brightness_mode != "points":
+            value = lamp * 100.0 / self.brightness_scale
+        else:
+            x, low, high = self._points(full)
+            if lamp <= low:
+                value = lamp * x / low
+            else:
+                value = x + (lamp - low) * (full - x) / (high - low)
+        return max(1, min(full, int(round(value))))
+
+    def _points(self, full: int) -> tuple[float, float, float]:
+        """Room brightness of the low point, and what the lamp gets at both points."""
+        low, high = self.brightness_low, self.brightness_high
+        return full * LOW_POINT / 100.0, full * low / 100.0, full * high / 100.0
+
+    def to_dict(self) -> dict[str, Any]:
         return {
             "kelvin_offset": self.kelvin_offset,
             "brightness_scale": self.brightness_scale,
+            "brightness_mode": self.brightness_mode,
+            "brightness_low": self.brightness_low,
+            "brightness_high": self.brightness_high,
         }
 
     @classmethod
     def from_dict(cls, raw: dict[str, Any] | None) -> LightCalibration:
         if not isinstance(raw, dict):
             return cls()
+        mode = str(raw.get("brightness_mode") or "").strip().lower()
         return cls(
             kelvin_offset=_clamp_int(
                 raw.get("kelvin_offset"), 0, MIN_KELVIN_OFFSET, MAX_KELVIN_OFFSET
             ),
             brightness_scale=_clamp_int(
                 raw.get("brightness_scale"), 100, MIN_BRIGHTNESS_SCALE, MAX_BRIGHTNESS_SCALE
+            ),
+            brightness_mode=mode if mode in BRIGHTNESS_MODES else "percent",
+            brightness_low=_clamp_int(raw.get("brightness_low"), LOW_POINT, MIN_LOW, MAX_LOW),
+            brightness_high=_clamp_int(
+                raw.get("brightness_high"), HIGH_POINT, MIN_HIGH, MAX_HIGH
             ),
         )
 
@@ -114,10 +173,8 @@ def calibrate_profile_item(item: Any, cal: LightCalibration | None) -> Any:
     ):
         return item
     updates: dict[str, int] = {}
-    if item.brightness is not None and cal.brightness_scale != 100:
-        updates["brightness"] = max(
-            1, min(255, int(round(item.brightness * cal.brightness_scale / 100.0)))
-        )
+    if item.brightness is not None and not cal.keeps_brightness():
+        updates["brightness"] = cal.lamp_brightness(item.brightness)
     if item.color_temp_kelvin is not None and cal.kelvin_offset != 0:
         updates["color_temp_kelvin"] = max(
             1500, min(10000, int(round(item.color_temp_kelvin + cal.kelvin_offset)))
@@ -134,10 +191,8 @@ def uncalibrate_profile_item(item: Any, cal: LightCalibration | None) -> Any:
     if cal is None or cal.is_identity() or item.domain != "light" or item.state != "on":
         return item
     updates: dict[str, int] = {}
-    if item.brightness is not None and cal.brightness_scale != 100:
-        updates["brightness"] = max(
-            1, min(255, int(round(item.brightness * 100.0 / cal.brightness_scale)))
-        )
+    if item.brightness is not None and not cal.keeps_brightness():
+        updates["brightness"] = cal.room_brightness(item.brightness)
     if item.color_temp_kelvin is not None and cal.kelvin_offset != 0:
         updates["color_temp_kelvin"] = max(
             1500, min(10000, int(round(item.color_temp_kelvin - cal.kelvin_offset)))
@@ -156,8 +211,7 @@ class CombinedLight:
     min_kelvin: int = DEFAULT_MIN_KELVIN
     max_kelvin: int = DEFAULT_MAX_KELVIN
     area_id: str | None = None
-    kelvin_offset: int = 0
-    brightness_scale: int = 100
+    calibration: LightCalibration = field(default_factory=LightCalibration)
     mix_mode: str = DEFAULT_MIX_MODE
 
     def to_dict(self) -> dict[str, Any]:
@@ -169,8 +223,7 @@ class CombinedLight:
             "min_kelvin": self.min_kelvin,
             "max_kelvin": self.max_kelvin,
             "area_id": self.area_id,
-            "kelvin_offset": self.kelvin_offset,
-            "brightness_scale": self.brightness_scale,
+            **self.calibration.to_dict(),
             "mix_mode": self.mix_mode,
         }
 
@@ -201,12 +254,6 @@ class CombinedLight:
         mix_mode = str(raw.get("mix_mode") or DEFAULT_MIX_MODE).strip().lower()
         if mix_mode not in MIX_MODES:
             mix_mode = DEFAULT_MIX_MODE
-        kelvin_offset = _clamp_int(
-            raw.get("kelvin_offset"), 0, MIN_KELVIN_OFFSET, MAX_KELVIN_OFFSET
-        )
-        brightness_scale = _clamp_int(
-            raw.get("brightness_scale"), 100, MIN_BRIGHTNESS_SCALE, MAX_BRIGHTNESS_SCALE
-        )
         return cls(
             id=cid,
             name=name,
@@ -215,8 +262,7 @@ class CombinedLight:
             min_kelvin=min_k,
             max_kelvin=max_k,
             area_id=area_id,
-            kelvin_offset=kelvin_offset,
-            brightness_scale=brightness_scale,
+            calibration=LightCalibration.from_dict(raw),
             mix_mode=mix_mode,
         )
 
@@ -226,8 +272,7 @@ def cct_to_channels(
     kelvin: int,
     min_kelvin: int = DEFAULT_MIN_KELVIN,
     max_kelvin: int = DEFAULT_MAX_KELVIN,
-    kelvin_offset: int = 0,
-    brightness_scale: int = 100,
+    cal: LightCalibration | None = None,
     mix_mode: str = "constant",
 ) -> tuple[int, int]:
     """Convert target (brightness 0..255, kelvin) into (warm, cold) channel brightness.
@@ -239,9 +284,9 @@ def cct_to_channels(
     bri_in = max(0, min(255, int(round(brightness))))
     if bri_in <= 0:
         return 0, 0
-    scale = max(MIN_BRIGHTNESS_SCALE, min(MAX_BRIGHTNESS_SCALE, brightness_scale)) / 100.0
-    bri = max(1, min(255, int(round(bri_in * scale))))
-    shifted_k = max(min_kelvin, min(max_kelvin, float(kelvin) + float(kelvin_offset)))
+    cal = cal or LightCalibration()
+    bri = cal.lamp_brightness(bri_in)
+    shifted_k = max(min_kelvin, min(max_kelvin, float(kelvin) + float(cal.kelvin_offset)))
     span = max(1, max_kelvin - min_kelvin)
     ratio = max(0.0, min(1.0, (shifted_k - min_kelvin) / span))
     if mix_mode == "max":
@@ -265,8 +310,7 @@ def channels_to_cct(
     cold_bri: int | None,
     min_kelvin: int = DEFAULT_MIN_KELVIN,
     max_kelvin: int = DEFAULT_MAX_KELVIN,
-    kelvin_offset: int = 0,
-    brightness_scale: int = 100,
+    cal: LightCalibration | None = None,
     mix_mode: str = "constant",
 ) -> tuple[bool, int | None, int | None]:
     """Infer (is_on, brightness 1..255, kelvin) from live warm/cold dimmer states."""
@@ -282,11 +326,10 @@ def channels_to_cct(
         level = total
         ratio = c / total
     raw_kelvin = min_kelvin + ratio * (max_kelvin - min_kelvin)
-    kelvin = int(round(raw_kelvin - float(kelvin_offset)))
+    cal = cal or LightCalibration()
+    kelvin = int(round(raw_kelvin - float(cal.kelvin_offset)))
     kelvin = max(min_kelvin, min(max_kelvin, kelvin))
-    scale = max(MIN_BRIGHTNESS_SCALE, min(MAX_BRIGHTNESS_SCALE, brightness_scale)) / 100.0
-    bri = int(round(level / scale))
-    return True, max(1, min(255, bri)), kelvin
+    return True, cal.room_brightness(level), kelvin
 
 
 def _parse_single_text(text: str) -> tuple[str, str, bool] | None:
