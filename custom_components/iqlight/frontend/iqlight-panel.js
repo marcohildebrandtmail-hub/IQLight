@@ -39,7 +39,7 @@ import {
 import { LOG_CSS, bindLogTab, renderLogTab, tickLog } from "./iqlight-log.js?v=0.49.1";
 
 const FRONTEND_VERSION = "0.49.1";
-const PANEL_TAG = "iqlight-panel-0-49-0";
+const PANEL_TAG = "iqlight-panel-0-49-1";
 
 // Lamps report their new state a moment after the command (Hue up to a few seconds).
 const LIGHTS_SETTLE_MS = 5000;
