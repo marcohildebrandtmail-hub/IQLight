@@ -80,3 +80,16 @@ async def test_a_foreign_page_is_not_replaced(hass: HomeAssistant, add_iqlight) 
     entry = await add_iqlight()
     assert entry.state is ConfigEntryState.SETUP_ERROR
     assert hass.data[frontend.DATA_PANELS]["iqlight"].component_name == "iframe"
+
+
+async def test_sidebar_entry_is_hidden_when_iqhome_is_configured(
+    hass: HomeAssistant, add_iqlight
+) -> None:
+    from pytest_homeassistant_custom_component.common import MockConfigEntry
+
+    MockConfigEntry(domain="iqhome", title="IQHome").add_to_hass(hass)
+    entry = await add_iqlight()
+    assert entry.state is ConfigEntryState.LOADED
+    panel = hass.data[frontend.DATA_PANELS]["iqlight"]
+    assert panel.sidebar_title is None
+

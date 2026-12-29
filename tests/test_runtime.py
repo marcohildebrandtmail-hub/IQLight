@@ -303,9 +303,12 @@ class RuntimeTests(RuntimeCase):
 
     async def test_publish_dispatches_companion_signal_and_group_inputs(self) -> None:
         self.hass._signals = []
+        self.hass.data = {"frontend_panels": {"iqhome": object(), "iqalarm": object()}}
         self.rt.publish()
         self.assertEqual(self.hass._signals, ["iqlight_update"])
-        groups = self.rt.snapshot()["room_status"][self.room.id]["groups"]
+        snap = self.rt.snapshot()
+        self.assertEqual(snap["companion_paths"], {"iqhome": "/iqhome", "iqalarm": "/iqalarm"})
+        groups = snap["room_status"][self.room.id]["groups"]
         self.assertEqual(groups[0]["motion_sensors"], [MOTION])
         self.assertEqual(groups[0]["switches"], list(self.room.switches))
 

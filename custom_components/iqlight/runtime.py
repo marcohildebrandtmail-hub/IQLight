@@ -826,7 +826,13 @@ class IQLightRuntime:
             },
             "daylight": self.config.daylight.to_dict(),
             "daylight_status": self.daylight_status(),
+            "companion_paths": self._companion_paths(),
         }
+
+    def _companion_paths(self) -> dict[str, str]:
+        data = getattr(self.hass, "data", None)
+        panels = data.get("frontend_panels", {}) if isinstance(data, dict) else {}
+        return {dom: f"/{dom}" for dom in ("iqhome", "iqalarm") if dom in panels}
 
     async def activate_profile(
         self,

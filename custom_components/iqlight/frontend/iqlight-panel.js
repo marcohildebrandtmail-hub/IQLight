@@ -1,5 +1,5 @@
-/* IQLight 0.48.0 · native ES module sidebar panel · zero build step */
-import { DESIGN_CSS, LOGO, masterSwitch } from "./iqlight-design.js?v=0.48.0";
+/* IQLight 0.49.0 · native ES module sidebar panel · zero build step */
+import { DESIGN_CSS, LOGO, masterSwitch } from "./iqlight-design.js?v=0.49.0";
 import {
   PRESET_COLORS,
   PRESET_ICONS,
@@ -13,8 +13,8 @@ import {
   openDraft,
   percentToBrightness,
   profileStatsText,
-} from "./iqlight-utils.js?v=0.48.0";
-import { bindCombinedTab, renderCombinedTab } from "./iqlight-combined.js?v=0.48.0";
+} from "./iqlight-utils.js?v=0.49.0";
+import { bindCombinedTab, renderCombinedTab } from "./iqlight-combined.js?v=0.49.0";
 import {
   bindModeRooms,
   bindRoomsTab,
@@ -24,9 +24,9 @@ import {
   renderRoomsTab,
   roomEditorDirty,
   setDaylightContext,
-} from "./iqlight-rooms.js?v=0.48.0";
-import { bindCardDrag } from "./iqlight-sort.js?v=0.48.0";
-import { bindDaylightTab, renderDaylightTab } from "./iqlight-daylight.js?v=0.48.0";
+} from "./iqlight-rooms.js?v=0.49.0";
+import { bindCardDrag } from "./iqlight-sort.js?v=0.49.0";
+import { bindDaylightTab, renderDaylightTab } from "./iqlight-daylight.js?v=0.49.0";
 import {
   OVERVIEW_CSS,
   bindOverviewTab,
@@ -35,11 +35,11 @@ import {
   litRooms,
   renderOverviewTab,
   tickOverview,
-} from "./iqlight-overview.js?v=0.48.0";
-import { LOG_CSS, bindLogTab, renderLogTab, tickLog } from "./iqlight-log.js?v=0.48.0";
+} from "./iqlight-overview.js?v=0.49.0";
+import { LOG_CSS, bindLogTab, renderLogTab, tickLog } from "./iqlight-log.js?v=0.49.0";
 
-const FRONTEND_VERSION = "0.48.0";
-const PANEL_TAG = "iqlight-panel-0-48-0";
+const FRONTEND_VERSION = "0.49.0";
+const PANEL_TAG = "iqlight-panel-0-49-0";
 
 // Lamps report their new state a moment after the command (Hue up to a few seconds).
 const LIGHTS_SETTLE_MS = 5000;
@@ -72,9 +72,45 @@ ${LOG_CSS}
   border-bottom: 1px solid var(--iq-line);
 }
 .ha-nav, .ha-nav-brand, .ha-nav-btn { display: flex; align-items: center; }
-.ha-nav { gap: 18px; min-height: 68px; }
+.ha-nav { gap: 12px; min-height: 68px; }
 .ha-nav-brand { gap: 10px; margin-right: auto; }
 .ha-nav-title { font-size: 22px; letter-spacing: -.7px; font-weight: 700; }
+.iq-app-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 3px;
+  border-radius: 12px;
+  background: var(--iq-soft);
+  border: 1px solid var(--iq-line);
+}
+.iq-app-switch:empty { display: none; }
+.iq-app-pill {
+  appearance: none;
+  border: none;
+  background: transparent;
+  color: var(--iq-muted);
+  font-size: 12.5px;
+  font-weight: 600;
+  padding: 5px 10px;
+  min-height: 32px;
+  border-radius: 9px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.iq-app-pill ha-icon { --mdc-icon-size: 16px; }
+.iq-app-pill:hover { color: var(--iq-ink); background: var(--iq-surface); }
+.iq-app-pill.active { background: var(--iq-primary); color: #fff; cursor: default; }
+@container panel (max-width: 620px) {
+  .iq-app-pill .app-long { display: none; }
+  .iq-app-pill { padding: 5px 8px; font-size: 12px; }
+}
+@container panel (max-width: 420px) {
+  .ha-nav-brand .ha-nav-title { display: none; }
+}
 .ha-nav-btn, .more summary {
   border: none;
   background: transparent;
@@ -1139,6 +1175,42 @@ class IQLightPanel extends HTMLElement {
     return content;
   }
 
+  _companionApps() {
+    const paths = this._state?.companion_paths || {};
+    const panels = this._hass?.panels || {};
+    const hasHome = Boolean(paths.iqhome || panels.iqhome);
+    const hasAlarm = Boolean(paths.iqalarm || panels.iqalarm);
+    if (!hasHome && !hasAlarm) return [];
+    const items = [];
+    if (hasHome) items.push({ id: "iqhome", long: "IQHome", short: "Home", icon: "mdi:home-heart", path: paths.iqhome || "/iqhome" });
+    items.push({ id: "iqlight", long: "IQLight", short: "Licht", icon: "mdi:lightbulb-group", active: true });
+    if (hasAlarm) items.push({ id: "iqalarm", long: "IQAlarm", short: "Alarm", icon: "mdi:shield-check", path: paths.iqalarm || "/iqalarm" });
+    return items;
+  }
+
+  _renderAppSwitch(nav) {
+    const box = nav.querySelector("#iq-app-switch");
+    if (!box) return;
+    const apps = this._companionApps();
+    const sig = apps.map((a) => `${a.id}:${a.path || ""}`).join("|");
+    if (box.dataset.sig === sig) return;
+    box.dataset.sig = sig;
+    if (!apps.length) {
+      box.innerHTML = "";
+      return;
+    }
+    box.innerHTML = apps
+      .map((app) =>
+        app.active
+          ? `<span class="iq-app-pill active" aria-current="page"><ha-icon icon="${app.icon}"></ha-icon><span class="app-long">${app.long}</span><span class="tab-short">${app.short}</span></span>`
+          : `<button type="button" class="iq-app-pill" data-app-path="${escapeHtml(app.path)}" title="Zu ${app.long} wechseln"><ha-icon icon="${app.icon}"></ha-icon><span class="app-long">${app.long}</span><span class="tab-short">${app.short}</span></button>`
+      )
+      .join("");
+    box.querySelectorAll("[data-app-path]").forEach((btn) =>
+      btn.addEventListener("click", () => this._navigatePath(btn.dataset.appPath))
+    );
+  }
+
   _renderNav() {
     const nav = this.shadowRoot.getElementById("iq-nav");
     if (!nav) return;
@@ -1147,6 +1219,7 @@ class IQLightPanel extends HTMLElement {
       const master = nav.querySelector("#btn-master-toggle");
       master.setAttribute("aria-checked", String(enabled));
       master.disabled = !this._state;
+      this._renderAppSwitch(nav);
       return;
     }
     nav.dataset.ready = "1";
@@ -1163,6 +1236,7 @@ class IQLightPanel extends HTMLElement {
           ${LOGO}
           <span class="ha-nav-title">IQLight</span>
         </div>
+        <nav id="iq-app-switch" class="iq-app-switch" aria-label="IQ-Apps"></nav>
         ${masterSwitch("btn-master-toggle", enabled)}
         <button class="ha-nav-btn" id="btn-ha-home" title="Zur Startseite" aria-label="Zur Startseite">
           <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -1176,6 +1250,15 @@ class IQLightPanel extends HTMLElement {
     master.addEventListener("click", () => this._setEnabled(this._state?.enabled === false));
     nav.querySelector("#btn-ha-menu").addEventListener("click", () => this._toggleHaMenu());
     nav.querySelector("#btn-ha-home").addEventListener("click", () => this._navigateHome());
+    this._renderAppSwitch(nav);
+  }
+
+  _navigatePath(path) {
+    if (path !== "/" && !this._confirmDiscard(null)) return;
+    window.history.pushState(null, "", path);
+    const ev = new Event("location-changed", { bubbles: true, composed: true });
+    ev.detail = { replace: false };
+    window.dispatchEvent(ev);
   }
 
   // Same event HA's and IQAlarm's menu buttons fire; opens the sidebar drawer.

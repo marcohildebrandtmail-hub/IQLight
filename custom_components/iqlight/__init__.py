@@ -9,7 +9,8 @@ from pathlib import Path
 import voluptuous as vol
 from homeassistant.components import frontend, panel_custom
 from homeassistant.components.http import StaticPathConfig
-from homeassistant.core import HomeAssistant, ServiceCall
+from homeassistant.config_entries import SIGNAL_CONFIG_ENTRY_CHANGED
+from homeassistant.core import HomeAssistant, ServiceCall, callback
 from homeassistant.exceptions import (
     ConfigEntryError,
     ConfigEntryNotReady,
@@ -17,7 +18,7 @@ from homeassistant.exceptions import (
 )
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import issue_registry as ir
-from homeassistant.helpers.dispatcher import async_dispatcher_send
+from homeassistant.helpers.dispatcher import async_dispatcher_connect, async_dispatcher_send
 from homeassistant.helpers.service import async_register_admin_service
 from homeassistant.helpers.typing import ConfigType
 
@@ -80,6 +81,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: IQLightConfigEntry) -> b
         )
 
     panel_registered = False
+    sidebar_hidden = _iqhome_active(hass)
     try:
         entry.async_on_unload(
             await async_setup_service_fields(hass, lambda: instance.config, instance.subscribe)
@@ -88,16 +90,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: IQLightConfigEntry) -> b
         if DOMAIN in hass.data.get(frontend.DATA_PANELS, {}):
             raise HomeAssistantError("Der Seitenpanel-Pfad /iqlight ist bereits belegt")
 
-        await panel_custom.async_register_panel(
-            hass,
-            frontend_url_path=DOMAIN,
-            webcomponent_name=PANEL_WEBCOMPONENT,
-            sidebar_title=NAME,
-            sidebar_icon="mdi:lightbulb-group",
-            module_url=f"/iqlight_static/iqlight-panel.js?v={VERSION}",
-            require_admin=True,
-            config_panel_domain=DOMAIN,
-        )
+        await _async_register_panel(hass, hide_sidebar=sidebar_hidden)
         panel_registered = True
 
         await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
@@ -108,11 +101,55 @@ async def async_setup_entry(hass: HomeAssistant, entry: IQLightConfigEntry) -> b
         await instance.stop()
         raise
 
+    async def _sync_sidebar(hide: bool) -> None:
+        if instance.stopped:
+            return
+        frontend.async_remove_panel(hass, DOMAIN)
+        await _async_register_panel(hass, hide_sidebar=hide)
+        instance.publish()
+
+    @callback
+    def _on_entry_changed(_change: object, changed_entry: object) -> None:
+        nonlocal sidebar_hidden
+        if instance.stopped or getattr(changed_entry, "domain", None) not in ("iqhome", "iqalarm"):
+            return
+        now_hidden = _iqhome_active(hass)
+        if now_hidden != sidebar_hidden:
+            sidebar_hidden = now_hidden
+            instance.create_task(_sync_sidebar(now_hidden))
+        else:
+            instance.publish()
+
+    entry.async_on_unload(
+        async_dispatcher_connect(hass, SIGNAL_CONFIG_ENTRY_CHANGED, _on_entry_changed)
+    )
+
     pages = hass.data[PAGES]
     entry.async_on_unload(instance.subscribe(partial(pages.changed, instance)))
     entry.async_on_unload(pages.stop)
     instance.publish()
     return True
+
+
+def _iqhome_active(hass: HomeAssistant) -> bool:
+    """Hide IQLight's own sidebar link when IQHome acts as the umbrella sidebar entry."""
+    return any(
+        getattr(entry, "disabled_by", None) is None
+        for entry in hass.config_entries.async_entries("iqhome")
+    )
+
+
+async def _async_register_panel(hass: HomeAssistant, *, hide_sidebar: bool) -> None:
+    await panel_custom.async_register_panel(
+        hass,
+        frontend_url_path=DOMAIN,
+        webcomponent_name=PANEL_WEBCOMPONENT,
+        sidebar_title=None if hide_sidebar else NAME,
+        sidebar_icon=None if hide_sidebar else "mdi:lightbulb-group",
+        module_url=f"/iqlight_static/iqlight-panel.js?v={VERSION}",
+        require_admin=True,
+        config_panel_domain=DOMAIN,
+    )
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: IQLightConfigEntry) -> bool:
