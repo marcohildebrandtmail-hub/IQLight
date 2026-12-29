@@ -159,3 +159,15 @@ test("light totals count every light once, also when it is in two rooms", () => 
   assert.deepEqual(lightTotals({ rooms: [{ id: "neu" }] }), { on: 0, total: 0 });
   assert.deepEqual(lightTotals(null), { on: 0, total: 0 });
 });
+
+test("an outdoor light can be displayed in an automation room without moving control", () => {
+  const group = { lights: ["outdoor"], lights_on: ["outdoor"], source: "other" };
+  const rooms = litRooms({
+    rooms: [{ id: "garage" }, { id: "yard", automation_room: true }],
+    room_status: {
+      garage: { groups: [group], display_groups: [] },
+      yard: { groups: [], display_groups: [group] },
+    },
+  });
+  assert.deepEqual(rooms.map(({ room }) => room.id), ["yard"]);
+});

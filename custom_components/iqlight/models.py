@@ -677,6 +677,8 @@ class Configuration:
     light_calibrations: dict[str, LightCalibration] = field(default_factory=dict)
     daylight: DaylightPlan = field(default_factory=DaylightPlan)
     seed_version: int = 0
+    # Placement in the overview and companion apps. Never controls any light.
+    display_rooms: dict[str, str] = field(default_factory=dict)
     # What `from_dict` had to leave out because it is damaged.
     unreadable: list[str] = field(default_factory=list)
 
@@ -713,6 +715,17 @@ class Configuration:
         for profile in self.profiles.values():
             if not profile.room_defaults.motion_lux_sensor:
                 profile.room_defaults.motion_lux_sensor = sensor
+
+    def valid_display_rooms(self, values: Any) -> dict[str, str]:
+        """Forget removed rooms/lights, including overrides left by old clients."""
+        if not isinstance(values, dict) or not values:
+            return {}
+        lights = {light for room in self.rooms.values() for light in room.lights}
+        return {
+            light: dest
+            for light, dest in values.items()
+            if light in lights and isinstance(dest, str) and dest in self.rooms
+        }
 
     def ordered_rooms(self) -> list[Room]:
         return sorted(self.rooms.values(), key=lambda r: (r.sort_order, r.name.lower(), r.id))
@@ -752,6 +765,7 @@ class Configuration:
             },
             "daylight": self.daylight.to_dict(),
             "seed_version": self.seed_version,
+            "display_rooms": dict(self.display_rooms),
         }
 
     @classmethod
@@ -807,6 +821,7 @@ class Configuration:
             seed_version=seed_version,
             unreadable=unreadable,
         )
+        cfg.display_rooms = cfg.valid_display_rooms(raw.get("display_rooms"))
         cfg.ensure_builtins()
         cfg.ensure_seeded()
         return cfg
