@@ -95,6 +95,50 @@ MISSING_ISSUE = "missing_entities"
 type IQLightConfigEntry = ConfigEntry[IQLightRuntime]
 
 
+def _display_groups(status: dict[str, dict[str, Any]], overrides: dict[str, str]) -> None:
+    """Project individual lights onto display rooms in a fresh snapshot.
+
+    Preserve control groups and timers. An empty display_groups list explicitly
+    means that every light was moved out. A missing list means use groups as-is.
+    """
+    shown: dict[str, list[dict[str, Any]]] = {}
+    assigned: set[str] = set()
+    affected = set(overrides.values())
+    for rid, data in status.items():
+        for group in data["groups"]:
+            if not any(light in overrides for light in group["lights"]):
+                shown.setdefault(rid, []).append(group)
+                continue
+            affected.add(rid)
+            by_room: dict[str, list[str]] = {}
+            for light in group["lights"]:
+                if light in assigned:
+                    continue
+                if light in overrides:
+                    assigned.add(light)
+                by_room.setdefault(overrides.get(light, rid), []).append(light)
+            for dest, lights in by_room.items():
+                shown.setdefault(dest, []).append({
+                    **group,
+                    "lights": lights,
+                    "lights_on": [eid for eid in group["lights_on"] if eid in lights],
+                    "base_lights": [eid for eid in group["base_lights"] if eid in lights],
+                    "control_room_id": rid,
+                    # A shortcut for a split group could also affect another room.
+                    "can_shorten": group["can_shorten"] and len(lights) == len(group["lights"]),
+                })
+    for rid, data in status.items():
+        groups = shown.get(rid, [])
+        if rid in affected:
+            data["display_groups"] = groups
+        data["display_lights_on"] = [
+            light
+            for group in groups
+            for light in group["lights_on"]
+            if light not in group["base_lights"]
+        ]
+
+
 class IQLightRuntime:
     """Manages IQLight state, profile execution, snapshots, and subscribers."""
 
@@ -102,6 +146,7 @@ class IQLightRuntime:
         self.hass = hass
         self.entry = entry
         self.store = IQLightStore(hass)
+        self._display_lock = asyncio.Lock()
         self.stopped = False
         self._listeners: list[Callable[[], None]] = []
         self._repeat_task: asyncio.Task[None] | None = None
@@ -341,6 +386,7 @@ class IQLightRuntime:
         self._phase_unsub = async_track_time_change(self.hass, self._on_minute, second=5)
 
     async def _save_config(self) -> None:
+        self.config.display_rooms = self.config.valid_display_rooms(self.config.display_rooms)
         await self.store.async_save(config=self.config)
         self._report_missing()
 
@@ -788,6 +834,9 @@ class IQLightRuntime:
         """Return full JSON-serializable state for frontend and entities."""
         active = self.active_profile
         undo = self.store.last_undo
+        rooms = self.config.ordered_rooms()
+        status = {r.id: self.rooms.room_status(r) for r in rooms}
+        _display_groups(status, self.config.display_rooms)
         return {
             "version": VERSION,
             "enabled": self.enabled,
@@ -813,7 +862,8 @@ class IQLightRuntime:
             ),
             "profiles": [p.to_dict() for p in self.config.ordered_profiles()],
             "settings": self.config.settings.to_dict(),
-            "rooms": [r.to_dict() for r in self.config.ordered_rooms()],
+            "rooms": [r.to_dict() for r in rooms],
+            "display_rooms": dict(self.config.display_rooms),
             "combined_lights": [
                 {**cl.to_dict(), "entity_id": self.combined_light_entity_id(cl.id)}
                 for cl in self.config.ordered_combined_lights()
@@ -821,9 +871,7 @@ class IQLightRuntime:
             "light_calibrations": {
                 eid: cal.to_dict() for eid, cal in self.config.light_calibrations.items()
             },
-            "room_status": {
-                r.id: self.rooms.room_status(r) for r in self.config.ordered_rooms()
-            },
+            "room_status": status,
             "daylight": self.config.daylight.to_dict(),
             "daylight_status": self.daylight_status(),
             "companion_paths": self._companion_paths(),
@@ -1450,6 +1498,30 @@ class IQLightRuntime:
         self._refresh_room_listener()
         self.publish()
         return room
+
+    async def set_display_room(self, light: str, room_id: str, expected: str) -> None:
+        """Save one display override without reconfiguring timers or applying automations."""
+        async with self._display_lock:
+            cfg = self.config
+            if not any(light in room.lights for room in cfg.rooms.values()):
+                raise ValueError("Diese Leuchte gehört zu keinem Raum.")
+            if room_id and room_id not in cfg.rooms:
+                raise ValueError("Diesen Anzeigeraum gibt es nicht.")
+            if cfg.display_rooms.get(light, "") != expected:
+                raise ValueError("Die Zuordnung hat sich geändert. Bitte erneut wählen.")
+            if expected == room_id:
+                return
+            before = cfg.display_rooms.copy()
+            if room_id:
+                cfg.display_rooms[light] = room_id
+            else:
+                cfg.display_rooms.pop(light, None)
+            try:
+                await self._save_config()
+            except Exception:
+                cfg.display_rooms = before
+                raise
+            self.publish()
 
     async def reorder_rooms(self, room_ids: list[str], expected: list[str]) -> None:
         """Save a complete room ordering without overwriting concurrent changes."""

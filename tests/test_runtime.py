@@ -115,6 +115,42 @@ class RuntimeCase(unittest.IsolatedAsyncioTestCase):
 
 
 class RuntimeTests(RuntimeCase):
+    async def test_display_room_is_persistent_and_does_not_move_control(self) -> None:
+        yard = await self.rt.save_room({"name": "Hof", "automation_room": True})
+        self.hass.states.set(LIGHT, "on")
+        before = self.rt.snapshot()["room_status"][self.room.id]["groups"]
+        await self.rt.set_display_room(LIGHT, yard.id, "")
+        state = self.rt.snapshot()
+        self.assertEqual(state["display_rooms"], {LIGHT: yard.id})
+        garage = state["room_status"][self.room.id]
+        self.assertEqual(garage["groups"], before)
+        self.assertEqual(garage["display_groups"], [])
+        self.assertEqual(state["room_status"][yard.id]["display_lights_on"], [LIGHT])
+        restored = models.Configuration.from_dict(self.cfg.to_dict())
+        self.assertEqual(restored.display_rooms, {LIGHT: yard.id})
+        with self.assertRaises(ValueError):
+            await self.rt.set_display_room(LIGHT, "", "")
+        with self.assertRaises(ValueError):
+            await self.rt.set_display_room(LIGHT, "unknown", yard.id)
+        await self.rt.set_display_room(LIGHT, "", yard.id)
+        self.assertEqual(self.rt.snapshot()["display_rooms"], {})
+        self.assertIn(LIGHT, self.room.lights)
+
+    def test_split_wled_group_has_separate_display_but_one_control_group(self) -> None:
+        led, inside = "wled_device.strip", "wled_device.inside"
+        for enabled in ([], [led], [inside], [led, inside]):
+            group = {"lights": [led, inside], "lights_on": enabled, "can_shorten": True,
+                     "base_lights": []}
+            status = {"garage": {"groups": [group]}, "yard": {"groups": []}}
+            runtime_mod._display_groups(status, {led: "yard"})
+            self.assertEqual(
+                status["garage"]["display_lights_on"], [inside] if inside in enabled else []
+            )
+            self.assertEqual(status["yard"]["display_lights_on"], [led] if led in enabled else [])
+            self.assertFalse(status["yard"]["display_groups"][0]["can_shorten"])
+            self.assertEqual(group["lights"], [led, inside])
+            self.assertEqual(group["lights_on"], enabled)
+
     async def test_deleting_the_active_mode_hands_its_light_to_motion(self) -> None:
         self._add_mode(
             "party",

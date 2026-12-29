@@ -521,3 +521,13 @@ Hilft das nicht, lade unter **Einstellungen → Geräte & Dienste → IQLight** 
 3. Die Karte `custom:iqlight-card` aus deinen Dashboards nehmen und Automatisierungen mit `iqlight.`-Aktionen anpassen
 
 Räume und Modi bleiben gespeichert, damit sie nach einem neuen Hinzufügen wieder da sind. Willst du auch sie löschen, entferne die Dateien `iqlight.configuration` und, falls vorhanden, `iqlight.configuration_backup` aus dem Ordner `.storage` deiner Home-Assistant-Konfiguration.
+
+## Anzeigeraum je Leuchte
+
+Unter **Räume → Menü des Raums → Anzeigeraum je Leuchte** können Administratoren eine Leuchte
+oder ein WLED-Gerät in der Übersicht einem anderen Raum zuordnen. Das geht auch für
+Automatisierungsräume. Jede Auswahl wird direkt gespeichert. „Automatisch“ hebt sie auf.
+
+Beispielsweise erscheint das Torlicht im Hof, während die Innenbeleuchtung in der Garage bleibt.
+Bewegungsmelder, Schalter, Profile und Zeitsteuerung bleiben im bisherigen Raum.
+IQAlarm ab 2.24.1 und IQHome ab 0.6.1 übernehmen die Anzeigezuordnung.

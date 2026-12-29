@@ -1,5 +1,5 @@
-/* IQLight 0.49.0 · live overview tab (rooms with lights on, running timers) */
-import { brightnessToPercent, escapeHtml, formatOffDelay, formatTimestamp } from "./iqlight-utils.js?v=0.49.0";
+/* IQLight 0.49.1 · live overview tab (rooms with lights on, running timers) */
+import { brightnessToPercent, escapeHtml, formatOffDelay, formatTimestamp } from "./iqlight-utils.js?v=0.49.1";
 
 const SOURCE = {
   motion: { label: "Per Bewegungsmelder an", icon: "mdi:motion-sensor" },
@@ -85,7 +85,7 @@ function lightDetail(stateObj) {
 /** The lit groups of a room. Lamps on the Grundlicht are a group of their own, also when
  *  something else has switched on another lamp of the same group. */
 function litGroups(status) {
-  return (status.groups || []).flatMap((group) => {
+  return (status.display_groups ?? status.groups ?? []).flatMap((group) => {
     const on = group.lights_on || [];
     const base = on.filter((id) => (group.base_lights || []).includes(id));
     const rest = on.filter((id) => !base.includes(id));
@@ -159,14 +159,18 @@ export function lightSignature(state, hass) {
 /** Small icon-only button: this light goes off in 5 seconds instead of the full time. */
 function shortenButton(room, group) {
   const label = `Timer auf 5 Sekunden verkürzen${group.motion ? ", sobald keine Bewegung mehr ist" : ""}`;
-  return `<button class="ov-shorten" data-ov-shorten="${escapeHtml(room.id)}" data-light="${escapeHtml(group.lights[0])}" title="${label}" aria-label="${label}"><ha-icon icon="mdi:motion-sensor-off"></ha-icon></button>`;
+  return `<button class="ov-shorten" data-ov-shorten="${escapeHtml(group.control_room_id || room.id)}" data-light="${escapeHtml(group.lights[0])}" title="${label}" aria-label="${label}"><ha-icon icon="mdi:motion-sensor-off"></ha-icon></button>`;
 }
 
 function groupHtml(group, ctx) {
   const { hass, nowSec, phases, multi, room, state, catalog } = ctx;
-  const autos = group.source === "other" ? automationsBehind(group, room, state, hass) : [];
+  const control = group.control_room_id ? state.rooms.find((r) => r.id === group.control_room_id) : room;
+  const autos = group.source === "other" ? automationsBehind(group, control, state, hass) : [];
   const src = autos.length ? SOURCE.automation : SOURCE[group.source] || SOURCE.other;
   const lines = [];
+  if (control && control.id !== room.id) {
+    lines.push(`<ha-icon icon="mdi:tune"></ha-icon> Steuerung über ${escapeHtml(control.name)}`);
+  }
   if (autos.length) {
     lines.push(`<ha-icon icon="mdi:robot-outline"></ha-icon> ${autos.map((eid) => escapeHtml(entityName(eid, hass, catalog))).join(", ")}`);
   }

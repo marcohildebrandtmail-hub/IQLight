@@ -1,4 +1,4 @@
-/* IQLight 0.49.0 · rooms tab and per-mode room rules · zero dependencies */
+/* IQLight 0.49.1 · rooms tab and per-mode room rules · zero dependencies */
 import {
   LIGHT_KIND_META,
   brightnessToPercent,
@@ -13,7 +13,7 @@ import {
   openDraft,
   percentToBrightness,
   roomKindMeta,
-} from "./iqlight-utils.js?v=0.49.0";
+} from "./iqlight-utils.js?v=0.49.1";
 import {
   bindLampMatch,
   dropLampMatch,
@@ -21,8 +21,8 @@ import {
   renderLampLevel,
   renderLampMatch,
   saveLampMatch,
-} from "./iqlight-match.js?v=0.49.0";
-import { bindCardDrag } from "./iqlight-sort.js?v=0.49.0";
+} from "./iqlight-match.js?v=0.49.1";
+import { bindCardDrag } from "./iqlight-sort.js?v=0.49.1";
 import {
   EMPTY_BASE_LIGHT,
   activeBaseLight,
@@ -37,7 +37,7 @@ import {
   renderGlobalBaseLight,
   renderMotionLamps,
   usesGlobalBase,
-} from "./iqlight-base.js?v=0.49.0";
+} from "./iqlight-base.js?v=0.49.1";
 
 export const SWITCH_ACTIONS = [
   ["ignore", "Nichts tun (Schalter gesperrt)"],
@@ -1153,6 +1153,25 @@ function renderRoomsGlobalCard(panel) {
     </div>`;
 }
 
+function displayRoomEditor(room, state, catalog) {
+  return `<section class="targets">
+    <h3>Anzeigeraum je Leuchte</h3>
+    <p>Hier legst du fest, wo IQLight und die verbundenen Apps das Licht anzeigen.
+      Die Steuerung bleibt in „${escapeHtml(room.name)}“. Jede Auswahl wird sofort gespeichert.</p>
+    ${targetLights(room).map((light) => {
+      const current = state.display_rooms?.[light] || "";
+      return `<label class="field">${targetLabel(catalog, light)}
+        <select data-display-light="${escapeHtml(light)}" data-expected="${escapeHtml(current)}">
+          <option value="">Automatisch · ${escapeHtml(room.name)}</option>
+          ${state.rooms.filter((dest) => dest.id !== room.id || dest.id === current)
+            .map((dest) => `<option value="${escapeHtml(dest.id)}" ${dest.id === current ? "selected" : ""}>${escapeHtml(dest.name)}</option>`).join("")}
+        </select>
+      </label>`;
+    }).join("")}
+    <button class="btn btn-sm" type="button" data-display-edit="">Schließen</button>
+  </section>`;
+}
+
 export function renderRoomsTab(panel) {
   const st = panel._state;
   const rooms = st.rooms || [];
@@ -1221,6 +1240,7 @@ export function renderRoomsTab(panel) {
       ${rooms
         .map((room) => {
           const s = status[room.id] || {};
+          const displayOn = s.display_lights_on?.length ?? s.lights_on;
           const meta = ROOM_STATUS[s.status] || ROOM_STATUS.motion;
           const color = room.color || "#3b82f6";
           const hideDisabledBadge = st.enabled === false && !s.room_switch && s.status === "disabled";
@@ -1228,22 +1248,25 @@ export function renderRoomsTab(panel) {
           <div class="card room-card" data-room-card="${escapeHtml(room.id)}" style="--accent:${escapeHtml(color)};">
             <div class="card-head">
               <div class="card-title-row">
-                <div class="iq-icon card-drag ${s.lights_on ? "lit" : ""}" title="Zum Verschieben ziehen" aria-label="${escapeHtml(room.name)} verschieben">
+                <div class="iq-icon card-drag ${displayOn ? "lit" : ""}" title="Zum Verschieben ziehen" aria-label="${escapeHtml(room.name)} verschieben">
                   <ha-icon icon="${escapeHtml(room.icon)}"></ha-icon>
                 </div>
                 <div>
                   <div class="card-name">${escapeHtml(room.name)}</div>
-                  <div class="item-meta">${room.automation_room ? `Automatisierungsraum · ${Object.keys(room.automations || {}).length} Automatisierungen` : `${escapeHtml(areaName(room.area_id) || "kein HA-Bereich")} · Licht ${s.lights_on ? "an" : "aus"}${s.motion ? " · Bewegung" : ""}`}</div>
+                  <div class="item-meta">${room.automation_room ? `Automatisierungsraum · ${Object.keys(room.automations || {}).length} Automatisierungen` : `${escapeHtml(areaName(room.area_id) || "kein HA-Bereich")}`}${!room.automation_room || s.display_groups ? ` · Licht ${displayOn ? "an" : "aus"}` : ""}${s.motion ? " · Bewegung" : ""}</div>
                 </div>
               </div>
               <details class="more" data-menu-id="${escapeHtml(room.id)}">
                 <summary aria-label="Aktionen für ${escapeHtml(room.name)}" title="Raum verwalten"><ha-icon icon="mdi:dots-horizontal"></ha-icon></summary>
                 <div class="more-actions">
                   <button class="btn" data-room-edit="${escapeHtml(room.id)}"><ha-icon icon="mdi:pencil-outline"></ha-icon> Bearbeiten</button>
+                  ${targetLights(room).length && panel._hass?.user?.is_admin
+                    ? `<button class="btn" type="button" data-display-edit="${escapeHtml(room.id)}"><ha-icon icon="mdi:map-marker-outline"></ha-icon> Anzeigeraum je Leuchte</button>` : ""}
                   <button class="btn btn-danger" data-room-del="${escapeHtml(room.id)}"><ha-icon icon="mdi:delete-outline"></ha-icon> Löschen</button>
                 </div>
               </details>
             </div>
+            ${panel._displayEdit === room.id && panel._hass?.user?.is_admin ? displayRoomEditor(room, st, cat) : ""}
             <div class="room-status">
                 ${
                   st.enabled === false
@@ -2176,6 +2199,21 @@ export function bindRoomsTab(panel) {
     if (!confirmDiscardIfDirty(panel, "_roomsGlobalDirty")) return false;
     return !roomEditorDirty(panel) || confirmDiscard();
   };
+
+  r.querySelectorAll("[data-display-edit]").forEach((el) =>
+    el.addEventListener("click", () => {
+      el.closest("details")?.removeAttribute("open");
+      panel._displayEdit = el.dataset.displayEdit;
+      panel._render();
+    }));
+  r.querySelectorAll("[data-display-light]").forEach((el) =>
+    el.addEventListener("change", async () => {
+      el.disabled = true;
+      await call({
+        type: "iqlight/display_room/set", light: el.dataset.displayLight,
+        room_id: el.value, expected: el.dataset.expected,
+      }, "Anzeigeraum gespeichert");
+    }));
 
   r.getElementById("btn-room-sort")?.addEventListener("click", () => {
     if (!guardOpenForms()) return;
