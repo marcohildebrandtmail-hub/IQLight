@@ -301,6 +301,14 @@ class RuntimeTests(RuntimeCase):
         await asyncio.sleep(runtime_mod.LIGHT_PUBLISH_DELAY + 0.05)
         self.assertEqual(pushes, [1])
 
+    async def test_publish_dispatches_companion_signal_and_group_inputs(self) -> None:
+        self.hass._signals = []
+        self.rt.publish()
+        self.assertEqual(self.hass._signals, ["iqlight_update"])
+        groups = self.rt.snapshot()["room_status"][self.room.id]["groups"]
+        self.assertEqual(groups[0]["motion_sensors"], [MOTION])
+        self.assertEqual(groups[0]["switches"], list(self.room.switches))
+
     async def test_natural_light_scene_follows_with_every_switch_off(self) -> None:
         self.cfg.settings.enabled = False
         self.cfg.daylight = runtime_mod.DaylightPlan.from_dict(

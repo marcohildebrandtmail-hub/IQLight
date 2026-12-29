@@ -113,6 +113,11 @@ def install_ha_stubs() -> None:
     config_entries.SIGNAL_CONFIG_ENTRY_CHANGED = "config_entry_changed"
     dispatcher = types.ModuleType("homeassistant.helpers.dispatcher")
     dispatcher.async_dispatcher_connect = lambda hass, signal, target: lambda: None
+    dispatcher.async_dispatcher_send = lambda hass, signal, *args: (
+        getattr(hass, "_signals", []).append(signal)
+        if hasattr(hass, "_signals")
+        else None
+    )
     event = types.ModuleType("homeassistant.helpers.event")
     event.async_track_state_change_event = lambda hass, entity_ids, cb: hass.track(entity_ids, cb)
     event.async_track_time_change = lambda hass, cb, **kwargs: lambda: None

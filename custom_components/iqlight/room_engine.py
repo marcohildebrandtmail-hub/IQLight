@@ -3678,6 +3678,8 @@ class RoomEngine:
             "lights": list(group.lights),
             "lights_on": [eid for eid in group.lights if self._is_on(eid)],
             "base_lights": self.base.shown(room.id, group.lights),
+            "motion_sensors": list(group.motion_sensors),
+            "switches": list(group.switches),
             "source": source,
             "motion": self.motion_active(group, mode),
             "off_at": rs.off_at if rs.off_at and rs.off_at > now else None,

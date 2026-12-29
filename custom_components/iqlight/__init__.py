@@ -17,11 +17,12 @@ from homeassistant.exceptions import (
 )
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import issue_registry as ir
+from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.service import async_register_admin_service
 from homeassistant.helpers.typing import ConfigType
 
 from .activity_log import SLOT_COUNT
-from .const import DOMAIN, NAME, PANEL_WEBCOMPONENT, PLATFORMS, VERSION
+from .const import DOMAIN, NAME, PANEL_WEBCOMPONENT, PLATFORMS, SIGNAL_UPDATE, VERSION
 from .entity import user_errors
 from .open_pages import PAGES, OpenPages
 from .permissions import MODE, async_check_call, room_switch
@@ -118,6 +119,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: IQLightConfigEntry) -> 
     if not await hass.config_entries.async_unload_platforms(entry, PLATFORMS):
         return False
     await entry.runtime_data.stop()
+    async_dispatcher_send(hass, SIGNAL_UPDATE)
     frontend.remove_extra_js_url(hass, CARD_URL)
     frontend.async_remove_panel(hass, DOMAIN)
     return True

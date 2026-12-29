@@ -15,6 +15,7 @@ from homeassistant.helpers import area_registry as ar
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers import issue_registry as ir
+from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.event import (
     async_track_state_change_event,
     async_track_time_change,
@@ -35,6 +36,7 @@ from .const import (
     DOMAIN,
     FREE_DESIGN_PROFILE_ID,
     NORMAL_PROFILE_ID,
+    SIGNAL_UPDATE,
     VERSION,
 )
 from .daylight import (
@@ -736,6 +738,7 @@ class IQLightRuntime:
                 listener()
             except Exception:  # one broken page or entity must not stop the others
                 _LOGGER.exception("IQLight konnte den neuen Stand nicht weitergeben")
+        async_dispatcher_send(self.hass, SIGNAL_UPDATE)
 
     def _cancel_repeat(self) -> None:
         if self._repeat_task is not None and not self._repeat_task.done():
