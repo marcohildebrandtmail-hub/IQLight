@@ -127,7 +127,7 @@ test("card on Global: shows the value of the mode, nothing to edit", () => {
   const card = (rs, profile = EVENING, room = ROOM) => renderBaseLight(room, rs, profile, catalog);
   const html = card(emptyRoomSettings());
   assert.match(html, /Global<\/b> \(„Abend &lt;1&gt;“\): 5 %, Warmweiß 2200 K · Sonnenuntergang bis Sonnenaufgang/);
-  assert.match(html, /seg-btn active" data-mrcat="vorne\|use_global_base_light\|1"/);
+  assert.match(html, /seg-btn active" aria-pressed="true" data-mrcat="vorne\|use_global_base_light\|1"/);
   assert.match(html, /data-bl-test="vorne\|light"/);
   assert.doesNotMatch(html, /data-bl="/);
   assert.match(card(emptyRoomSettings(), { name: "Leer" }), /\(„Leer“\): Aus/);

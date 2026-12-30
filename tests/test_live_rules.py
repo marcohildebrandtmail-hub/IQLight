@@ -32,6 +32,7 @@ SCENES = {
     "scene.essen": {CEILING: 111, SHELF: 112, FLOOR: 113},
     "scene.film": {CEILING: 21, SHELF: 22, FLOOR: 23},
     "scene.regal": {SHELF: 77},
+    "scene.boden": {FLOOR: 78},
 }
 
 
@@ -109,6 +110,8 @@ def _grundlicht(**motion: Any) -> dict:
 
 
 DAY = {"behavior": {"motion_daylight": True}}
+# „Ausnahmen“: a scene for one lamp, another one stays off.
+SCENE_AND_OFF = {SHELF: {"mode": "scene", "scenes": ["scene.regal"]}, FLOOR: {"mode": "off"}}
 # Every way the rules can say what motion switches on.
 RULES: dict[str, dict] = {
     "plain": {},
@@ -148,6 +151,30 @@ RULES: dict[str, dict] = {
         **_bed(light_mode="color", rgb_color=list(RED), brightness_pct=10),
     },
     "variant with a scene": {"own": OWN, **_bed(light_mode="scene", scene="scene.film")},
+    "plain, exceptions": {"own": SCENE_AND_OFF},
+    "Global, exceptions": {"own": SCENE_AND_OFF, "use_global_motion": True},
+    "Global, own lamps": {"own": OWN, "use_global_motion": True},
+    "exceptions, relay stays off": {"own": {RELAY: {"mode": "off"}}},
+    "exceptions, scene of other lamps": {
+        "own": {CEILING: {"mode": "scene", "scenes": ["scene.essen"]}}
+    },
+    "day curve, exceptions": {"own": SCENE_AND_OFF, **DAY},
+    "day curve, exceptions and fixed values": {
+        "own": {SHELF: {"mode": "off"}, FLOOR: {"mode": "scene", "scenes": ["scene.boden"]}},
+        "daylight_phases": {
+            "tag": {"items": [{"entity_id": SHELF, "state": "on", "brightness": 5}]}
+        },
+        **DAY,
+    },
+    "day curve, exceptions and a scene": {
+        "own": {SHELF: {"mode": "off"}, FLOOR: {"mode": "scene", "scenes": ["scene.boden"]}},
+        "daylight_phases": {"tag": {"scene": "scene.regal"}},
+        **DAY,
+    },
+    "Grundlicht, exceptions": {
+        "own": SCENE_AND_OFF,
+        **_grundlicht(mode="light", brightness_pct=70, kelvin=3000),
+    },
     "Grundlicht, plain motion": _grundlicht(),
     "Grundlicht, plain motion, own lamps": {"own": OWN, **_grundlicht()},
     "Grundlicht, own motion light": {
@@ -228,6 +255,21 @@ class WhatStaysTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([data["entity_id"] for _d, _s, data in calls], [SHELF])
         self.assertEqual(h.shown(SHELF)[:3], ("on", 153, 2700))
         self.assertEqual(h.shown(CEILING)[1], 33)
+
+    async def test_only_the_lamp_with_a_new_exception(self) -> None:
+        h = LiveKitchen(use_global_motion=True)
+        await h.change(MOTION, "on")
+        h.hass.states.set(CEILING, "on", brightness=33)  # dimmed in an app
+        h.hass.states.set(FLOOR, "on", brightness=44)
+        scene = {SHELF: SCENE_AND_OFF[SHELF]}
+        calls = await h.save(scene, use_global_motion=True)
+        self.assertEqual(calls, [("scene", "turn_on", {"entity_id": "scene.regal"})])
+        calls = await h.save(SCENE_AND_OFF, use_global_motion=True)
+        self.assertEqual([(s, data["entity_id"]) for _d, s, data in calls], [("turn_off", FLOOR)])
+        self.assertEqual((h.shown(CEILING)[1], h.shown(SHELF)[1]), (33, 77))
+        # Without the exception the lamp is one of the others again.
+        await h.save(scene, use_global_motion=True)
+        self.assertTrue(h.is_on(FLOOR))
 
     async def test_other_edits_leave_the_light_alone(self) -> None:
         h = LiveKitchen(OWN, **DAY)

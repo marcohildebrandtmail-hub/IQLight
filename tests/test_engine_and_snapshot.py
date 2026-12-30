@@ -319,6 +319,10 @@ class TestEngineAndSnapshot(unittest.TestCase):
         # Our own scenes are not offered inside IQLight.
         self.assertEqual([s["entity_id"] for s in cat["scenes"]], ["scene.kueche_abend"])
         self.assertEqual(cat["scenes"][0]["group_name"], "Küche")
+        # What a group or scene consists of; Hue scenes do not say it.
+        self.assertEqual(cat["scenes"][0]["members"], [])
+        members = {x["entity_id"]: x["members"] for x in cat["lights"] if x["members"]}
+        self.assertEqual(members, {"light.ha_grp": ["light.a"]})
         windows = {w["entity_id"]: w for w in cat["windows"]}
         self.assertEqual(windows["binary_sensor.fensterkontakt_alle"]["platform"], "zwave_js")
         # Without a loaded integration the platform is prettified as fallback.

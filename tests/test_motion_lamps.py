@@ -1,4 +1,4 @@
-"""Lamps with a brightness and colour of their own on motion (Bewegungsmelder → Eigene)."""
+"""„Ausnahme für eine Leuchte“: single lamps do something else on motion than the others."""
 
 from __future__ import annotations
 
@@ -20,10 +20,10 @@ RED = (255, 0, 0)
 
 
 class Kitchen(Harness):
-    """A room whose motion rules are on „Eigene“, three lamps and a relay."""
+    """A room whose motion rules are on „Eigene“, three lamps and a relay. Off after 5 minutes."""
 
     def __init__(self, own: dict | None = None, *, room: dict | None = None, **settings) -> None:
-        cfg, self.room = _config_with_room(lights=LAMPS, **(room or {}))
+        cfg, self.room = _config_with_room(**{"lights": LAMPS, **(room or {})})
         self.mode = cfg.profiles["normal"]
         self.mode.room_defaults.motion_daylight = False
         super().__init__(cfg)
@@ -58,6 +58,13 @@ class Kitchen(Harness):
     def is_on(self, lamp: str) -> bool:
         return self.hass.states.get(lamp).state == "on"
 
+    def add_scene(self, scene: str, *lamps: str) -> None:
+        self.hass.states.set(scene, "scening", entity_id=list(lamps))
+
+    def scenes(self) -> list[str]:
+        calls = self.hass.services.calls
+        return [data["entity_id"] for domain, _service, data in calls if domain == "scene"]
+
 
 OWN = {
     SHELF: {"brightness_pct": 40, "kelvin": 2700},
@@ -83,15 +90,27 @@ class ModelTests(unittest.TestCase):
         self.assertEqual(self._read({"motion_light_overrides": [1]}).motion_light_overrides, {})
         odd = {"motion_light_overrides": {SHELF: {"brightness_pct": 900, "mode": "scene"}}}
         look = self._read(odd).motion_light_overrides[SHELF]
-        self.assertEqual((look.mode, look.brightness_pct), ("light", 100))
+        self.assertEqual((look.mode, look.brightness_pct), ("scene", 100))  # not chosen yet
+        for mode, scenes in (("rule", []), (None, []), ("off", [])):
+            odd = {SHELF: {"mode": mode, "scenes": ["scene.a"]}}
+            look = self._read({"motion_light_overrides": odd}).motion_light_overrides[SHELF]
+            self.assertEqual((look.mode, look.scenes), (mode if mode == "off" else "light", scenes))
 
-    def test_single_lamps_mean_eigene(self) -> None:
-        defaults = room_models.RoomBehavior(motion_off_minutes=7.0)
-        settings = room_models.ModeRoomSettings.from_dict(
-            {"use_global_motion": True, "motion_light_overrides": OWN}, defaults
-        )
-        self.assertFalse(settings.use_global_motion)
-        self.assertEqual(settings.behavior.motion_off_minutes, 7.0)
+    def test_one_scene_for_a_lamp(self) -> None:
+        look = {"mode": "scene", "scenes": ["scene.a", "scene.b"]}
+        settings = self._read({"motion_light_overrides": {SHELF: look}})
+        self.assertEqual(settings.motion_light_overrides[SHELF].scenes, ["scene.a"])
+        self.assertEqual(self._read(settings.to_dict()), settings)
+
+    def test_the_lamps_of_the_grundlicht_only_have_a_light(self) -> None:
+        own = {SHELF: {"mode": "off"}, FLOOR: {"mode": "scene"}}
+        own = self._read({"base_light": {"enabled": True, "own": own}}).base_light.own
+        self.assertEqual({look.mode for look in own.values()}, {"light"})
+
+    def test_a_room_on_global_stays_there(self) -> None:
+        settings = self._read({"use_global_motion": True, "motion_light_overrides": OWN})
+        self.assertTrue(settings.use_global_motion)
+        self.assertEqual(list(settings.motion_light_overrides), [SHELF, FLOOR])
 
     def test_replacing_a_lamp(self) -> None:
         settings = self._read({"use_global_motion": False, "motion_light_overrides": OWN})
@@ -207,7 +226,7 @@ class MotionTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(h.sent(CEILING), (None, None, None))
         self.assertEqual(h.sent(FLOOR), (15, None, None))
 
-    async def test_ignored_while_the_room_is_on_global(self) -> None:
+    async def test_older_values_from_eigene_do_not_come_back_by_themselves(self) -> None:
         h = Kitchen(
             use_global_motion=True,
             parked={"use_global_motion": {"motion_light_overrides": OWN}},
@@ -277,6 +296,172 @@ class MotionTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(h.sent(SHELF), (40, 2700, None))
 
 
+class ExceptionTests(unittest.IsolatedAsyncioTestCase):
+    """The room follows „Global“, single lamps have their own scene or stay off."""
+
+    def _kitchen(self, own: dict, **settings) -> Kitchen:
+        h = Kitchen(own, use_global_motion=True, **settings)
+        h.add_scene("scene.regal", SHELF)
+        h.add_scene("scene.beide", SHELF, FLOOR)
+        return h
+
+    async def test_everything_else_comes_from_global(self) -> None:
+        h = self._kitchen(OWN, behavior={"motion_off_minutes": 60, "motion_enabled": False})
+        h.mode.room_defaults.motion_daylight = True
+        h.mode.room_defaults.motion_off_minutes = 2.0
+        h.phase = _phase("abend")  # 35 %, 2900 K
+        await h.change(MOTION, "on")
+        self.assertEqual(h.sent(CEILING), (35, 2900, None))
+        self.assertEqual(h.sent(SHELF), (40, 2700, None))
+        self.assertEqual(h.sent(FLOOR), (15, 2900, None))
+        await h.change(MOTION, "off")
+        await h.clock.advance(119)
+        self.assertTrue(h.is_on(SHELF))
+        await h.clock.advance(2)
+        self.assertFalse(any(h.is_on(lamp) for lamp in LAMPS))
+
+    async def test_a_lamp_stays_off(self) -> None:
+        for day in (False, True):
+            with self.subTest(day=day):
+                h = self._kitchen({SHELF: {"mode": "off"}, RELAY: {"mode": "off"}})
+                h.mode.room_defaults.motion_daylight = day
+                h.phase = _phase("tag")
+                await h.change(MOTION, "on")
+                self.assertEqual([h.is_on(lamp) for lamp in LAMPS], [True, False, True, False])
+                h.hass.services.calls.clear()
+                h.phase = _phase("abend")
+                await h.engine.async_phase_changed()
+                self.assertEqual((h.sent(SHELF), h.sent(RELAY)), ((), ()))
+
+    async def test_a_lamp_that_was_switched_on_by_hand_is_not_touched(self) -> None:
+        h = self._kitchen({SHELF: {"mode": "off"}})
+        h.hass.states.set(SHELF, "on", supported_color_modes=["color_temp"])
+        await h.change(MOTION, "on")
+        sent = [data["entity_id"] for _d, _s, data in h.hass.services.calls]
+        self.assertFalse(any(SHELF in ids for ids in sent))
+        self.assertTrue(h.is_on(SHELF))
+
+    async def test_all_lamps_stay_off(self) -> None:
+        h = self._kitchen({lamp: {"mode": "off"} for lamp in LAMPS})
+        await h.change(MOTION, "on")
+        self.assertEqual(h.hass.services.calls, [])
+
+    async def test_a_scene_for_one_lamp(self) -> None:
+        for day in (False, True):
+            with self.subTest(day=day):
+                h = self._kitchen({SHELF: {"mode": "scene", "scenes": ["scene.regal"]}})
+                h.mode.room_defaults.motion_daylight = day
+                h.phase = _phase("tag")
+                await h.change(MOTION, "on")
+                self.assertEqual(h.scenes(), ["scene.regal"])
+                self.assertEqual(h.sent(SHELF), ())
+                self.assertEqual(h.sent(CEILING), (100, 4600, None) if day else (None, None, None))
+                # The day goes on, the scene is not sent again.
+                h.phase = _phase("tag", sun=0.5)
+                await h.engine.async_phase_changed()
+                self.assertEqual(h.scenes(), ["scene.regal"])
+                self.assertEqual(h.sent(SHELF), ())
+
+    async def test_a_scene_never_reaches_other_lamps(self) -> None:
+        scene = {"mode": "scene", "scenes": ["scene.beide"]}
+        h = self._kitchen({SHELF: scene})
+        await h.change(MOTION, "on")
+        self.assertEqual(h.scenes(), [])
+        self.assertEqual(h.sent(SHELF), h.sent(CEILING))  # like the others
+        # Chosen for both of its lamps it fits, and is sent once.
+        h = self._kitchen({SHELF: scene, FLOOR: scene})
+        await h.change(MOTION, "on")
+        self.assertEqual(h.scenes(), ["scene.beide"])
+        self.assertEqual((h.sent(SHELF), h.sent(FLOOR)), ((), ()))
+
+    async def test_no_scene_chosen_or_it_is_gone(self) -> None:
+        for scenes in ([], ["scene.weg"]):
+            h = self._kitchen({SHELF: {"mode": "scene", "scenes": scenes}})
+            await h.change(MOTION, "on")
+            self.assertEqual(h.scenes(), [])
+            self.assertTrue(h.is_on(SHELF))
+
+    async def test_a_switch_pressed_in_the_meantime_wins_against_the_scene(self) -> None:
+        h = self._kitchen({SHELF: {"mode": "scene", "scenes": ["scene.regal"]}})
+        h.mode.room_defaults.switch_action = "off"
+        lights = h.engine._lights
+
+        async def press_after_the_others(*args, **kwargs):
+            res = await lights(*args, **kwargs)
+            h.engine._lights = lights
+            await h.change(SWITCH, "t1")
+            return res
+
+        h.engine._lights = press_after_the_others
+        await h.change(MOTION, "on")
+        self.assertEqual(h.scenes(), [])
+
+    async def test_a_phase_that_says_what_a_lamp_does_goes_first(self) -> None:
+        fixed = {"entity_id": SHELF, "state": "on", "brightness": 255}
+        h = Kitchen(
+            {SHELF: {"mode": "off"}, FLOOR: {"mode": "off"}},
+            behavior={"motion_daylight": True},
+            daylight_phases={"nacht": {"items": [fixed]}},
+        )
+        h.phase = _phase("nacht")
+        await h.change(MOTION, "on")
+        self.assertEqual((h.is_on(SHELF), h.is_on(FLOOR)), (True, False))
+
+    async def test_all_lights_on_means_all(self) -> None:
+        h = self._kitchen({SHELF: {"mode": "off"}, FLOOR: {"brightness_pct": 15}})
+        h.mode.room_defaults.motion_daylight = True
+        h.phase = _phase("tag")
+        await h.engine.async_switch_all(True)
+        self.assertEqual((h.sent(SHELF), h.sent(FLOOR)), ((100, 4600, None), (15, 4600, None)))
+
+    async def test_motion_light_of_the_grundlicht(self) -> None:
+        base = {"enabled": True, "motion": {"mode": "light", "brightness_pct": 80}}
+        own = {SHELF: {"mode": "scene", "scenes": ["scene.regal"]}, FLOOR: {"mode": "off"}}
+        h = self._kitchen(own, base_light=base)
+        await h.change(MOTION, "on")
+        self.assertEqual(h.sent(CEILING), (80, None, None))
+        self.assertEqual((h.sent(SHELF), h.sent(FLOOR)), ((), ()))
+        self.assertEqual(h.scenes(), ["scene.regal"])
+
+    async def test_after_a_variant_the_exceptions_are_back(self) -> None:
+        bed = "input_boolean.im_bett"
+        variant = {
+            "name": "Im Bett",
+            "conditions": [{"entity_id": bed}],
+            "light_mode": "color",
+            "rgb_color": RED,
+            "brightness_pct": 10,
+            "apply_immediately": True,
+        }
+        own = {SHELF: {"mode": "scene", "scenes": ["scene.regal"]}, FLOOR: {"mode": "off"}}
+        h = self._kitchen(own, variants=[variant])
+        h.hass.states.set(bed, "off")
+        await h.change(MOTION, "on")
+        h.hass.services.calls.clear()
+        await h.change(bed, "on")
+        self.assertEqual({h.sent(lamp) for lamp in LAMPS[:3]}, {(10, None, RED)})
+        self.assertEqual(h.scenes(), [])
+        await h.change(bed, "off")
+        self.assertEqual(h.scenes(), ["scene.regal"])
+
+    async def test_two_groups_of_a_room(self) -> None:
+        targets = {MOTION: [CEILING, SHELF], MOTION_2: [FLOOR]}
+        h = self._kitchen(
+            {SHELF: {"mode": "scene", "scenes": ["scene.beide"]}},
+            room={"motion_targets": targets},
+        )
+        await h.change(MOTION, "on")
+        self.assertEqual((h.scenes(), h.is_on(SHELF), h.is_on(FLOOR)), ([], True, False))
+
+    async def test_a_room_with_relays_only(self) -> None:
+        relays = [RELAY, "switch.zweite"]
+        h = self._kitchen({RELAY: {"mode": "off"}}, room={"lights": relays})
+        h.hass.states.set("switch.zweite", "off")
+        h.mode.room_defaults.relay_motion_enabled = True
+        await h.change(MOTION, "on")
+        self.assertEqual([h.is_on(lamp) for lamp in relays], [False, True])
+
+
 class PreviewTests(unittest.IsolatedAsyncioTestCase):
     """„Licht bei Bewegung testen“ with rules that are not saved yet."""
 
@@ -317,6 +502,16 @@ class PreviewTests(unittest.IsolatedAsyncioTestCase):
         await h.engine.async_preview_base(h.room, self._settings(base_light=base), "motion")
         self.assertEqual(h.sent(CEILING), (80, None, None))
         self.assertEqual(h.sent(SHELF), (40, 2700, None))
+
+    async def test_exceptions(self) -> None:
+        h = Kitchen()
+        h.add_scene("scene.regal", SHELF)
+        own = {SHELF: {"mode": "scene", "scenes": ["scene.regal"]}, FLOOR: {"mode": "off"}}
+        await h.engine.async_preview_base(
+            h.room, self._settings(motion_light_overrides=own), "motion"
+        )
+        self.assertEqual(h.scenes(), ["scene.regal"])
+        self.assertEqual((h.is_on(CEILING), h.is_on(FLOOR)), (True, False))
 
 
 if __name__ == "__main__":

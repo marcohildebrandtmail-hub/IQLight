@@ -20,6 +20,7 @@ from .const import (
 from .daylight import DaylightPlan
 from .room_models import (
     ACTIVATE_LIGHT_FIELDS,
+    OFF_BEHAVIOR,
     BaseLight,
     ModeRoomSettings,
     Room,
@@ -247,6 +248,15 @@ class LightProfile:
             )
         if settings.use_global_base_light:
             settings = replace(settings, base_light=self.base_light)
+        for flag in settings.off:
+            if flag == "use_global_activate":
+                settings = replace(settings, on_activate="keep")
+            elif flag == "use_global_base_light":
+                settings = replace(settings, base_light=replace(settings.base_light, enabled=False))
+            elif flag == "use_global_switch":
+                settings = replace(settings, switch_overrides={})
+            elif flag == "use_global_window":
+                settings = replace(settings, window_overrides={})
         return settings
 
     def room_behavior(self, room_id: str, relay: bool = False) -> RoomBehavior:
@@ -262,17 +272,18 @@ class LightProfile:
         merged = self._merged_behavior(settings)
         if self.room_settings(room_id).motion_light is not None:
             merged.motion_daylight = False  # the Grundlicht says how bright motion makes it
-        if not relay:
-            return merged
-        d = self.room_defaults
-        if settings.use_global_motion:
-            merged.motion_enabled = d.relay_motion_enabled
-            merged.motion_off_minutes = d.relay_motion_off_minutes
-            merged.motion_off_action = "off"
-        merged.motion_daylight = False
-        merged.motion_dim_before_off = False
-        if settings.use_global_switch:
-            merged.switch_action = d.relay_switch_action
+        if relay:
+            d = self.room_defaults
+            if settings.use_global_motion:
+                merged.motion_enabled = d.relay_motion_enabled
+                merged.motion_off_minutes = d.relay_motion_off_minutes
+                merged.motion_off_action = "off"
+            merged.motion_daylight = False
+            merged.motion_dim_before_off = False
+            if settings.use_global_switch:
+                merged.switch_action = d.relay_switch_action
+        for flag in settings.off:
+            merged = replace(merged, **OFF_BEHAVIOR.get(flag, {}))
         return merged
 
     def _merged_behavior(self, settings: ModeRoomSettings) -> RoomBehavior:
