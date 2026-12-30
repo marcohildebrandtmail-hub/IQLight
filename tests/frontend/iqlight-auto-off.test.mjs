@@ -56,8 +56,8 @@ test("rooms with a fixed time of their own are named and can join with one tap",
   };
   const fixed = roomsWithFixedTime(profile, rooms);
   assert.deepEqual(fixed.map((r) => r.id), ["fest"]);
-  assert.match(form(AUTO, "lights", fixed), /fester Zeit: Fest &lt;1&gt;\s.*data-auto-rooms="fest"/s);
-  assert.doesNotMatch(form({ ...AUTO, motion_off_auto: false }, "lights", fixed), /data-auto-rooms/);
+  assert.match(form(AUTO, "lights", fixed), /data-auto-room="fest"><ha-icon icon="mdi:plus"><\/ha-icon> Fest &lt;1&gt;</);
+  assert.doesNotMatch(form({ ...AUTO, motion_off_auto: false }, "lights", fixed), /data-auto-room/);
   assert.deepEqual(roomsWithFixedTime({}, rooms), []);
 });
 

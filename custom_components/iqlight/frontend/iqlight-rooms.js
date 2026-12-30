@@ -3111,8 +3111,10 @@ function renderOffTime(scope, b, { field = "motion_off_minutes", label, fixedRoo
   const s = escapeHtml(scope);
   const hint = `<div class="item-meta">Geht jemand nur kurz durch, ist das Licht bald wieder aus, frühestens nach 1 min. Bleibt jemand da, bleibt es länger an, höchstens 15 min. Jeder Raum lernt das aus seinen Bewegungen, mehrere Melder im Raum zählen wie einer.</div>`;
   const fixed = fixedRooms.length
-    ? `<div class="notice auto-rooms" style="margin-top:8px;margin-bottom:0;">Noch mit eigener fester Zeit: ${fixedRooms.map((r) => escapeHtml(r.name)).join(", ")}
-        <div style="margin-top:6px;"><button type="button" class="btn btn-sm btn-primary" data-auto-rooms="${escapeHtml(fixedRooms.map((r) => r.id).join(","))}">Hier auch einschalten</button></div></div>`
+    ? `<div class="notice auto-rooms" style="margin-top:8px;margin-bottom:0;">Noch mit eigener fester Zeit. Antippen, um auch hier umzustellen:
+        <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px;">${fixedRooms
+          .map((r) => `<button type="button" class="btn btn-sm" data-auto-room="${escapeHtml(r.id)}"><ha-icon icon="mdi:plus"></ha-icon> ${escapeHtml(r.name)}</button>`)
+          .join("")}</div></div>`
     : "";
   return `<div class="off-time" style="grid-column:1/-1;">
       <label class="check-row"><input type="checkbox" data-rb="${s}|motion_off_auto" ${b.motion_off_auto ? "checked" : ""} /> Automatisch: IQLight lernt, wie lange das Licht an bleibt</label>
@@ -4264,15 +4266,15 @@ function bindAdoptLux(root) {
   );
 }
 
-/** „Hier auch einschalten“: rooms with own rules keep them, only their fixed time ends. */
+/** Rooms with own rules keep them, only their fixed time ends. */
 function bindAutoRooms(root, profile, onChange) {
-  root?.querySelector("[data-auto-rooms]")?.addEventListener("click", (event) => {
-    for (const id of event.currentTarget.dataset.autoRooms.split(",")) {
-      const rs = profile.rooms[id];
+  root?.querySelectorAll("[data-auto-room]").forEach((btn) =>
+    btn.addEventListener("click", () => {
+      const rs = profile.rooms[btn.dataset.autoRoom];
       rs.behavior = { ...rs.behavior, motion_off_auto: true };
-    }
-    onChange();
-  });
+      onChange();
+    })
+  );
 }
 
 export const KELVIN_MIN = 2200;

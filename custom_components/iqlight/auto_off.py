@@ -29,7 +29,7 @@ RECENT_SECONDS = 600.0
 LEVELS = (1, 2, 3, 6)
 # What one "off too early" costs, in minutes of light, per level. Darkness is worse for
 # somebody who stays than for somebody who is about to leave.
-COSTS = (4.0, 6.0, 8.0, 10.0)
+COSTS = (4.0, 6.0, 9.0, 12.0)
 WAITS = (60, 90, 120, 150, 180, 240, 300, 360, 480, 600, 720, 900)
 # Whoever comes back later is a new visit.
 LONGEST = WAITS[-1]
@@ -39,7 +39,7 @@ TYPICAL = (
     (90, 170, 340, 700, 900, 900, 900, 900),
     (75, 110, 180, 320, 570, 900, 900, 900, 900),
     (70, 100, 140, 180, 230, 330, 620, 900, 900, 900),
-    (65, 80, 100, 130, 170, 230, 340, 700, 900),
+    (65, 80, 100, 130, 170, 230, 340, 900, 900),
 )
 
 
