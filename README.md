@@ -30,6 +30,10 @@ Lokale Home-Assistant-Integration für **Licht nach Bewegung, Tageszeit und Modu
 
 Nach dem Update ändert sich nichts von allein.
 
+## Kopfleiste bleibt sichtbar (v0.51.1)
+
+Beim Scrollen auf dem Handy bleibt die Kopfleiste jetzt unter der Statusleiste stehen. Vorher rutschte sie dahinter und ließ sich nicht mehr richtig bedienen.
+
 ## Einstellungen ein- und ausklappen (v0.51.0)
 
 In den **Modus-Regeln** eines Raums und in den **Globalen Vorgaben** ist jetzt jeder Kasten einklappbar: Modus-Start, Grundlicht, Bewegungsmelder, Helligkeit, Lichtschalter und Fenster. Beim Öffnen sind alle zu, so passt ein ganzer Raum fast auf einen Handy-Bildschirm.

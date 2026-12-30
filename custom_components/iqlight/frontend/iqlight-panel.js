@@ -65,12 +65,21 @@ ${NAV_CSS}
   padding-inline: clamp(14px, 3.5cqi, 40px);
 }
 .wrap { padding-block: 24px calc(48px + env(safe-area-inset-bottom, 0px)); }
+/* The page scrolls behind the phone's status bar. HA's own padding only keeps
+   the bar clear of it at the very top, so it has to stop there as well. */
 #iq-nav {
   position: sticky;
-  top: 0;
+  top: var(--safe-area-inset-top, 0px);
   z-index: 10;
   background: var(--iq-surface);
   border-bottom: 1px solid var(--iq-line);
+}
+#iq-nav::before {
+  content: "";
+  position: absolute;
+  inset: auto 0 100%;
+  height: var(--safe-area-inset-top, 0px);
+  background: inherit;
 }
 .more summary {
   border: none;
