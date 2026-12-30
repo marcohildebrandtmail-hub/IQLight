@@ -301,6 +301,40 @@ class BaseLightControl:
             for target in lamps:
                 run.lamps.pop(target, None)
 
+    def return_on_switch_off(self, room_id: str, lamps: Iterable[str]) -> list[str]:
+        """Lamps that return straight to Grundlicht when switched off at a wall switch."""
+        run = self.runs.get(room_id)
+        if (
+            run is None
+            or run.paused
+            or run.config.after_switch != "return"
+            or self._rule(run.config).state != DUE
+        ):
+            return []
+        return [t for t in lamps if t in run.targets]
+
+    async def async_after_quiet(self, room: Room, lamps: Iterable[str]) -> None:
+        """Bring Grundlicht back after the post-switch quiet timer expired."""
+        if not self.engine.is_enabled(room.id):
+            return
+        run = self.runs.get(room.id)
+        if (
+            run is None
+            or run.paused
+            or run.config.after_switch != "quiet_timer"
+            or self._rule(run.config).state != DUE
+        ):
+            return
+        ready = [
+            t
+            for t in lamps
+            if t in run.targets and t not in run.lamps and not self.engine._is_on(t)
+        ]
+        if ready and (claimed := self._claim(room, run, ready)):
+            await self.async_send(
+                room, "Bewegungssperre vorbei → Grundlicht wieder an", claimed
+            )
+
     # ---------------------------------------------------------------- lifecycle
     def _set_handled(self, room_id: str, key: str | None) -> None:
         if self.handled.get(room_id) == key:

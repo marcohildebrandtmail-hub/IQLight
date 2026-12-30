@@ -359,12 +359,13 @@ class EveningTests(unittest.IsolatedAsyncioTestCase):
 
 class ByHandTests(unittest.IsolatedAsyncioTestCase):
     async def test_the_switch_treats_it_like_off(self) -> None:
-        """First press: light. Second press: everything off, also the Grundlicht."""
+        """First press: light. Second press: everything off when no quiet timer is active."""
         for action in ("toggle", "bright", "instant"):
             with self.subTest(action=action):
                 o = Outside()
                 o.mode.room_defaults.switch_action = action
                 o.mode.room_defaults.switch_pause_minutes = 0
+                o.mode.room_defaults.switch_quiet_minutes = 0
                 await o.until(22)
                 await o.change(SWITCH, "t1")
                 self.assertEqual(o.lights(), BRIGHT)
@@ -391,6 +392,7 @@ class ByHandTests(unittest.IsolatedAsyncioTestCase):
         o = Outside({"stay_off": True})
         o.mode.room_defaults.switch_action = "off"
         o.mode.room_defaults.switch_pause_minutes = 0
+        o.mode.room_defaults.switch_quiet_minutes = 0
         await o.until(22)
         await o.change(SWITCH, "t1")
         self.assertEqual(o.lights(), OFF)
@@ -403,6 +405,38 @@ class ByHandTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(o.lights(), OFF)
         await o.until(17)
         self.assertEqual(o.lights(), PCT20)
+
+    async def test_after_switch_return_goes_straight_back_to_base_light(self) -> None:
+        o = Outside({"after_switch": "return"})
+        o.mode.room_defaults.switch_action = "off"
+        o.mode.room_defaults.switch_quiet_minutes = 5
+        await o.until(22)
+        self.assertEqual(o.lights(), PCT20)
+        await o.change(SWITCH, "t1")
+        self.assertEqual(o.lights(), PCT20)
+        self.assertEqual(o.sources(), ["base", "base"])
+        # Quiet lock still holds motion back while Grundlicht is on.
+        await o.pulse(PERSON)
+        self.assertEqual(o.lights(), PCT20)
+
+    async def test_after_switch_quiet_timer_restores_base_light_when_expired(self) -> None:
+        o = Outside({"after_switch": "quiet_timer"})
+        o.mode.room_defaults.switch_action = "off"
+        o.mode.room_defaults.switch_quiet_minutes = 5
+        await o.until(22)
+        self.assertEqual(o.lights(), PCT20)
+        await o.change(SWITCH, "t1")
+        self.assertEqual(o.lights(), OFF)
+        # Motion during the quiet timer keeps it off and resets the timer.
+        await o.minutes(3)
+        await o.pulse(PERSON)
+        self.assertEqual(o.lights(), OFF)
+        await o.minutes(3)
+        self.assertEqual(o.lights(), OFF)
+        # Once 5 minutes pass without motion, Grundlicht returns automatically.
+        await o.minutes(3)
+        self.assertEqual(o.lights(), PCT20)
+        self.assertEqual(o.sources(), ["base", "base"])
 
     async def test_everything_off_outside_iqlight(self) -> None:
         """An "Alles aus" of Home Assistant, the Hue app or a voice assistant."""
@@ -558,6 +592,7 @@ class LikeOffTests(unittest.IsolatedAsyncioTestCase):
     async def test_day_and_night(self) -> None:
         o = Outside({"always": True}, hour=12)
         o.mode.room_defaults.switch_action = "off"
+        o.mode.room_defaults.switch_quiet_minutes = 0
         await o.minutes(1)
         self.assertEqual(o.lights(), PCT20)
         self.assertEqual(o.status()["base"], {"state": "on", "from": None, "until": None})

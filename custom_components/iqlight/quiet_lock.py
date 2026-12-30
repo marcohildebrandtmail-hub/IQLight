@@ -80,12 +80,16 @@ class QuietLocks:
             return
         self._locks.remove(lock)
         room = self.engine.effective_room(lock.group.id)
+        unlocked: list[str] = []
         for group in room.control_groups() if room is not None else ():
             if lock.lights.intersection(group.lights) and self.lock_for(group) is None:
                 self.engine._resume_group(group)
+                unlocked.extend(t for t in group.lights if t in lock.lights)
         self.engine._note(
             lock.group, f"{lock.minutes:g} min keine Bewegung → Bewegungsmelder wieder aktiv"
         )
+        if room is not None and unlocked:
+            await self.engine.base.async_after_quiet(room, unlocked)
 
     @staticmethod
     def _stop(lock: QuietLock) -> None:

@@ -1,23 +1,134 @@
-/* IQLight 0.54.0 · pure frontend utilities · zero dependencies */
+/* IQLight 0.55.0 · pure frontend utilities · zero dependencies */
 
 export const PRESET_ICONS = [
   "mdi:lightbulb-group",
-  "mdi:party-popper",
-  "mdi:halloween",
-  "mdi:pine-tree",
-  "mdi:movie-open",
-  "mdi:sofa",
+  "mdi:white-balance-sunny",
   "mdi:weather-night",
-  "mdi:candle",
-  "mdi:palette-outline",
   "mdi:brightness-auto",
   "mdi:home-lightbulb",
-  "mdi:sparkles",
-  "mdi:white-balance-sunny",
+  "mdi:home-outline",
+  "mdi:home-variant-outline",
+  "mdi:shield-home-outline",
+  "mdi:shield-alert-outline",
+  "mdi:lightbulb-off-outline",
+  "mdi:alarm-light-outline",
   "mdi:account-group",
-  "mdi:pine-tree-variant-outline",
+  "mdi:party-popper",
+  "mdi:firework",
   "mdi:cake-variant",
+  "mdi:balloon",
+  "mdi:gift-outline",
+  "mdi:halloween",
+  "mdi:ghost-outline",
+  "mdi:pine-tree",
+  "mdi:pine-tree-variant-outline",
+  "mdi:snowflake",
+  "mdi:star-outline",
+  "mdi:movie-open",
+  "mdi:sofa",
+  "mdi:candle",
+  "mdi:palette-outline",
+  "mdi:sparkles",
+  "mdi:bed-outline",
+  "mdi:sleep",
+  "mdi:glass-wine",
+  "mdi:silverware-fork-knife",
+  "mdi:beach",
+  "mdi:airplane",
+  "mdi:briefcase-outline",
+  "mdi:music-note",
+  "mdi:gamepad-variant-outline",
+  "mdi:robot",
+  "mdi:theme-light-dark",
 ];
+
+export const PRESET_ICON_LABELS = {
+  "mdi:lightbulb-group": "Lichtergruppe",
+  "mdi:white-balance-sunny": "Tageslicht",
+  "mdi:weather-night": "Nacht",
+  "mdi:brightness-auto": "Automatische Helligkeit",
+  "mdi:home-lightbulb": "Hauslicht",
+  "mdi:home-outline": "Haus",
+  "mdi:home-variant-outline": "Zuhause",
+  "mdi:shield-home-outline": "Alarm / Schutz",
+  "mdi:shield-alert-outline": "Alarm aktiv",
+  "mdi:lightbulb-off-outline": "Kein Licht",
+  "mdi:alarm-light-outline": "Warnlicht",
+  "mdi:account-group": "Besuch / Gäste",
+  "mdi:party-popper": "Party / Feier",
+  "mdi:firework": "Silvester",
+  "mdi:cake-variant": "Geburtstag",
+  "mdi:balloon": "Fest / Ballon",
+  "mdi:gift-outline": "Geschenk / Fest",
+  "mdi:halloween": "Halloween",
+  "mdi:ghost-outline": "Grusel / Halloween",
+  "mdi:pine-tree": "Weihnachten",
+  "mdi:pine-tree-variant-outline": "Winter / Tanne",
+  "mdi:snowflake": "Winter",
+  "mdi:star-outline": "Stern / Fest",
+  "mdi:movie-open": "Kino / Film",
+  "mdi:sofa": "Wohnzimmer / Gemütlich",
+  "mdi:candle": "Kerzenlicht",
+  "mdi:palette-outline": "Farbstimmung",
+  "mdi:sparkles": "Effekt",
+  "mdi:bed-outline": "Schlafen",
+  "mdi:sleep": "Nachtruhe",
+  "mdi:glass-wine": "Abend / Wein",
+  "mdi:silverware-fork-knife": "Essen",
+  "mdi:beach": "Urlaub",
+  "mdi:airplane": "Abwesend / Reise",
+  "mdi:briefcase-outline": "Arbeit",
+  "mdi:music-note": "Musik",
+  "mdi:gamepad-variant-outline": "Gaming",
+  "mdi:robot": "Automatik",
+  "mdi:theme-light-dark": "Tag & Nacht",
+};
+
+/** Visual icon picker showing only icons (no raw MDI identifier text). */
+export function renderIconPicker(id, icons, current, labels = {}) {
+  const list = current && !icons.includes(current) ? [current, ...icons] : icons;
+  const selected = current || list[0] || "mdi:lightbulb-group";
+  const labelOf = (ic) => labels[ic] || ic.replace(/^mdi:/, "");
+  return `<details class="icon-picker" id="${escapeHtml(id)}" data-icon-picker="${escapeHtml(id)}">
+    <summary class="icon-picker-trigger" aria-label="Symbol wählen" title="${escapeHtml(labelOf(selected))}">
+      <ha-icon icon="${escapeHtml(selected)}"></ha-icon>
+      <ha-icon class="icon-picker-arrow" icon="mdi:chevron-down"></ha-icon>
+    </summary>
+    <div class="icon-picker-grid" role="group" aria-label="Symbole">
+      ${list
+        .map((ic) => {
+          const lbl = labelOf(ic);
+          const active = ic === selected;
+          return `<button type="button" class="icon-choice${active ? " active" : ""}" data-icon-choice="${escapeHtml(id)}|${escapeHtml(ic)}" aria-pressed="${active}" aria-label="${escapeHtml(lbl)}" title="${escapeHtml(lbl)}">
+            <ha-icon icon="${escapeHtml(ic)}"></ha-icon>
+          </button>`;
+        })
+        .join("")}
+    </div>
+  </details>`;
+}
+
+/** Bind clicks inside a `renderIconPicker` instance. */
+export function bindIconPicker(root, id, onChange) {
+  const picker = root?.querySelector(`[data-icon-picker="${CSS.escape(id)}"]`);
+  if (!picker) return;
+  picker.querySelectorAll("[data-icon-choice]").forEach((btn) =>
+    btn.addEventListener("click", () => {
+      const [, chosen] = btn.dataset.iconChoice.split("|");
+      const summaryIcon = picker.querySelector("summary ha-icon");
+      if (summaryIcon) summaryIcon.setAttribute("icon", chosen);
+      const summary = picker.querySelector("summary");
+      if (summary && btn.title) summary.title = btn.title;
+      picker.querySelectorAll("[data-icon-choice]").forEach((other) => {
+        const active = other === btn;
+        other.classList.toggle("active", active);
+        other.setAttribute("aria-pressed", String(active));
+      });
+      picker.open = false;
+      onChange?.(chosen);
+    })
+  );
+}
 
 export const PRESET_COLORS = [
   "#10b981",

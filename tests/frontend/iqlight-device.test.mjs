@@ -261,12 +261,12 @@ test("room card: running and blocked devices", () => {
 test("room card: the devices stand next to what differs from Global", () => {
   const rs = rules(device("ofen", "Backofen"));
   const line = () => renderRoomRuleSources({ id: "n", name: "N", room_defaults: {}, rooms: { kueche: rs } }, ROOM, cat);
-  assert.match(line(), /><b>Gerätelicht: 1 Gerät<\/b>\s\| sonst Global</);
+  assert.match(line(), /title="Gerätelicht: 1 Gerät".*?>Gerätelicht<\/span>\s*<b class="rule-val rule-eig">1 Gerät<\/b>/s);
   rs.off = ["device_lights"];
-  assert.match(line(), /><b>Gerätelicht: Aus<\/b>\s\| sonst Global</);
+  assert.match(line(), /title="Gerätelicht: Aus".*?>Gerätelicht<\/span>\s*<b class="rule-val rule-aus">Aus<\/b>/s);
   rs.device_lights = [];
   rs.off = [];
-  assert.match(line(), />Alles Global</);
+  assert.doesNotMatch(line(), /Gerätelicht/);
 });
 
 test("overview: the lamps of a device are a group of their own", () => {

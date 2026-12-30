@@ -63,6 +63,7 @@ WINDOW_ACTIONS = (
     "light_while_open",
 )
 ACTIVATE_ACTIONS = ("keep", "off", "light", "scene", "items")
+BASE_LIGHT_AFTER_SWITCH = ("return", "quiet_timer")
 # Mode-wide default: only what makes sense for every room (a scene belongs to one room).
 GLOBAL_ACTIVATE_ACTIONS = ("keep", "off", "light")
 # The mode itself defines a light for the room; motion does not take it over.
@@ -384,6 +385,9 @@ class RoomBehavior:
     motion_time_from: str | None = None
     motion_time_to: str | None = None
     motion_daylight: bool = False  # lights follow the global Tagesverlauf on motion
+    motion_brightness_pct: int | None = None
+    motion_kelvin: int | None = None
+    motion_rgb: list[int] | None = None
     # Like Hue: before "no motion → off", dim by this % and wait; motion brings it back.
     motion_dim_before_off: bool = False
     motion_dim_percent: int = 50
@@ -420,6 +424,9 @@ class RoomBehavior:
             "motion_time_from": self.motion_time_from,
             "motion_time_to": self.motion_time_to,
             "motion_daylight": self.motion_daylight,
+            "motion_brightness_pct": self.motion_brightness_pct,
+            "motion_kelvin": self.motion_kelvin,
+            "motion_rgb": list(self.motion_rgb) if self.motion_rgb else None,
             "motion_dim_before_off": self.motion_dim_before_off,
             "motion_dim_percent": self.motion_dim_percent,
             "motion_dim_seconds": self.motion_dim_seconds,
@@ -472,6 +479,21 @@ class RoomBehavior:
             else base.switch_kelvin
         )
         activate_rgb = _optional_rgb(raw.get("activate_rgb", base.activate_rgb))
+        motion_rgb = _optional_rgb(raw.get("motion_rgb", base.motion_rgb))
+        motion_brightness_pct = (
+            _optional_int(raw.get("motion_brightness_pct"), 1, 100)
+            if "motion_brightness_pct" in raw
+            else base.motion_brightness_pct
+        )
+        motion_kelvin = (
+            None
+            if motion_rgb
+            else (
+                _optional_int(raw.get("motion_kelvin"), 1500, 10000)
+                if "motion_kelvin" in raw
+                else base.motion_kelvin
+            )
+        )
         try:
             bri = int(raw.get("switch_brightness_pct", base.switch_brightness_pct))
         except (TypeError, ValueError):
@@ -499,6 +521,9 @@ class RoomBehavior:
             motion_time_from=time_from,
             motion_time_to=time_to,
             motion_daylight=bool(raw.get("motion_daylight", base.motion_daylight)),
+            motion_brightness_pct=motion_brightness_pct,
+            motion_kelvin=motion_kelvin,
+            motion_rgb=motion_rgb,
             motion_dim_before_off=bool(
                 raw.get("motion_dim_before_off", base.motion_dim_before_off)
             ),
@@ -576,6 +601,9 @@ MOTION_CATEGORY_FIELDS = (
     "motion_time_from",
     "motion_time_to",
     "motion_daylight",
+    "motion_brightness_pct",
+    "motion_kelvin",
+    "motion_rgb",
     "motion_dim_before_off",
     "motion_dim_percent",
     "motion_dim_seconds",
@@ -1024,6 +1052,10 @@ class BaseLight:
     # Once switched off completely, it returns after the next time the light was on.
     # True: not before the next evening, motion then only gives light for its own time.
     stay_off: bool = False
+    # What happens when a wall switch turns the light off: "return" goes back to
+    # Grundlicht right away; "quiet_timer" turns off and restores Grundlicht once the
+    # quiet-lock timer expires.
+    after_switch: str = "quiet_timer"
     # Motion here brings it back right away (e.g. in the morning on the stairs).
     wake_sensors: list[str] = field(default_factory=list)
     # The mode's global default (never stored): a relay would be fully on, so it stays off.
@@ -1050,6 +1082,7 @@ class BaseLight:
             "conditions": [c.to_dict() for c in self.conditions],
             "pause_conditions": [c.to_dict() for c in self.pause_conditions],
             "stay_off": self.stay_off,
+            "after_switch": self.after_switch,
             "wake_sensors": list(self.wake_sensors),
         }
 
@@ -1071,6 +1104,9 @@ class BaseLight:
             conditions=_conditions(raw.get("conditions")),
             pause_conditions=_conditions(raw.get("pause_conditions")),
             stay_off=bool(raw.get("stay_off", False)),
+            after_switch=_choice(
+                raw.get("after_switch"), BASE_LIGHT_AFTER_SWITCH, base.after_switch
+            ),
             wake_sensors=_entity_list(raw.get("wake_sensors"), MOTION_DOMAINS),
         )
 
@@ -1088,6 +1124,7 @@ class BaseLight:
             conditions=base.conditions,
             pause_conditions=base.pause_conditions,
             stay_off=base.stay_off,
+            after_switch=base.after_switch,
             dim_only=True,
         )
 

@@ -319,6 +319,11 @@ class LightProfile:
                 else (d.motion_time_to if g_motion else None)
             ),
             motion_daylight=d.motion_daylight if g_motion else b.motion_daylight,
+            motion_brightness_pct=(
+                d.motion_brightness_pct if g_motion else b.motion_brightness_pct
+            ),
+            motion_kelvin=d.motion_kelvin if g_motion else b.motion_kelvin,
+            motion_rgb=d.motion_rgb if g_motion else b.motion_rgb,
             motion_dim_before_off=(
                 d.motion_dim_before_off if g_motion else b.motion_dim_before_off
             ),

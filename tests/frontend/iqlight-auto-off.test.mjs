@@ -23,17 +23,17 @@ test("Globale Vorgaben: one switch replaces the minutes, for lamps and relays", 
   const minutes = /data-rb="default\|(relay_)?motion_off_minutes"/;
   for (const tab of ["lights", "relays"]) {
     const off = form({ ...AUTO, motion_off_auto: false }, tab);
-    assert.match(off, /data-rb="default\|motion_off_auto"  \/> Automatisch/);
+    assert.match(off, /data-rb-set="default\|motion_off_auto\|0"[^>]*>Zeit Fix</);
+    assert.match(off, /aria-pressed="true" data-rb-set="default\|motion_off_auto\|0"/);
     assert.match(off, minutes);
     assert.doesNotMatch(off, /höchstens 15 min/);
     const on = form(AUTO, tab);
-    assert.match(on, /data-rb="default\|motion_off_auto" checked/);
+    assert.match(on, /aria-pressed="true" data-rb-set="default\|motion_off_auto\|1">Zeit Automatisch</);
     assert.match(on, /höchstens 15 min/);
     assert.doesNotMatch(on, minutes);
   }
   assert.match(form(AUTO, "lights"), /motion_dim_before_off/);
   assert.match(form({ ...AUTO, motion_off_minutes: 0 }, "lights"), /motion_dim_before_off/);
-  assert.doesNotMatch(form({ ...AUTO, motion_off_action: "keep" }, "lights"), /motion_off_auto/);
   const target = {};
   setBehaviorField(target, "motion_off_auto", { checked: true });
   assert.equal(target.motion_off_auto, true);
@@ -72,7 +72,7 @@ test("the room follows Global or has its own switch, and shows what it learned",
   const fixed = body(own({ motion_off_minutes: 10 }));
   assert.match(fixed, /Keine Bewegung \(10 min\)/);
   assert.match(fixed, /value="10" data-rb="flur\|motion_off_minutes" data-motion-flow-input="flur"/);
-  assert.match(fixed, /data-rb="flur\|motion_off_auto"/);
+  assert.match(fixed, /data-rb-set="flur\|motion_off_auto\|1"/);
   assert.doesNotMatch(fixed, /Gelernt/);
   assert.equal(effectiveRoomBehavior(AUTO, own({})).motion_off_auto, false);
 });

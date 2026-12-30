@@ -106,13 +106,18 @@ test("card: closed while unused, all settings when used", () => {
   assert.match(html, /value="1" data-bl="vorne\|light\|brightness_pct"/);
   assert.match(html, /data-kelvin-set="vorne\|light\|kelvin\|2200"/);
   assert.match(html, /Heute 16:12 bis 08:24 Uhr/);
-  assert.match(html, /Nur der Lichtschalter schaltet ganz aus/);
+  assert.match(html, /danach kommt das Grundlicht zurück/);
   assert.match(html, /Einzelne Lampen abweichend einstellen \(2\)/);
   assert.doesNotMatch(html, /Nur an, wenn/); // folded until something is set
+  assert.doesNotMatch(html, /Pause, solange/);
+  assert.doesNotMatch(html, /Erst am nächsten Abend/);
+  assert.doesNotMatch(html, /wake_sensors/);
 
-  const always = render(withBase({ always: true, stay_off: true }));
+  const always = render(withBase({ always: true, after_switch: "return" }));
   assert.doesNotMatch(always, /data-bl="vorne\|start/);
-  assert.doesNotMatch(always, /Erst am nächsten Abend/);
+  const openExtra = render(withBase({ after_switch: "return", conditions: [{ entity_id: "input_boolean.zuhause", state: "on" }] }));
+  assert.match(openExtra, /aria-pressed="true" data-bl-after="vorne\|return">Zurück zum Grundlicht</);
+  assert.match(openExtra, /data-bl-after="vorne\|quiet_timer">Ausschalten und nach Ablauf des \(Bewegungsmelder deaktiviert\) Timers wieder Grundlicht einschalten</);
 });
 
 test("card: own look of a lamp and conditions open their sections", () => {

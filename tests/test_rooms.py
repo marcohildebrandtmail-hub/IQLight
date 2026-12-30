@@ -2605,3 +2605,59 @@ class BugfixTests(unittest.TestCase):
             self.assertIn("außerhalb Zeitfenster", h.engine.room_status(room)["last_event"])
 
         run(go())
+
+    def test_motion_fixed_brightness_and_color_without_daylight(self) -> None:
+        cfg, room = _config_with_room()
+        prof = cfg.profiles["normal"]
+        prof.room_defaults.motion_daylight = False
+        prof.room_defaults.motion_brightness_pct = 65
+        prof.room_defaults.motion_kelvin = 2700
+        h = Harness(cfg)
+        h.hass.states.set("light.kueche", "off", supported_color_modes=["color_temp", "rgb"])
+
+        async def go():
+            await h.change("binary_sensor.kueche_bewegung", "on")
+            data = [
+                d for dom, svc, d in h.hass.services.calls if dom == "light" and svc == "turn_on"
+            ][-1]
+            self.assertEqual(data["brightness_pct"], 65)
+            self.assertEqual(data["color_temp_kelvin"], 2700)
+
+            # Room override with RGB wins over global kelvin.
+            prof.rooms[room.id] = room_models.ModeRoomSettings.from_dict(
+                {
+                    "use_global_motion": False,
+                    "behavior": {
+                        "motion_daylight": False,
+                        "motion_brightness_pct": 30,
+                        "motion_rgb": [255, 80, 10],
+                    },
+                },
+                prof.room_defaults,
+            )
+            await h.change("binary_sensor.kueche_bewegung", "off")
+            await h.clock.advance(400)
+            await h.change("binary_sensor.kueche_bewegung", "on")
+            data = [
+                d for dom, svc, d in h.hass.services.calls if dom == "light" and svc == "turn_on"
+            ][-1]
+            self.assertEqual(data["brightness_pct"], 30)
+            self.assertEqual(list(data["rgb_color"]), [255, 80, 10])
+            self.assertNotIn("color_temp_kelvin", data)
+
+        run(go())
+
+    def test_motion_only_when_dark_ignores_leftover_max_lux(self) -> None:
+        cfg, room = _config_with_room(lux_sensor="sensor.kueche_lux")
+        prof = cfg.profiles["normal"]
+        prof.room_defaults.motion_only_when_dark = True
+        prof.room_defaults.motion_max_lux = 100.0
+        h = Harness(cfg)
+        h.hass.states.set("sun.sun", "below_horizon")
+        h.hass.states.set("sensor.kueche_lux", "500")
+
+        async def go():
+            await h.change("binary_sensor.kueche_bewegung", "on")
+            self.assertEqual(h.hass.states.get("light.kueche").state, "on")
+
+        run(go())

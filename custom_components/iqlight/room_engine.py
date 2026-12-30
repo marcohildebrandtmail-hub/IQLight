@@ -713,6 +713,7 @@ class RoomEngine:
         brightness_pct: int | None = None,
         transition: float | None = None,
         kelvin: int | None = None,
+        rgb: list[int] | None = None,
         *,
         grouped: bool = True,
         targets: list[str] | None = None,
@@ -779,24 +780,33 @@ class RoomEngine:
         calibrations = cfg.light_calibrations
         # "On" normally means the last brightness and colour. After the Grundlicht that
         # would be the dimmed light, so these lamps get full brightness and a normal white.
-        dimmed = self.base.leaves_traces(room) if brightness_pct is None or not kelvin else {}
+        dimmed = (
+            self.base.leaves_traces(room)
+            if brightness_pct is None or not (kelvin or rgb)
+            else {}
+        )
 
         for eid in lights:
             st = self.hass.states.get(eid)
             modes = (getattr(st, "attributes", None) or {}).get("supported_color_modes")
             onoff = bool(modes) and set(modes) == {"onoff"}
             pct = 100 if brightness_pct is None and eid in dimmed else brightness_pct
-            target_kelvin = kelvin if not modes or "color_temp" in modes else None
-            rgb = None
+            target_rgb = None if onoff else (list(rgb) if rgb else None)
+            target_kelvin = (
+                None
+                if target_rgb
+                else (kelvin if not modes or "color_temp" in modes else None)
+            )
             if (look := looks.get(eid)) is not None and not onoff:
-                pct, rgb = look.brightness_pct, look.rgb
+                pct, target_rgb = look.brightness_pct, look.rgb
                 if look.kelvin and self.supports_kelvin(eid):
                     target_kelvin = look.kelvin
-                elif rgb:
+                    target_rgb = None
+                elif target_rgb:
                     target_kelvin = None
             target_pct = None if onoff else pct
             if (
-                not (kelvin or target_kelvin or rgb)
+                not (kelvin or target_kelvin or target_rgb)
                 and dimmed.get(eid)
                 and self.supports_kelvin(eid)
             ):
@@ -806,7 +816,7 @@ class RoomEngine:
                 state="on",
                 brightness=None if onoff or pct is None else max(1, round(pct * 255 / 100)),
                 color_temp_kelvin=target_kelvin,
-                rgb_color=list(rgb) if rgb else None,
+                rgb_color=list(target_rgb) if target_rgb else None,
                 # Keep "ohne Fade" for lights delivered later.
                 transition=0.0 if transition == 0 else None,
             )
@@ -823,7 +833,7 @@ class RoomEngine:
             if onoff:
                 onoff_lights.append(eid)
             else:
-                values = (target_pct, target_kelvin, tuple(rgb) if rgb else None)
+                values = (target_pct, target_kelvin, tuple(target_rgb) if target_rgb else None)
                 online_lights.setdefault(values, []).append(eid)
             if power_switched_on:
                 waiting, check = self.delivery.after_power_on(item, set(lights))
@@ -1601,13 +1611,21 @@ class RoomEngine:
     ) -> tuple[int, list[str]]:
         """"Licht an": as the lamps were the last time, except those with their own look."""
         targets = list(group.lights) if targets is None else targets
+        behavior = self._behavior(mode, group)
         own = self.own_looks(targets, mode.room_settings(group.id).motion_light_overrides)
         scope = self._prepare_delivery(group, grouped=True)
         tokens = [(group, self._command_token(group))]
         applied, errors = 0, []
         if alike := [t for t in targets if not self._stands_out(own, t)]:
             applied, errors = await self._lights(
-                group, on=True, targets=alike, own=own, prepared=True
+                group,
+                on=True,
+                brightness_pct=behavior.motion_brightness_pct,
+                kelvin=behavior.motion_kelvin,
+                rgb=behavior.motion_rgb,
+                targets=alike,
+                own=own,
+                prepared=True,
             )
         res = await self._own_scenes(group, scope, self._lamps_by_scene(own), tokens)
         return applied + res.applied, [*errors, *res.errors]
@@ -1984,8 +2002,11 @@ class RoomEngine:
             if (override is not None and override.only_when_dark is not None)
             else behavior.motion_only_when_dark
         )
-        if only_dark and _state(self.hass.states.get("sun.sun")) == "above_horizon":
-            return "noch hell / Tag"
+        if only_dark:
+            if _state(self.hass.states.get("sun.sun")) == "above_horizon":
+                return "noch hell / Tag"
+            if override is None or override.max_lux is None:
+                return None
 
         lux_sensor, max_lux = self._motion_lux_limit(room, behavior, override)
         if max_lux is not None and lux_sensor and self._above_lux(
@@ -2028,8 +2049,15 @@ class RoomEngine:
         lux_sensor, max_lux = self._motion_lux_limit(room, behavior, override)
         seconds = behavior.motion_bright_off_seconds
         if (
-            behavior.motion_enabled and (override is None or override.enabled)
-            and lux_sensor and max_lux is not None and seconds is not None
+            behavior.motion_enabled
+            and (override is None or override.enabled)
+            and not (
+                behavior.motion_only_when_dark
+                and (override is None or override.max_lux is None)
+            )
+            and lux_sensor
+            and max_lux is not None
+            and seconds is not None
         ):
             return lux_sensor, max_lux, seconds
         return None
@@ -2523,7 +2551,9 @@ class RoomEngine:
         self._release_orphans(room, press.targets)
         self._supersede_mode_items(press.targets)
         if press.turn_off:
-            self.base.drop(room.id, press.targets)
+            back = set(self.base.return_on_switch_off(room.id, press.targets))
+            if drop := [t for t in press.targets if t not in back]:
+                self.base.drop(room.id, drop)
         elif not restore:
             self.base.yield_to(room.id, press.targets, by_hand=True)
 
@@ -2557,14 +2587,26 @@ class RoomEngine:
             return
         fade, suffix = (0.0, " (ohne Fade)") if rule.action == "instant" else (None, "")
         plain = rule.action in _TOGGLES or rule.brightness_pct is None
+        back_set = (
+            set(self.base.return_on_switch_off(room.id, press.targets))
+            if press.turn_off
+            else set()
+        )
         for group in press.groups:
             targets = [eid for eid in group.lights if eid in press.main]
             if not targets:
                 if press.split or press.wled:
                     self._prepare_delivery(group, grouped=True)
             elif press.turn_off:
-                await self._lights(group, on=False, transition=fade, targets=targets)
-                self._note(room, f"Lichtschalter → aus{suffix}")
+                back_targets = [eid for eid in targets if eid in back_set]
+                off_targets = [eid for eid in targets if eid not in back_set]
+                if off_targets:
+                    await self._lights(group, on=False, transition=fade, targets=off_targets)
+                    self._note(room, f"Lichtschalter → aus{suffix}")
+                if back_targets:
+                    await self.base.async_return(
+                        room.id, back_targets, "Lichtschalter → Grundlicht"
+                    )
             else:
                 label = f"an{suffix}" if plain else f"hell ({rule.brightness_pct} %)"
                 self._note(room, f"Lichtschalter → {label}")

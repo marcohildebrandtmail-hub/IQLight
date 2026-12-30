@@ -35,6 +35,10 @@ import {
   renderRoomsTab,
   roomRuleSources,
   ROOM_ICONS,
+  DEFAULT_BEHAVIOR,
+  GLOBAL_SWITCH_ACTIONS,
+  SWITCH_ACTIONS,
+  guessRoomIcon,
   automationRoomSummary,
   roomOnlyRelays,
   automationOptionsHtml,
@@ -918,8 +922,9 @@ test("Raumkarte nennt, was im aktiven Modus von Global abweicht", () => {
   const card = (active) => renderRoomsTab({
     _state: { rooms: [room], profiles, active_profile_id: active, room_status: {}, enabled: true }, _catalog: {},
   });
-  assert.match(card("normal"), />Alles Global</);
-  assert.match(card("besuch"), /><b>Grundlicht: Eigene<\/b>\s\| sonst Global</);
+  assert.match(card("normal"), /class="room-slots room-rule-sources"/);
+  assert.doesNotMatch(card("normal"), /rule-eig|rule-aus/);
+  assert.match(card("besuch"), /title="Grundlicht: Eigene".*?>Grundlicht<\/span>\s*<b class="rule-val rule-eig">Eig<\/b>/s);
   assert.match(
     card("besuch"),
     /Modus „Besuch“ · Modus-Start: Global · Grundlicht: Eigene · Bewegungsmelder: Global · Helligkeit: Global · Lichtschalter: Global · Fenster: Global/
@@ -942,7 +947,7 @@ test("Raumkarte: nur Regeln, die es im Raum gibt", () => {
   assert.deepEqual(sources(legacy, { lights: ["light.a"], switches: ["event.t"], windows: ["binary_sensor.f"] }), [
     "Modus-Start Global", "Grundlicht Global", "Lichtschalter Eigene", "Fenster Eigene",
   ]);
-  assert.match(renderRoomRuleSources(normal, { id: "r", lights: ["light.a"] }, {}), />Alles Global</);
+  assert.match(renderRoomRuleSources(normal, { id: "r", lights: ["light.a"] }, {}), /rule-glo">Glo</);
   assert.equal(renderRoomRuleSources(undefined, { id: "r", switches: ["event.t"] }, {}), "");
 });
 
@@ -950,29 +955,27 @@ test("Raumkarte: auch was neben Global gilt, und kein „sonst“ ohne Rest", ()
   const room = {
     id: "r", lights: ["light.a", "light.b"], motion_sensors: ["binary_sensor.m"], switches: ["event.t"], windows: [],
   };
-  const line = (rs, mode) =>
-    renderRoomRuleSources({ id: "n", name: "N", ...mode, room_defaults: { motion_enabled: true }, rooms: { r: { ...emptyRoomSettings(), ...rs } } }, room, {})
-      .replace(/<div[^>]*>|<\/div>/g, "")
-      .replaceAll("\u00a0", " "); // keeps the "|" at the end of a line
-  assert.equal(line({ variants: [{ name: "Im Bett" }] }), "<b>Bewegungsmelder: Global, 1 Variante</b> | sonst Global");
-  assert.equal(
-    line({ motion_time_from: "22:00", motion_time_to: "06:00" }),
-    "<b>Bewegungsmelder: Global, nur 22:00–06:00 Uhr</b> | sonst Global"
+  const html = (rs, mode) =>
+    renderRoomRuleSources({ id: "n", name: "N", ...mode, room_defaults: { motion_enabled: true }, rooms: { r: { ...emptyRoomSettings(), ...rs } } }, room, {});
+  assert.match(html({ variants: [{ name: "Im Bett" }] }), /title="Bewegungsmelder: Global, 1 Variante".*?>Bewegung<\/span>\s*<b class="rule-val rule-glo">Glo\*<\/b>/s);
+  assert.match(
+    html({ motion_time_from: "22:00", motion_time_to: "06:00" }),
+    /title="Bewegungsmelder: Global, nur 22:00–06:00 Uhr".*?>Bewegung<\/span>\s*<b class="rule-val rule-glo">Glo\*<\/b>/s
   );
-  assert.equal(line({ motion_targets: { "binary_sensor.m": ["light.a"] } }), "<b>Leuchtenzuordnung: angepasst</b> | sonst Global");
-  assert.equal(line({ motion_targets: { "binary_sensor.weg": ["light.a"] } }), "Alles Global");
+  assert.match(html({ motion_targets: { "binary_sensor.m": ["light.a"] } }), /title="Leuchtenzuordnung: angepasst".*?>Leuchten<\/span>\s*<b class="rule-val rule-eig">Eig<\/b>/s);
+  assert.doesNotMatch(html({ motion_targets: { "binary_sensor.weg": ["light.a"] } }), /Leuchten/);
   // A scene for the whole room goes before the exceptions, the rules do not count them either.
   const exception = { motion_light_overrides: { "light.a": { mode: "off" } } };
-  assert.equal(line(exception), "<b>Bewegungsmelder: Global, 1 Ausnahme</b> | sonst Global");
-  assert.equal(line({ ...exception, motion_scene: "scene.x" }), "Alles Global");
+  assert.match(html(exception), /title="Bewegungsmelder: Global, 1 Ausnahme".*?>Bewegung<\/span>\s*<b class="rule-val rule-glo">Glo\*<\/b>/s);
+  assert.doesNotMatch(html({ ...exception, motion_scene: "scene.x" }), /Glo\*/);
   const base = { base_light_overrides: { "light.a": { mode: "off" } } };
-  assert.equal(line(base), "Alles Global"); // the mode has no Grundlicht
-  assert.equal(
-    line(base, { base_light: { enabled: true } }),
-    "<b>Grundlicht: Global, 1 Ausnahme</b> | sonst Global"
+  assert.doesNotMatch(html(base), /Glo\*/); // the mode has no Grundlicht
+  assert.match(
+    html(base, { base_light: { enabled: true } }),
+    /title="Grundlicht: Global, 1 Ausnahme".*?>Grundlicht<\/span>\s*<b class="rule-val rule-glo">Glo\*<\/b>/s
   );
   const all = ["use_global_activate", "use_global_base_light", "use_global_motion", "use_global_switch"];
-  assert.doesNotMatch(line({ off: all }), /Global/);
+  assert.doesNotMatch(html({ off: all }), /rule-glo/);
 });
 
 test("Mehrere Schalter unter Eigene: jede Taste einzeln sichtbar mit Ziel-Leuchte und eingeklapptem Raum-Standard", () => {
@@ -1017,7 +1020,8 @@ test("Mehrere Schalter unter Eigene: jede Taste einzeln sichtbar mit Ziel-Leucht
   assert.match(html, /data-mrsw="tv\|event\.left\|pause_minutes"/);
   assert.match(html, /placeholder="Standard \(10\)" data-mrsw="tv\|event\.left\|quiet_minutes"/);
   assert.match(html, /value="toggle"\s*>Hell \/ Aus umschalten/);
-  assert.match(html, /value="restore"\s*>Modus-Licht wiederherstellen/);
+  assert.match(html, /value="scene_on"\s*>Hue-Szene aktivieren/);
+  assert.doesNotMatch(html, /value="restore"/);
   assert.match(html, /data-subpanel="switch-default:tv"/);
   assert.doesNotMatch(html, /data-rb="tv\|switch_action"/);
 
@@ -1252,4 +1256,52 @@ test("Raumkarte sagt, worauf die Sperre wartet", () => {
   assert.equal(pausedLabel({ quiet_minutes: 5, paused_until: null }), "Nach „Aus“ gesperrt, noch Bewegung");
   assert.match(pausedLabel({ quiet_minutes: 5, paused_until: 1000 }), /^Nach „Aus“ gesperrt bis \d\d:\d\d$/);
   assert.match(pausedLabel({ quiet_minutes: null, paused_until: 1000 }), /^Pausiert bis \d\d:\d\d$/);
+});
+
+test("Symbol-Picker zeigt nur Icons ohne rohen MDI-Text und guessRoomIcon kennt alle Räume", async () => {
+  const { PRESET_ICONS, renderIconPicker } = await import("../../custom_components/iqlight/frontend/iqlight-utils.js");
+  assert.ok(ROOM_ICONS.includes("mdi:television"));
+  assert.ok(ROOM_ICONS.includes("mdi:dumbbell"));
+  assert.ok(ROOM_ICONS.includes("mdi:toilet"));
+  assert.ok(ROOM_ICONS.includes("mdi:wardrobe-outline"));
+  assert.ok(ROOM_ICONS.includes("mdi:home-roof"));
+  assert.ok(ROOM_ICONS.includes("mdi:warehouse"));
+  assert.ok(PRESET_ICONS.includes("mdi:shield-home-outline"));
+  assert.ok(PRESET_ICONS.includes("mdi:firework"));
+
+  assert.equal(guessRoomIcon("Wohnzimmer TV"), "mdi:television");
+  assert.equal(guessRoomIcon("Fitnessraum"), "mdi:dumbbell");
+  assert.equal(guessRoomIcon("Gäste WC"), "mdi:toilet");
+  assert.equal(guessRoomIcon("Ankleide"), "mdi:wardrobe-outline");
+  assert.equal(guessRoomIcon("Garderobe"), "mdi:hanger");
+  assert.equal(guessRoomIcon("Dachboden"), "mdi:home-roof");
+  assert.equal(guessRoomIcon("Lagerplatz"), "mdi:warehouse");
+  assert.equal(guessRoomIcon("Garagenhof"), "mdi:car-multiple");
+  assert.equal(guessRoomIcon("Haus Vorne & Eingang"), "mdi:door-open");
+
+  const html = renderIconPicker("ed-icon", PRESET_ICONS, "mdi:white-balance-sunny");
+  assert.match(html, /<ha-icon icon="mdi:white-balance-sunny"><\/ha-icon>/);
+  assert.doesNotMatch(html, />white-balance-sunny</);
+});
+
+test("Bewegungsmelder: Zeitfenster oben, kein Bei-keiner-Bewegung, Lichtfelder ohne Tagesverlauf, Helligkeit-Toggle, aufgeräumte Schalter", () => {
+  const noDaylight = { ...DEFAULT_BEHAVIOR, motion_enabled: true, motion_daylight: false, motion_brightness_pct: 70, motion_kelvin: 3000 };
+  const html = renderGlobalDefaultsForm(noDaylight, {}, [], "lights", [], "", [], new Set(["card:default:use_global_motion:open", "card:default:use_global_brightness:open", "card:default:use_global_switch:open"]));
+  assert.doesNotMatch(html, /motion_off_action/);
+  assert.doesNotMatch(html, /Bei keiner Bewegung/);
+  assert.match(html, /class="motion-head-row".*motion_enabled.*motion_time_from.*motion_time_to/s);
+  assert.match(html, /value="70" data-rb="default\|motion_brightness_pct"/);
+  assert.match(html, /data-rb="default\|motion_color"/);
+  assert.match(html, /data-rb-set="default\|motion_only_when_dark\|0">Helligkeitssensor</);
+  assert.match(html, /data-rb-set="default\|motion_only_when_dark\|1">Dunkelheit \(Sonne ist untergegangen\)</);
+
+  const darkOnly = renderGlobalDefaultsForm({ ...DEFAULT_BEHAVIOR, motion_only_when_dark: true }, {}, [], "lights", [], "", [], new Set(["card:default:use_global_brightness:open"]));
+  assert.doesNotMatch(darkOnly, /data-rb="default\|motion_max_lux"/);
+  assert.match(darkOnly, /Sonnenuntergang und Sonnenaufgang/);
+
+  assert.ok(!GLOBAL_SWITCH_ACTIONS.some(([k]) => ["instant", "max_toggle", "restore"].includes(k)));
+  assert.ok(!SWITCH_ACTIONS.some(([k]) => ["instant", "max_toggle", "restore"].includes(k)));
+  // Legacy action still renders if already saved
+  const legacyHtml = renderGlobalDefaultsForm({ ...DEFAULT_BEHAVIOR, switch_action: "instant" }, {}, [], "lights", [], "", [], new Set(["card:default:use_global_switch:open"]));
+  assert.match(legacyHtml, /value="instant" selected/);
 });

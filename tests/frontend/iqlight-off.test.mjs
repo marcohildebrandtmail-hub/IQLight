@@ -107,10 +107,14 @@ test("Aus and back: Global and Eigene are as before", () => {
 
 test("room card: „Aus“ stands out next to Global", () => {
   const rs = { ...emptyRoomSettings(), off: ["use_global_switch"], use_global_window: false };
-  assert.match(renderRoomRuleSources(profile(rs), ROOM, cat), /><b>Lichtschalter: Aus<\/b>\s\| <b>Fenster: Eigene<\/b>\s\| sonst Global</);
+  const html = renderRoomRuleSources(profile(rs), ROOM, cat);
+  assert.match(html, /title="Lichtschalter: Aus".*?>Lichtschalter<\/span>\s*<b class="rule-val rule-aus">Aus<\/b>/s);
+  assert.match(html, /title="Fenster: Eigene".*?>Fenster<\/span>\s*<b class="rule-val rule-eig">Eig<\/b>/s);
   // Without motion there is nothing the brightness could decide about.
   rs.off = ["use_global_motion", "use_global_brightness"];
-  assert.match(renderRoomRuleSources(profile(rs), ROOM, cat), /><b>Bewegungsmelder: Aus<\/b>\s\| <b>Fenster: Eigene<\/b>\s\| sonst Global</);
+  const noMotion = renderRoomRuleSources(profile(rs), ROOM, cat);
+  assert.match(noMotion, /title="Bewegungsmelder: Aus".*?>Bewegung<\/span>\s*<b class="rule-val rule-aus">Aus<\/b>/s);
+  assert.doesNotMatch(noMotion, /Helligkeit/);
 });
 
 test("room card: names the same cards as the mode rules, with what is chosen there", () => {

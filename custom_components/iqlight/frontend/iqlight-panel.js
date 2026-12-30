@@ -1,9 +1,11 @@
-/* IQLight 0.54.0 · native ES module sidebar panel · zero build step */
-import { NAV_CSS, renderAppSwitch } from "./iqlight-navigation.js?v=0.54.0";
-import { DESIGN_CSS, LOGO, masterSwitch } from "./iqlight-design.js?v=0.54.0";
+/* IQLight 0.55.0 · native ES module sidebar panel · zero build step */
+import { NAV_CSS, renderAppSwitch } from "./iqlight-navigation.js?v=0.55.0";
+import { DESIGN_CSS, LOGO, masterSwitch } from "./iqlight-design.js?v=0.55.0";
 import {
   PRESET_COLORS,
   PRESET_ICONS,
+  PRESET_ICON_LABELS,
+  bindIconPicker,
   brightnessToPercent,
   callSave,
   draftBase,
@@ -14,8 +16,9 @@ import {
   openDraft,
   percentToBrightness,
   profileStatsText,
-} from "./iqlight-utils.js?v=0.54.0";
-import { bindCombinedTab, renderCombinedTab } from "./iqlight-combined.js?v=0.54.0";
+  renderIconPicker,
+} from "./iqlight-utils.js?v=0.55.0";
+import { bindCombinedTab, renderCombinedTab } from "./iqlight-combined.js?v=0.55.0";
 import {
   bindModeRooms,
   bindRoomsTab,
@@ -25,9 +28,9 @@ import {
   renderRoomsTab,
   roomEditorDirty,
   setDaylightContext,
-} from "./iqlight-rooms.js?v=0.54.0";
-import { bindCardDrag } from "./iqlight-sort.js?v=0.54.0";
-import { bindDaylightTab, renderDaylightTab } from "./iqlight-daylight.js?v=0.54.0";
+} from "./iqlight-rooms.js?v=0.55.0";
+import { bindCardDrag } from "./iqlight-sort.js?v=0.55.0";
+import { bindDaylightTab, renderDaylightTab } from "./iqlight-daylight.js?v=0.55.0";
 import {
   OVERVIEW_CSS,
   bindOverviewTab,
@@ -36,11 +39,11 @@ import {
   litRooms,
   renderOverviewTab,
   tickOverview,
-} from "./iqlight-overview.js?v=0.54.0";
-import { LOG_CSS, bindLogTab, renderLogTab, tickLog } from "./iqlight-log.js?v=0.54.0";
+} from "./iqlight-overview.js?v=0.55.0";
+import { LOG_CSS, bindLogTab, renderLogTab, tickLog } from "./iqlight-log.js?v=0.55.0";
 
-const FRONTEND_VERSION = "0.54.0";
-const PANEL_TAG = "iqlight-panel-0-54-0";
+const FRONTEND_VERSION = "0.55.0";
+const PANEL_TAG = "iqlight-panel-0-55-0";
 
 // Lamps report their new state a moment after the command (Hue up to a few seconds).
 const LIGHTS_SETTLE_MS = 5000;
@@ -585,6 +588,96 @@ input[type="color"] {
   background: rgba(128,128,128,0.08);
 }
 .room-slot b { margin-left: auto; }
+.room-rule-sources { margin-top: 8px; }
+.rule-slot .rule-val.rule-glo { color: var(--iq-muted); font-weight: 600; }
+.rule-slot .rule-val.rule-eig { color: var(--iq-link); }
+.rule-slot .rule-val.rule-aus { color: color-mix(in srgb, #f59e0b 45%, var(--iq-ink)); }
+.field-label {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--iq-muted);
+}
+.icon-picker { position: relative; }
+.icon-picker-trigger {
+  list-style: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 76px;
+  min-height: 40px;
+  padding: 6px 12px;
+  border-radius: 9px;
+  border: 1px solid var(--iq-line);
+  background: var(--iq-soft);
+  color: var(--iq-ink);
+  cursor: pointer;
+}
+.icon-picker-trigger::-webkit-details-marker { display: none; }
+.icon-picker-arrow { --mdc-icon-size: 18px; color: var(--iq-muted); }
+.icon-picker[open] .icon-picker-arrow { transform: rotate(180deg); }
+.icon-picker-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(40px, 1fr));
+  gap: 6px;
+  margin-top: 8px;
+  padding: 10px;
+  border-radius: 12px;
+  border: 1px solid var(--iq-line);
+  background: var(--iq-surface);
+  box-shadow: var(--iq-shadow);
+}
+.icon-choice {
+  appearance: none;
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  border-radius: 9px;
+  border: 1px solid var(--iq-line);
+  background: var(--iq-soft);
+  color: var(--iq-ink);
+  cursor: pointer;
+}
+.icon-choice:hover { border-color: var(--iq-link); }
+.icon-choice.active {
+  background: var(--iq-primary);
+  border-color: transparent;
+  color: #fff;
+}
+.motion-head-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 10px 14px;
+  margin-bottom: 8px;
+}
+.motion-head-row .check-row { margin: 0 0 8px; flex: 1 1 220px; }
+.motion-head-row .field { flex: 0 1 160px; min-width: 130px; }
+.off-time-row {
+  display: grid;
+  grid-template-columns: auto minmax(180px, 1fr);
+  align-items: end;
+  gap: 12px;
+}
+.off-time-row > .field { display: flex; flex-direction: column; gap: 5px; }
+@container panel (max-width: 520px) {
+  .off-time-row { grid-template-columns: minmax(0, 1fr); }
+}
+.base-after-toggle {
+  display: flex;
+  flex-wrap: wrap;
+  border-radius: 12px;
+  max-width: 100%;
+}
+.base-after-toggle .seg-btn {
+  flex: 1 1 200px;
+  padding: 8px 12px;
+  white-space: normal;
+  text-align: center;
+  line-height: 1.3;
+}
 @container panel (max-width: 360px) {
   .room-slot { padding: 6px; gap: 4px; }
   .room-area-field { flex-wrap: wrap; }
@@ -1741,13 +1834,9 @@ class IQLightPanel extends HTMLElement {
               ).join("")}
             </div>
           </label>
-          <label class="field">Symbol
-            <select id="ed-icon">
-              ${PRESET_ICONS.map(
-                (ic) => `<option value="${ic}" ${p.icon === ic ? "selected" : ""}>${ic.replace("mdi:", "")}</option>`
-              ).join("")}
-            </select>
-          </label>
+          <div class="field"><span class="field-label">Symbol</span>
+            ${renderIconPicker("ed-icon", PRESET_ICONS, p.icon || "mdi:lightbulb-group", PRESET_ICON_LABELS)}
+          </div>
         </div>
       </div>
 
@@ -2176,8 +2265,8 @@ class IQLightPanel extends HTMLElement {
         this._editProfile.description = e.target.value;
         this._markEditDirty();
       });
-      r.getElementById("ed-icon")?.addEventListener("change", (e) => {
-        this._editProfile.icon = e.target.value;
+      bindIconPicker(r, "ed-icon", (ic) => {
+        this._editProfile.icon = ic;
         this._markEditDirty();
       });
       r.querySelectorAll("[data-ed-color]").forEach((el) =>

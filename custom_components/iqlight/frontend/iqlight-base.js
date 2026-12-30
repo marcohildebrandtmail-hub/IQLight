@@ -1,5 +1,5 @@
-/* IQLight 0.54.0 · Grundlicht: weak light instead of "off", per room and mode */
-import { escapeHtml } from "./iqlight-utils.js?v=0.54.0";
+/* IQLight 0.55.0 · Grundlicht: weak light instead of "off", per room and mode */
+import { escapeHtml } from "./iqlight-utils.js?v=0.55.0";
 import {
   CONDITION_STATES,
   automationOptionsHtml,
@@ -25,7 +25,7 @@ import {
   slotOptionsScenes,
   switchedOffHint,
   targetLights,
-} from "./iqlight-rooms.js?v=0.54.0";
+} from "./iqlight-rooms.js?v=0.55.0";
 
 export const EMPTY_BASE_LIGHT = {
   enabled: false,
@@ -39,6 +39,7 @@ export const EMPTY_BASE_LIGHT = {
   conditions: [],
   pause_conditions: [],
   stay_off: false,
+  after_switch: "quiet_timer",
   wake_sensors: [],
 };
 
@@ -128,7 +129,7 @@ export function roomsWithOwnBase(profile, rooms) {
 export function baseSummary(base, cat) {
   if (!base.enabled) return "Aus";
   const time = base.always ? "immer" : `${dayPointText(base.start)} bis ${dayPointText(base.end)}`;
-  const count = base.conditions.length + base.pause_conditions.length;
+  const count = base.conditions.length;
   return [choiceSummary(base.light, cat), time, count ? `${count} ${count === 1 ? "Bedingung" : "Bedingungen"}` : ""]
     .filter(Boolean)
     .join(" · ");
@@ -473,7 +474,7 @@ function renderConditions(scope, cat, key, list, query) {
     ${picker(`${scope}|${key}`, basePickerOptions(key, null, { [key]: list }, cat, query), "Bedingung", query)}`;
 }
 
-const EXPLAIN = `<div class="item-meta" style="margin-top:4px;">Für IQLight zählt es als aus: Bewegung und Lichtschalter machen das Licht an wie immer, danach kommt das Grundlicht zurück. Nur der Lichtschalter schaltet ganz aus.</div>`;
+const EXPLAIN = `<div class="item-meta" style="margin-top:4px;">Für IQLight zählt es als aus: Bewegung und Lichtschalter machen das Licht an wie immer, danach kommt das Grundlicht zurück.</div>`;
 
 /** The folding card around a Grundlicht, `scope`: room id or "default". */
 const baseCard = (scope, openSubPanels, label, badges, right, body) =>
@@ -514,9 +515,7 @@ function renderTimes(scope, base, sun) {
 
 /** The folded part „Erweitert“; `room` is null for the global default. */
 function renderMore(scope, room, cat, base, openSubPanels, ctx) {
-  const count =
-    base.conditions.length + base.pause_conditions.length + base.wake_sensors.length +
-    (ctx.ownMotion ? 1 : 0) + (base.stay_off ? 1 : 0);
+  const count = base.conditions.length + (ctx.ownMotion ? 1 : 0);
   const key = `base:${scope}`;
   const open = isSubPanelOpen(openSubPanels, key, count > 0);
   return `<div style="margin-top:10px;">
@@ -531,13 +530,11 @@ function renderMore(scope, room, cat, base, openSubPanels, ctx) {
 
 function renderExtras(scope, room, cat, base, { relay = false, hasMotion = false, modes = [], query }) {
   const sid = escapeHtml(scope);
+  const after = base.after_switch === "return" ? "return" : "quiet_timer";
   return `<datalist id="iq-bl-states">${CONDITION_STATES.map(([k, label]) => `<option value="${k}">${label}</option>`).join("")}</datalist>
     <h4>Nur an, wenn</h4>
     <div class="item-meta">Zum Beispiel nur, wenn jemand zu Hause ist. Es müssen alle Bedingungen zutreffen, sonst geht das Grundlicht aus.</div>
     ${renderConditions(scope, cat, "conditions", base.conditions, query("conditions"))}
-    <h4>Pause, solange</h4>
-    <div class="item-meta">Zum Beispiel während eines Partylichts. IQLight lässt die Lampen dann so, wie sie sind, und schaltet das Grundlicht danach wieder ein. Es reicht eine Bedingung.</div>
-    ${renderConditions(scope, cat, "pause_conditions", base.pause_conditions, query("pause_conditions"))}
     ${
       hasMotion && !relay
         ? `<h4>Bei Bewegung</h4>
@@ -545,17 +542,10 @@ function renderExtras(scope, room, cat, base, { relay = false, hasMotion = false
         : ""
     }
     <h4>Nach dem Ausschalten am Lichtschalter</h4>
-    <div class="item-meta">Das Grundlicht kommt zurück, sobald das nächste Mal Licht an war, zum Beispiel durch Bewegung.</div>
-    ${base.always ? "" : `<label class="check-row" style="margin-top:6px;"><input type="checkbox" data-bl="${sid}|stay_off" ${base.stay_off ? "checked" : ""} /> Erst am nächsten Abend wieder einschalten</label>`}
-    ${
-      room
-        ? `<div class="item-meta" style="margin-top:8px;">Bewegung an diesen Meldern holt es sofort zurück, zum Beispiel morgens an der Treppe:</div>
-          <div class="device-list" style="margin-top:8px;">${base.wake_sensors
-            .map((id) => entry(nameOf(cat, id), id, `data-bl-rm="${sid}|wake_sensors|${escapeHtml(id)}"`))
-            .join("")}</div>
-          ${picker(`${scope}|wake_sensors`, basePickerOptions("wake_sensors", room, base, cat, query("wake_sensors")), "Melder", query("wake_sensors"))}`
-        : ""
-    }`;
+    <div class="seg-toggle base-after-toggle" role="group" aria-label="Nach dem Ausschalten am Lichtschalter">
+      <button type="button" class="seg-btn ${after === "return" ? "active" : ""}" aria-pressed="${after === "return"}" data-bl-after="${sid}|return">Zurück zum Grundlicht</button>
+      <button type="button" class="seg-btn ${after === "quiet_timer" ? "active" : ""}" aria-pressed="${after === "quiet_timer"}" data-bl-after="${sid}|quiet_timer">Ausschalten und nach Ablauf des (Bewegungsmelder deaktiviert) Timers wieder Grundlicht einschalten</button>
+    </div>`;
 }
 
 /** The card „Grundlicht“ in a room's mode rules: follow the mode ("Global") or "Eigene". */
@@ -809,6 +799,12 @@ export function bindBaseLight(root, panel, { settingsFor, markDirty, profile = n
       }
       refreshTexts(rid);
     });
+  });
+  on("data-bl-after", "click", (_el, [rid, value]) => {
+    edit(rid, (base) => {
+      base.after_switch = value === "return" ? "return" : "quiet_timer";
+    });
+    panel._render();
   });
   on("data-bl-cond", "input", (el, [rid, key, index]) => {
     edit(rid, (base) => {
