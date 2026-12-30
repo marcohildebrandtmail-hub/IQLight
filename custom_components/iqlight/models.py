@@ -285,6 +285,7 @@ class LightProfile:
         return RoomBehavior(
             motion_enabled=d.motion_enabled if g_motion else b.motion_enabled,
             motion_off_minutes=d.motion_off_minutes if g_motion else b.motion_off_minutes,
+            motion_off_auto=d.motion_off_auto if g_motion else b.motion_off_auto,
             motion_off_action=d.motion_off_action if g_motion else b.motion_off_action,
             motion_lux_sensor=d.motion_lux_sensor if g_bright else b.motion_lux_sensor,
             motion_max_lux=d.motion_max_lux if g_bright else b.motion_max_lux,

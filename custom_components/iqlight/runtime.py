@@ -20,9 +20,11 @@ from homeassistant.helpers.event import (
     async_track_state_change_event,
     async_track_time_change,
 )
+from homeassistant.helpers.start import async_at_started
 from homeassistant.util import dt as dt_util
 
 from .activity_log import ActivityLog, async_switch
+from .auto_off import replay
 from .base_light import DayClock
 from .button_events import ButtonEvents
 from .combined_lights import (
@@ -64,10 +66,11 @@ from .models import (
     entity_domain,
     slugify_id,
 )
+from .motion_history import async_read_motion
 from .room_engine import OFF_SOON_SECONDS, RoomEngine
 from .room_models import ModeRoomSettings, Room, new_room_id
 from .snapshot import _resolve_area_id, affected_entities, capture_live_items
-from .store import IQLightStore, make_base_store, make_log_store
+from .store import IQLightStore, make_base_store, make_learned_store, make_log_store
 from .target_check import TargetCheck
 from .wled_devices import expand_targets
 
@@ -89,6 +92,7 @@ _FIELD_NAMES = {
     "phases": "Tagesphasen",
 }
 BASE_SAVE_DELAY = 1.0
+LEARNED_SAVE_DELAY = 600.0  # it changes all day long, and losing a little does no harm
 MISSING_ISSUE = "missing_entities"
 
 
@@ -192,6 +196,13 @@ class IQLightRuntime:
         self.rooms.base.on_handled = lambda: self._base_store.async_delay_save(
             lambda: dict(self.rooms.base.handled), BASE_SAVE_DELAY
         )
+        self._learned_store = make_learned_store(hass)
+        self.rooms.auto.on_learned = lambda: self._learned_store.async_delay_save(
+            self._learned_data, LEARNED_SAVE_DELAY
+        )
+        self._history_lock = asyncio.Lock()
+        self._started_unsub: CALLBACK_TYPE | None = None
+        self._ha_started = False
         self._room_unsub: CALLBACK_TYPE | None = None
         self._light_unsub: CALLBACK_TYPE | None = None
         self._light_publish: asyncio.TimerHandle | None = None
@@ -376,6 +387,7 @@ class IQLightRuntime:
         await self._register_combined_lights()
         await self.log.async_load()
         self.rooms.base.load(await self._base_store.async_load())
+        self.rooms.auto.load(await self._learned_store.async_load())
         self._start_target_check()
         self._registry_unsub = self.hass.bus.async_listen(
             er.EVENT_ENTITY_REGISTRY_UPDATED, self._on_registry_updated
@@ -384,6 +396,7 @@ class IQLightRuntime:
         self._refresh_room_listener()
         self._last_phase_id = (phase := self.current_phase()) and phase.id
         self._phase_unsub = async_track_time_change(self.hass, self._on_minute, second=5)
+        self._started_unsub = async_at_started(self.hass, self._on_ha_started)
 
     async def _save_config(self) -> None:
         self.config.display_rooms = self.config.valid_display_rooms(self.config.display_rooms)
@@ -414,6 +427,7 @@ class IQLightRuntime:
         await self.store.async_save(
             config=Configuration.from_dict(renamed), last_undo=undo, update_undo=True
         )
+        self.rooms.auto.rename(old, new)
         _LOGGER.info("IQLight verwendet jetzt %s statt %s", new, old)
         self._refresh_auto_reset_listener()
         self._refresh_room_listener()
@@ -654,12 +668,17 @@ class IQLightRuntime:
         if self._registry_unsub is not None:
             self._registry_unsub()
             self._registry_unsub = None
+        if self._started_unsub is not None:
+            self._started_unsub()
+            self._started_unsub = None
         self.delivery.stop()
         self.rooms.stop()
         self._stop_target_check()
         self._listeners.clear()
         await self.log.async_flush()
         await self._base_store.async_save(dict(self.rooms.base.handled))
+        if learned := self._learned_data():
+            await self._learned_store.async_save(learned)
 
     def _start_target_check(self) -> None:
         check = self.target_check
@@ -731,6 +750,36 @@ class IQLightRuntime:
                 )
 
             self._room_unsub = async_track_state_change_event(self.hass, tracked, _on_state_change)
+        self._follow_auto_off()
+
+    # ------------------------------------------------- „Automatisch“ after motion
+    def _learned_data(self) -> dict[str, Any]:
+        rooms = self.config.rooms.values()
+        return self.rooms.auto.dump({eid for room in rooms for eid in room.motion_sensors})
+
+    @callback
+    def _on_ha_started(self, _hass: HomeAssistant) -> None:
+        self._ha_started = True
+        self._follow_auto_off()
+
+    def _follow_auto_off(self) -> None:
+        """Rooms with „Automatisch“ learn from now on, and once from the last days."""
+        if self.rooms.follow_auto_off() and self._ha_started and not self.stopped:
+            self.entry.async_create_background_task(
+                self.hass, self._learn_from_history(), "iqlight learn from history"
+            )
+
+    async def _learn_from_history(self) -> None:
+        async with self._history_lock:
+            # Asked again: the task before this one may have done it already.
+            for key, until in self.rooms.follow_auto_off().items():
+                try:
+                    events = await async_read_motion(self.hass, key.split(","), until)
+                except Exception:
+                    _LOGGER.exception("IQLight konnte die Historie von %s nicht lesen", key)
+                    continue
+                self.rooms.auto.learn(key, await self.hass.async_add_executor_job(replay, events))
+        self.publish()
 
     def _clear_light_listener(self) -> None:
         if self._light_unsub is not None:

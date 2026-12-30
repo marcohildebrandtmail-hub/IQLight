@@ -6,6 +6,19 @@ Lokale Home-Assistant-Integration für **Licht nach Bewegung, Tageszeit und Modu
 
 [Installation](#installation) · [Einrichtung](#einrichtung) · [Aktionen](#aktionen-für-automatisierungen) · [Entitäten](#home-assistant-entitäten) · [Hilfe bei Problemen](#hilfe-bei-problemen) · [Grenzen](#bekannte-grenzen) · [Entfernen](#iqlight-entfernen)
 
+## Automatische Lichtdauer (v0.50.0)
+
+Statt fester Minuten je Raum kann IQLight **selbst lernen, wie lange das Licht nach Bewegung an bleibt**. Einschalten musst du es nur einmal: **Räume → Globale Vorgaben → Bewegungsmelder → „Automatisch“**. Es gilt für alle Räume, die auf „Global“ stehen, auch für Relais.
+
+- **Kurz durchgegangen:** Das Licht ist bald wieder aus, frühestens nach 1 Minute. **Bleibt jemand da**, bleibt es länger an, höchstens 15 Minuten.
+- IQLight schaut, in wie vielen der letzten 10 Minuten Bewegung war: einmal kurz, zweimal, mehrmals oder fast durchgehend. **Mehrere Melder im selben Raum zählen dabei wie einer**, auch wenn sie nacheinander auslösen.
+- Für jede dieser Stufen lernt jeder Raum aus seinen bisherigen Bewegungen, nach welcher Zeit meistens niemand mehr kommt. Die Regel ist in allen Räumen dieselbe. Beim Einschalten lernt IQLight sofort aus der Historie von Home Assistant, danach laufend weiter.
+- Räume mit eigener fester Zeit stehen unter dem Schalter. Ein Tipp auf den Raum stellt dort nur die Zeit um, seine übrigen eigenen Regeln bleiben.
+- Eine eigene Zeit für einen einzelnen Melder und Zustandsvarianten mit eigener Zeit gelten weiter. Licht ohne Bewegungsmelder (nur Tür oder Fenster) behält die eingestellten Minuten. Das Abdunkeln vor dem Ausschalten kommt wie bisher obendrauf.
+- Die **Übersicht** zeigt am Timer „automatisch“, die Modus-Regeln eines Raums zeigen, was er gelernt hat. Gespeichert werden nur die Längen der Pausen zwischen Bewegungen, keine Uhrzeiten.
+
+Nach dem Update ist der Schalter aus, es ändert sich also erst etwas, wenn du ihn einschaltest.
+
 ## Neue Lichtwerte gelten sofort nach dem Speichern (v0.47.0)
 
 Bisher hast du neue Werte für das Licht bei Bewegung erst gesehen, wenn das Licht einmal aus war und danach wieder anging. Jetzt wechselt **Licht, das gerade durch Bewegung an ist, direkt beim Speichern** auf die neuen Werte. Das gilt für die Modus-Regeln der Räume, die Globalen Vorgaben und den Tagesverlauf.

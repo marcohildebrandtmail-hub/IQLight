@@ -29,7 +29,7 @@ from .open_pages import PAGES, OpenPages
 from .permissions import MODE, async_check_call, room_switch
 from .runtime import IQLightConfigEntry, IQLightRuntime
 from .service_fields import async_setup_service_fields, id_from_input
-from .store import BACKUP_KEY, make_base_store, make_log_store
+from .store import BACKUP_KEY, make_base_store, make_learned_store, make_log_store
 from .websocket_api import get_runtime, register
 
 _LOGGER = logging.getLogger(__name__)
@@ -164,7 +164,8 @@ async def async_unload_entry(hass: HomeAssistant, entry: IQLightConfigEntry) -> 
 
 async def async_remove_entry(hass: HomeAssistant, entry: IQLightConfigEntry) -> None:
     """Clean up. Rooms and modes stay stored: adding IQLight again brings them back."""
-    for store in (make_base_store(hass), *(make_log_store(hass, i) for i in range(SLOT_COUNT))):
+    stores = [make_base_store(hass), make_learned_store(hass)]
+    for store in (*stores, *(make_log_store(hass, i) for i in range(SLOT_COUNT))):
         await store.async_remove()
     for issue_id in ("missing_entities", "unreadable_entries"):
         ir.async_delete_issue(hass, DOMAIN, issue_id)

@@ -373,6 +373,9 @@ class RoomBehavior:
 
     motion_enabled: bool = True
     motion_off_minutes: float = 5.0  # 0 = lights stay on
+    # „Automatisch“: the time comes from what the room has learned, see auto_off.py. The
+    # minutes only count where no motion sensor belongs to the light.
+    motion_off_auto: bool = False
     motion_off_action: str = "off"  # off | scene | restore | keep
     motion_lux_sensor: str | None = None  # optional global/per-room lux sensor override
     motion_max_lux: float | None = None  # only switch on below this illuminance
@@ -408,6 +411,7 @@ class RoomBehavior:
         return {
             "motion_enabled": self.motion_enabled,
             "motion_off_minutes": self.motion_off_minutes,
+            "motion_off_auto": self.motion_off_auto,
             "motion_off_action": self.motion_off_action,
             "motion_lux_sensor": self.motion_lux_sensor,
             "motion_max_lux": self.motion_max_lux,
@@ -480,6 +484,7 @@ class RoomBehavior:
                 0.0,
                 720.0,
             ),
+            motion_off_auto=bool(raw.get("motion_off_auto", base.motion_off_auto)),
             motion_off_action=_choice(
                 raw.get("motion_off_action"), MOTION_OFF_ACTIONS, base.motion_off_action
             ),
@@ -566,6 +571,7 @@ class RoomBehavior:
 MOTION_CATEGORY_FIELDS = (
     "motion_enabled",
     "motion_off_minutes",
+    "motion_off_auto",
     "motion_off_action",
     "motion_time_from",
     "motion_time_to",

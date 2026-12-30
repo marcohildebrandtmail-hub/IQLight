@@ -53,6 +53,9 @@ class FakeEntry:
     def async_create_task(self, hass: Any, work: Any) -> Any:
         return hass.async_create_task(work)
 
+    def async_create_background_task(self, hass: Any, work: Any, _name: str) -> Any:
+        return hass.async_create_task(work)
+
 
 class FakeBus:
     """Home Assistant's event bus: calls the listeners at once."""
@@ -121,6 +124,8 @@ def install_ha_stubs() -> None:
     event = types.ModuleType("homeassistant.helpers.event")
     event.async_track_state_change_event = lambda hass, entity_ids, cb: hass.track(entity_ids, cb)
     event.async_track_time_change = lambda hass, cb, **kwargs: lambda: None
+    start = types.ModuleType("homeassistant.helpers.start")
+    start.async_at_started = lambda hass, cb: (cb(hass), lambda: None)[1]
     storage = types.ModuleType("homeassistant.helpers.storage")
     storage.Store = _MemoryStore
     util = types.ModuleType("homeassistant.util")
@@ -179,6 +184,7 @@ def install_ha_stubs() -> None:
     sys.modules["homeassistant.config_entries"] = config_entries
     sys.modules["homeassistant.helpers.dispatcher"] = dispatcher
     sys.modules["homeassistant.helpers.event"] = event
+    sys.modules["homeassistant.helpers.start"] = start
     sys.modules["homeassistant.helpers.storage"] = storage
     sys.modules["homeassistant.util"] = util
     sys.modules["homeassistant.util.dt"] = util.dt

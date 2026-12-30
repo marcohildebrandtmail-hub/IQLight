@@ -1,5 +1,5 @@
-/* IQLight 0.49.1 · live overview tab (rooms with lights on, running timers) */
-import { brightnessToPercent, escapeHtml, formatOffDelay, formatTimestamp } from "./iqlight-utils.js?v=0.49.1";
+/* IQLight 0.50.0 · live overview tab (rooms with lights on, running timers) */
+import { brightnessToPercent, escapeHtml, formatOffDelay, formatTimestamp } from "./iqlight-utils.js?v=0.50.0";
 
 const SOURCE = {
   motion: { label: "Per Bewegungsmelder an", icon: "mdi:motion-sensor" },
@@ -176,10 +176,13 @@ function groupHtml(group, ctx) {
   }
   if (group.source === "motion") {
     if (group.motion) {
-      lines.push(`<ha-icon icon="mdi:run"></ha-icon> Bewegung erkannt · Timer startet, sobald keine Bewegung mehr (${formatOffDelay(group.off_minutes)})`);
+      lines.push(`<ha-icon icon="mdi:run"></ha-icon> Bewegung erkannt · Timer startet, sobald keine Bewegung mehr (${formatOffDelay(group.off_minutes)}${group.off_auto ? ", automatisch" : ""})`);
     } else if (group.off_at) {
       const back = group.off_action === "base";
-      const after = !back && group.off_action && group.off_action !== "off" ? ` (${OFF_ACTION[group.off_action] || group.off_action})` : "";
+      const notes = [];
+      if (!back && group.off_action && group.off_action !== "off") notes.push(OFF_ACTION[group.off_action] || group.off_action);
+      if (group.off_auto) notes.push("automatisch");
+      const after = notes.length ? ` (${notes.join(", ")})` : "";
       lines.push(`<ha-icon icon="mdi:timer-outline"></ha-icon> ${back ? "Zurück auf Grundlicht" : "Aus"} in ${countdown(group.off_at, nowSec)} · um ${clock(group.off_at)}${after}`);
     } else if (group.off_action === "keep") {
       lines.push('<ha-icon icon="mdi:timer-off-outline"></ha-icon> Kein Aus-Timer (Licht bleibt an)');
