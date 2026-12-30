@@ -188,6 +188,21 @@ class SmartDelivery:
         self._cut_at: dict[str, float] = {}
         self._online_at: dict[str, float] = {}
 
+    def beside(self, hass: HomeAssistant) -> SmartDelivery:
+        """A second one for the same lamps, with `hass` as its view of them."""
+        other = SmartDelivery(
+            hass,
+            now=self._now,
+            call_later=self._call_later,
+            track_state=self._track_state,
+            on_change=self._on_change,
+            get_calibrations=self._get_calibrations,
+        )
+        # Both have to know when a power switch in front of the lamps went on or off.
+        other._powered_at, other._cut_at = self._powered_at, self._cut_at
+        other._online_at = self._online_at
+        return other
+
     def add_note_listener(self, listener: NoteListener) -> None:
         if listener not in self._note_listeners:
             self._note_listeners.append(listener)
@@ -332,6 +347,11 @@ class SmartDelivery:
             self._refresh_watch(scope, sc)
         else:
             self.cancel_scope(scope, notify=False)
+
+    def drop(self, entities: list[str]) -> None:
+        """Whatever still waits for these lamps is out of date."""
+        for scope in list(self._scopes):
+            self.cancel_items(scope, entities)
 
     def cancel_all(self) -> None:
         """Cancel all pending deliveries across every scope."""

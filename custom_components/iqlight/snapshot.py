@@ -341,6 +341,8 @@ _CONDITION_DOMAINS = (
     "person",
     "media_player",
 )
+# Besides these, what can tell that a device is running (Gerätelicht).
+_DEVICE_DOMAINS = ("vacuum", "fan", "climate", "humidifier", "water_heater", "cover", "lock")
 
 
 def build_catalog(
@@ -377,6 +379,8 @@ def build_catalog(
         "lux": [],
         "automations": [],
         "condition_entities": [],
+        "device_states": [],
+        "power_sensors": [],
         "combined_candidates": detect_combined_candidates(hass, combined_lights),
     }
     integration_name = _integration_namer(hass)
@@ -428,6 +432,8 @@ def build_catalog(
 
         if dom in _CONDITION_DOMAINS:
             catalog["condition_entities"].append(named)
+        if platform != DOMAIN:
+            _add_device_states(catalog, st, named)
         _add_room_inputs(catalog, st, entry)
 
     known = {b["entity_id"] for b in catalog["buttons"]}
@@ -476,6 +482,27 @@ def _preset_entry(st: State, entry: dict[str, Any]) -> dict[str, Any]:
         "options": list(st.attributes.get("options", [])),
         "kind": "wled_preset" if is_wled else "scene_select",
     }
+
+
+def _add_device_states(
+    catalog: dict[str, list[dict[str, Any]]], st: State, named: dict[str, Any]
+) -> None:
+    """What tells that a device is running: its power, or a state in words."""
+    dom, attrs = entity_domain(st.entity_id), st.attributes
+    device_class = attrs.get("device_class")
+    unit = attrs.get("unit_of_measurement")
+    if dom == "sensor" and (device_class == "power" or unit in ("W", "kW")):
+        catalog["power_sensors"].append({**named, "unit": unit})
+    elif dom in _DEVICE_DOMAINS or (
+        dom == "sensor"
+        and not unit
+        and not attrs.get("state_class")
+        and device_class not in ("timestamp", "date")
+        and len(st.state) <= 60
+    ):
+        options = attrs.get("options")
+        options = [str(o) for o in options][:40] if isinstance(options, (list, tuple)) else []
+        catalog["device_states"].append({**named, "options": options})
 
 
 def _add_room_inputs(

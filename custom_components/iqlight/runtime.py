@@ -68,9 +68,15 @@ from .models import (
 )
 from .motion_history import async_read_motion
 from .room_engine import OFF_SOON_SECONDS, RoomEngine
-from .room_models import ModeRoomSettings, Room, new_room_id
+from .room_models import DeviceLight, ModeRoomSettings, Room, new_room_id
 from .snapshot import _resolve_area_id, affected_entities, capture_live_items
-from .store import IQLightStore, make_base_store, make_learned_store, make_log_store
+from .store import (
+    IQLightStore,
+    make_base_store,
+    make_device_store,
+    make_learned_store,
+    make_log_store,
+)
 from .target_check import TargetCheck
 from .wled_devices import expand_targets
 
@@ -84,6 +90,7 @@ _FIELD_NAMES = {
     "items": "Lichtstimmung",
     "room_defaults": "Globale Vorgaben",
     "base_light": "Grundlicht",
+    "device_lights": "Gerätelicht",
     "lights": "Lichter",
     "switches": "Schalter",
     "motion_sensors": "Bewegungsmelder",
@@ -127,6 +134,7 @@ def _display_groups(status: dict[str, dict[str, Any]], overrides: dict[str, str]
                     "lights": lights,
                     "lights_on": [eid for eid in group["lights_on"] if eid in lights],
                     "base_lights": [eid for eid in group["base_lights"] if eid in lights],
+                    "device_lights": [t for t in group.get("device_lights", []) if t in lights],
                     "control_room_id": rid,
                     # A shortcut for a split group could also affect another room.
                     "can_shorten": group["can_shorten"] and len(lights) == len(group["lights"]),
@@ -195,6 +203,10 @@ class IQLightRuntime:
         self._base_store = make_base_store(hass)
         self.rooms.base.on_handled = lambda: self._base_store.async_delay_save(
             lambda: dict(self.rooms.base.handled), BASE_SAVE_DELAY
+        )
+        self._device_store = make_device_store(hass)
+        self.rooms.devices.on_changed = lambda: self._device_store.async_delay_save(
+            self.rooms.devices.dump, BASE_SAVE_DELAY
         )
         self._learned_store = make_learned_store(hass)
         self.rooms.auto.on_learned = lambda: self._learned_store.async_delay_save(
@@ -388,6 +400,7 @@ class IQLightRuntime:
         await self.log.async_load()
         self.rooms.base.load(await self._base_store.async_load())
         self.rooms.auto.load(await self._learned_store.async_load())
+        self.rooms.devices.load(await self._device_store.async_load())
         self._start_target_check()
         self._registry_unsub = self.hass.bus.async_listen(
             er.EVENT_ENTITY_REGISTRY_UPDATED, self._on_registry_updated
@@ -428,6 +441,7 @@ class IQLightRuntime:
             config=Configuration.from_dict(renamed), last_undo=undo, update_undo=True
         )
         self.rooms.auto.rename(old, new)
+        self.rooms.devices.rename(old, new)
         _LOGGER.info("IQLight verwendet jetzt %s statt %s", new, old)
         self._refresh_auto_reset_listener()
         self._refresh_room_listener()
@@ -577,7 +591,7 @@ class IQLightRuntime:
         """Every minute: a new phase follows at once, the curve every few minutes."""
         if self.stopped:
             return
-        self._tick_base_light()
+        self._tick_room_lights()
         moment = self.current_phase()
         phase_id = moment.phase.id if moment else None
         step = max(1, int(self.config.daylight.follow_minutes))
@@ -590,8 +604,16 @@ class IQLightRuntime:
         self.create_task(self.rooms.async_phase_changed())
 
     @callback
-    def _tick_base_light(self) -> None:
-        self.create_task(self.rooms.base.async_tick())
+    def _tick_room_lights(self) -> None:
+        self.create_task(self._async_tick_room_lights())
+
+    async def _async_tick_room_lights(self) -> None:
+        """First the devices: the Grundlicht must not take the lamps they need."""
+        try:
+            await self.rooms.devices.async_tick()
+        except Exception:
+            _LOGGER.exception("IQLight Gerätelicht konnte nicht geprüft werden")
+        await self.rooms.base.async_tick()
 
     async def save_daylight(
         self,
@@ -677,11 +699,13 @@ class IQLightRuntime:
         self._listeners.clear()
         await self.log.async_flush()
         await self._base_store.async_save(dict(self.rooms.base.handled))
+        await self._device_store.async_save(self.rooms.devices.dump())
         if learned := self._learned_data():
             await self._learned_store.async_save(learned)
 
     def _start_target_check(self) -> None:
-        check = self.target_check
+        """Hear about lamps and what others do with them."""
+        check, devices = self.target_check, self.rooms.devices
 
         @callback
         def _relevant(data: dict[str, Any]) -> bool:
@@ -699,15 +723,36 @@ class IQLightRuntime:
 
         @callback
         def _on_service(event: Event) -> None:
-            check.service_called(
+            call = (
                 event.data.get("domain", ""),
                 event.data.get("service", ""),
                 event.data.get("service_data") or {},
                 event.context,
             )
+            check.service_called(*call)
+            devices.service_called(*call)
+
+        @callback
+        def _device_lamp(data: dict[str, Any]) -> bool:
+            return devices.follows_lamp(data.get("entity_id", ""))
+
+        @callback
+        def _on_device_lamp(event: Event) -> None:
+            if self.stopped:
+                return
+            self.create_task(
+                devices.async_lamp_changed(
+                    event.data.get("entity_id", ""),
+                    event.data.get("old_state"),
+                    event.data.get("new_state"),
+                )
+            )
 
         self._check_unsubs = [
             self.hass.bus.async_listen(EVENT_STATE_CHANGED, _on_state, event_filter=_relevant),
+            self.hass.bus.async_listen(
+                EVENT_STATE_CHANGED, _on_device_lamp, event_filter=_device_lamp
+            ),
             self.hass.bus.async_listen(EVENT_CALL_SERVICE, _on_service),
         ]
         self.hass.data.setdefault(DOMAIN, {})["target_check"] = check
@@ -730,10 +775,11 @@ class IQLightRuntime:
         self.rooms.update_power()
         active = self.rooms.any_enabled()
         self.buttons.track(self.rooms.tracked_device_triggers() if active else [])
+        # Whatever led here (start, room switch, new rules) may start or end a Grundlicht or
+        # Gerätelicht, also in a room that has just been switched off.
+        self._tick_room_lights()
         if not active:
             return
-        # Whatever led here (start, room switch, new rules) may start or end a Grundlicht.
-        self._tick_base_light()
         tracked = self.rooms.tracked_entities()
         if tracked:
 
@@ -1038,7 +1084,7 @@ class IQLightRuntime:
             )
         ):
             prev_items = capture_live_items(
-                self.hass,
+                self.rooms.hass,  # without the light a device needs right now
                 entities=combined_affected,
                 include_off=True,
                 include_presets=True,
@@ -1225,7 +1271,7 @@ class IQLightRuntime:
         self._check_mode_name(clean_name, (profile_id or "").strip())
 
         items = capture_live_items(
-            self.hass,
+            self.rooms.hass,
             areas=areas,
             entities=entities,
             include_off=include_off,
@@ -1420,8 +1466,12 @@ class IQLightRuntime:
         target_ids: list[str],
         room_ids: list[str] | None = None,
         include_defaults: bool = False,
+        part: str | None = None,
     ) -> list[LightProfile]:
-        """Copy room rules (and optionally global defaults) to other modes."""
+        """Copy room rules (and optionally global defaults) to other modes.
+
+        `part`: only this one of them, see `COPY_PARTS`.
+        """
         source = self.config.profiles.get(source_id)
         if source is None:
             raise ValueError(f"Profil nicht gefunden: {source_id}")
@@ -1432,7 +1482,7 @@ class IQLightRuntime:
         if missing:
             raise ValueError(f"Profil nicht gefunden: {', '.join(missing)}")
         updated = [
-            copy_mode_rules(source, self.config.profiles[t], room_ids, include_defaults)
+            copy_mode_rules(source, self.config.profiles[t], room_ids, include_defaults, part)
             for t in targets
         ]
         looks = self.rooms.live.looks()
@@ -1645,6 +1695,15 @@ class IQLightRuntime:
         if settings.on_activate == "scene" and not settings.activate_scene:
             settings.on_activate = "keep"
         return await self.rooms.async_preview_room(room, settings, transition)
+
+    async def test_device_light(self, room_id: str, raw_rule: dict[str, Any]) -> int:
+        """Show a Gerätelicht for a few seconds, as it is in the open editor."""
+        room = self.get_room(room_id)
+        if (rule := DeviceLight.from_dict(raw_rule)) is None:
+            raise ValueError("Ungültiges Gerätelicht")
+        if not (lamps := await self.rooms.devices.async_test(room, rule)):
+            raise ValueError("Bitte zuerst eine Leuchte auswählen")
+        return lamps
 
     # --------------------------------------------------------------- Protokoll
     def _entity_name(self, entity_id: str) -> str:

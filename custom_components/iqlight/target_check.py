@@ -188,6 +188,60 @@ def _on_its_way(target: Target, shown: Look, diff: set[str]) -> bool:
     return "on" not in diff and not _went_back(shown, [*target.reported, *target.before], diff)
 
 
+def single_lamps(hass: HomeAssistant, entities: Iterable[str]) -> list[str]:
+    """The single lamps and relays behind these entities, groups resolved."""
+    out: dict[str, None] = {}
+    seen: set[str] = set()
+
+    def _add(eid: str) -> None:
+        if eid in seen or not eid.startswith(("light.", "switch.")):
+            return
+        seen.add(eid)
+        state = hass.states.get(eid)
+        if state is None:
+            return
+        members = (getattr(state, "attributes", None) or {}).get("entity_id")
+        if isinstance(members, (list, tuple)) and members:
+            for member in members:
+                _add(str(member))
+        else:
+            out[eid] = None
+
+    for eid in entities:
+        _add(eid)
+    return list(out)
+
+
+def scene_lamps(hass: HomeAssistant, scenes: Iterable[str]) -> list[str] | None:
+    """Lamps of these scenes, None if one of them does not tell."""
+    out: list[str] = []
+    for scene in scenes:
+        attrs = getattr(hass.states.get(scene), "attributes", None) or {}
+        members = attrs.get("entity_id")
+        if not isinstance(members, (list, tuple)) or not members:
+            # Hue scenes only name their room or zone.
+            members = _hue_group(hass, attrs.get("group_name"))
+        if not members:
+            return None
+        out.extend(single_lamps(hass, (str(member) for member in members)))
+    return list(dict.fromkeys(out))
+
+
+def _hue_group(hass: HomeAssistant, name: Any) -> list[str]:
+    async_all = getattr(hass.states, "async_all", None)
+    if not isinstance(name, str) or not name.strip() or not callable(async_all):
+        return []
+    wanted = name.strip().lower()
+    for state in async_all():
+        attrs = getattr(state, "attributes", None) or {}
+        if (
+            attrs.get("is_hue_group")
+            and str(attrs.get("friendly_name") or "").strip().lower() == wanted
+        ):
+            return [state.entity_id]
+    return []
+
+
 def _describe(look: Look, diff: set[str]) -> str:
     if "on" in diff:
         return "an" if look.on else "aus"
@@ -270,7 +324,7 @@ class TargetCheck:
         self, domain: str, service: str, data: dict[str, Any], origin: Action | None
     ) -> Any:
         """IQLight is about to call this service. Returns the context to call it with."""
-        ids = _entity_ids(data)
+        ids = entity_ids(data)
         want: Look | None = None
         lamps: list[str] = []
         if domain in ("light", "switch") and service in ("turn_on", "turn_off"):
@@ -350,55 +404,10 @@ class TargetCheck:
 
     # ------------------------------------------------------------------- lookup
     def lamps(self, entities: Iterable[str]) -> list[str]:
-        """The single lamps and relays behind these entities, groups resolved."""
-        out: dict[str, None] = {}
-        seen: set[str] = set()
-
-        def _add(eid: str) -> None:
-            if eid in seen or not eid.startswith(("light.", "switch.")):
-                return
-            seen.add(eid)
-            state = self.hass.states.get(eid)
-            if state is None:
-                return
-            members = (getattr(state, "attributes", None) or {}).get("entity_id")
-            if isinstance(members, (list, tuple)) and members:
-                for member in members:
-                    _add(str(member))
-            else:
-                out[eid] = None
-
-        for eid in entities:
-            _add(eid)
-        return list(out)
+        return single_lamps(self.hass, entities)
 
     def _scene_lamps(self, scenes: Iterable[str]) -> list[str] | None:
-        """Lamps of these scenes, None if one of them does not tell."""
-        out: list[str] = []
-        for scene in scenes:
-            attrs = getattr(self.hass.states.get(scene), "attributes", None) or {}
-            members = attrs.get("entity_id")
-            if not isinstance(members, (list, tuple)) or not members:
-                # Hue scenes only name their room or zone.
-                members = self._hue_group(attrs.get("group_name"))
-            if not members:
-                return None
-            out.extend(self.lamps(str(member) for member in members))
-        return list(dict.fromkeys(out))
-
-    def _hue_group(self, name: Any) -> list[str]:
-        async_all = getattr(self.hass.states, "async_all", None)
-        if not isinstance(name, str) or not name.strip() or not callable(async_all):
-            return []
-        wanted = name.strip().lower()
-        for state in async_all():
-            attrs = getattr(state, "attributes", None) or {}
-            if (
-                attrs.get("is_hue_group")
-                and str(attrs.get("friendly_name") or "").strip().lower() == wanted
-            ):
-                return [state.entity_id]
-        return []
+        return scene_lamps(self.hass, scenes)
 
     def _name(self, entity_id: str) -> str:
         attrs = getattr(self.hass.states.get(entity_id), "attributes", None) or {}
@@ -444,7 +453,7 @@ class TargetCheck:
             or (domain, service) in _HARMLESS
         ):
             return
-        ids = _entity_ids(data)
+        ids = entity_ids(data)
         if "all" in ids:
             self.release()
             return
@@ -604,5 +613,5 @@ def _as_list(value: Any) -> list[str]:
     return [str(part) for part in value] if isinstance(value, (list, tuple, set)) else []
 
 
-def _entity_ids(data: dict[str, Any]) -> list[str]:
+def entity_ids(data: dict[str, Any]) -> list[str]:
     return _as_list((data or {}).get("entity_id"))

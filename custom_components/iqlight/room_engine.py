@@ -24,6 +24,7 @@ from .combined_lights import calibrate_profile_item, uncalibrate_profile_item
 from .const import FREE_DESIGN_PROFILE_ID, NORMAL_PROFILE_ID
 from .daylight import DaylightRoomPhase, DayMoment, moment_light_values
 from .delivery import PROFILE_SCOPE, SmartDelivery, is_available, needs_verify
+from .device_light import DeviceLightControl
 from .device_triggers import DEVICE_TRIGGER_DOMAIN
 from .live_rules import LiveRules
 from .models import Configuration, ExecutionResult, LightProfile, ProfileItem
@@ -241,6 +242,9 @@ class RoomEngine:
         self.quiet = QuietLocks(self)
         self.auto = AutoOff(now, self._is_on)
         self.live = LiveRules(self)
+        self.devices = DeviceLightControl(self, hass, self.delivery)
+        # From here on the rooms see lamps with a Gerätelicht as if there was no device.
+        self.hass = self.delivery.hass = self.devices.view
 
     # ------------------------------------------------------------------ helpers
     def _eff(self, room: Room, mode: LightProfile | None = None) -> Room:
@@ -648,6 +652,7 @@ class RoomEngine:
         out: set[str] = set()
         prefix = f"{DEVICE_TRIGGER_DOMAIN}."
         mode = self._get_mode()
+        out.update(self.devices.tracked())
         for room in self._get_config().rooms.values():
             out.update(room.motion_sensors)
             out.update(e for e in room.switches if not e.startswith(prefix))
@@ -1232,6 +1237,9 @@ class RoomEngine:
             *(self.base.async_send(self._eff(r, mode), "Grundlicht an") for r in rooms)
         )
         total.errors.extend(await self.async_sync_automations(mode, rooms))
+        # Devices that are running keep their light, but by the rules of the new mode.
+        self.devices.mode_changed()
+        await self.devices.async_update()
         self._on_change()
         return total
 
@@ -1329,13 +1337,16 @@ class RoomEngine:
 
     # -------------------------------------------------------------------- events
     async def async_handle_state_change(self, entity_id: str, old: Any, new: Any) -> None:
+        # At the same time: neither the power nor the light at the sensor waits.
+        work = [self._room_event(entity_id, old, new)]
         if _state(new) == "on" and _state(old) != "on" and self._warmed_by(entity_id):
-            # At the same time: neither the power nor the light at the sensor waits.
-            await asyncio.gather(
-                self._prewarm(entity_id), self._room_event(entity_id, old, new)
-            )
+            work.insert(0, self._prewarm(entity_id))
+        if entity_id in self.devices.tracked():
+            work.insert(0, self.devices.async_update(entity_id, new))
+        if len(work) == 1:
+            await work[0]
         else:
-            await self._room_event(entity_id, old, new)
+            await asyncio.gather(*work)
 
     async def _room_event(self, entity_id: str, old: Any, new: Any) -> None:
         if _state(old) != _state(new):
@@ -2284,13 +2295,30 @@ class RoomEngine:
         total = ExecutionResult(profile_id="all_lights")
         text = f"Licht-Hauptschalter → alle Leuchten {'an' if on else 'aus'}"
         with self.log.action("manual", text=text, keep=True):
+            held = [] if on else self.devices.end_all()
             for applied, errors in await asyncio.gather(
                 *(self._switch_whole_room(room, on) for room in rooms)
             ):
                 total.applied += applied
                 total.errors.extend(errors)
+            # A device can also have lamps that belong to no room.
+            if rest := [eid for eid in held if self._is_on(eid) and not self._in_a_room(eid)]:
+                total.errors.extend(await self._switch_off(rest))
         self._on_change()
         return total
+
+    def _in_a_room(self, lamp: str) -> bool:
+        return any(
+            lamp in self._expanded_light_set(expand_targets(self.hass, room.lights))
+            for room in self._get_config().rooms.values()
+        )
+
+    async def _switch_off(self, lamps: list[str]) -> list[str]:
+        errors = []
+        for domain in ("light", "switch"):
+            if mine := [eid for eid in lamps if eid.startswith(f"{domain}.")]:
+                errors.append(await self._call(domain, "turn_off", {"entity_id": mine}))
+        return [err for err in errors if err]
 
     async def _switch_whole_room(self, room: Room, on: bool) -> tuple[int, list[str]]:
         controlled = self.is_enabled(room.id)
@@ -3541,7 +3569,7 @@ class RoomEngine:
             if (
                 rule.off_minutes
                 and self._is_on(eid)
-                and not any(self.lights_on(r) for r in self._rooms_behind(eid))
+                and not any(self._needs_power(r) for r in self._rooms_behind(eid))
             ):
                 minutes[eid] = max(minutes.get(eid, 0.0), rule.off_minutes)
         for eid in [e for e in self._power_off if e not in minutes]:
@@ -3549,6 +3577,9 @@ class RoomEngine:
         for eid, wait in minutes.items():
             if eid not in self._power_off:
                 self._start_power_off(eid, wait)
+
+    def _needs_power(self, room: Room) -> bool:
+        return self.lights_on(room) or self.devices.holds_any(room.lights)
 
     def _start_power_off(self, power_switch: str, minutes: float) -> None:
         async def _due() -> None:
@@ -3568,7 +3599,7 @@ class RoomEngine:
         room = next((r for r, rule in rules if rule.off_minutes), None)
         if room is None or not self._is_on(power_switch):
             return
-        if any(self.lights_on(r) or self._waiting_lamps(r) for r in rooms):
+        if any(self._needs_power(r) or self._waiting_lamps(r) for r in rooms):
             return
         if any(
             self._is_on(sensor) and not self._warm_blocked(rule)
@@ -3698,6 +3729,7 @@ class RoomEngine:
         for eid in list(self._power_off):
             self._cancel_power_off(eid)
         self.delivery.stop()
+        self.devices.stop()
         self.quiet.clear()
         for rs in self.states.values():
             self._cancel_off(rs)
@@ -3773,7 +3805,8 @@ class RoomEngine:
             **self._pause_view(paused_group if paused else None),
             "partially_paused": enabled and partial,
             # The Grundlicht counts as off here too, see "base".
-            "lights_on": any(
+            "lights_on": self.devices.lights_up(room.lights)
+            or any(
                 self._is_on(t)
                 for t in set(room.lights).difference(self.base.shown(room.id, room.lights))
             ),
@@ -3787,6 +3820,7 @@ class RoomEngine:
             "last_event_at": rs.last_event_at,
             "power": self._power_status(room),
             "base": self.base.status(room) if enabled else None,
+            "devices": self.devices.status(room.id),
             "groups": [self._group_status(room, g, mode) for g in room.control_groups()],
             "learned": self._learned_status(room, mode) if enabled else [],
         }
@@ -3828,13 +3862,18 @@ class RoomEngine:
         if rs.daylight_sent is not None:
             bri, kelvin, phase = rs.daylight_sent
             daylight = {"brightness_pct": bri, "kelvin": kelvin, "phase": phase}
+        by_device = self.devices.shown(group.lights)
         off_action = rule.action if rule else None
         if off_action not in (None, "keep") and self.base.returning(room.id, group.lights):
             off_action = "base"
         return {
             "lights": list(group.lights),
-            "lights_on": [eid for eid in group.lights if self._is_on(eid)],
-            "base_lights": self.base.shown(room.id, group.lights),
+            "lights_on": [t for t in group.lights if t in by_device or self._is_on(t)],
+            "base_lights": [
+                t for t in self.base.shown(room.id, group.lights) if t not in by_device
+            ],
+            # On because of a Gerätelicht, whatever `source` says about the group.
+            "device_lights": by_device,
             "motion_sensors": list(group.motion_sensors),
             "switches": list(group.switches),
             "source": source,

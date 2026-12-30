@@ -1,5 +1,5 @@
-/* IQLight 0.53.0 · live overview tab (rooms with lights on, running timers) */
-import { brightnessToPercent, escapeHtml, formatOffDelay, formatTimestamp } from "./iqlight-utils.js?v=0.53.0";
+/* IQLight 0.54.0 · live overview tab (rooms with lights on, running timers) */
+import { brightnessToPercent, escapeHtml, formatOffDelay, formatTimestamp } from "./iqlight-utils.js?v=0.54.0";
 
 const SOURCE = {
   motion: { label: "Per Bewegungsmelder an", icon: "mdi:motion-sensor" },
@@ -8,6 +8,7 @@ const SOURCE = {
   mode: { label: "Licht vom Modus", icon: "mdi:palette-outline" },
   scene: { label: "Szene „Natürliches Licht“", icon: "mdi:weather-sunset" },
   base: { label: "Grundlicht", icon: "mdi:weather-night" },
+  device: { label: "Gerätelicht", icon: "mdi:stove" },
   other: { label: "Von außen eingeschaltet", icon: "mdi:lightbulb-outline" },
   automation: { label: "Automatisierung aktiv", icon: "mdi:robot" },
 };
@@ -83,24 +84,32 @@ function lightDetail(stateObj) {
 }
 
 /** The lit groups of a room. Lamps on the Grundlicht are a group of their own, also when
- *  something else has switched on another lamp of the same group. */
+ *  something else has switched on another lamp of the same group. So are the lamps of a device. */
 function litGroups(status) {
-  return (status.display_groups ?? status.groups ?? []).flatMap((group) => {
-    const on = group.lights_on || [];
+  const devices = (status.devices || [])
+    .filter((device) => device.lights?.length)
+    .map((device) => ({ lights: device.lights, lights_on: device.lights, source: "device", device }));
+  const groups = (status.display_groups ?? status.groups ?? []).flatMap((group) => {
+    const own = group.device_lights || [];
+    const on = (group.lights_on || []).filter((id) => !own.includes(id));
     const base = on.filter((id) => (group.base_lights || []).includes(id));
     const rest = on.filter((id) => !base.includes(id));
-    if (!base.length) return on.length ? [group] : [];
-    if (!rest.length) return [{ ...group, source: "base", can_shorten: false, daylight: null }];
+    if (!on.length) return [];
+    if (!base.length) {
+      return [own.length ? { ...group, lights: group.lights.filter((id) => !own.includes(id)), lights_on: rest } : group];
+    }
+    if (!rest.length) return [{ ...group, lights_on: base, source: "base", can_shorten: false, daylight: null }];
     return [
       {
         ...group,
-        lights: group.lights.filter((id) => !base.includes(id)),
+        lights: group.lights.filter((id) => !base.includes(id) && !own.includes(id)),
         lights_on: rest,
         source: group.source === "base" ? "other" : group.source,
       },
       { lights: base, lights_on: base, source: "base" },
     ];
   });
+  return [...groups, ...devices];
 }
 
 function roomsWith(state, test) {
@@ -192,6 +201,11 @@ function groupHtml(group, ctx) {
   } else if (group.source === "contact") {
     lines.push('<ha-icon icon="mdi:timer-off-outline"></ha-icon> Kein Aus-Timer, geht beim Schließen aus');
   }
+  if (group.device) {
+    const { state: now, since, until, ends_at: ends } = group.device;
+    if (now === "follow" && until) lines.push(`<ha-icon icon="mdi:timer-outline"></ha-icon> Gerät ist fertig, Licht aus in ${countdown(until, nowSec)}`);
+    else if (since) lines.push(`<ha-icon icon="mdi:play-circle-outline"></ha-icon> Seit ${clock(since)}${ends ? ` · höchstens bis ${clock(ends)}` : ""}`);
+  }
   if (group.quiet_minutes != null) {
     lines.push(`<ha-icon icon="mdi:motion-sensor-off"></ha-icon> Nach „Licht aus“ gesperrt, ${group.paused_until ? `frei in ${countdown(group.paused_until, nowSec)} ohne Bewegung` : `bis ${group.quiet_minutes} min niemand gesehen wurde`}`);
   } else if (group.paused_until) {
@@ -210,7 +224,7 @@ function groupHtml(group, ctx) {
   });
   const off = (group.lights || []).length - (group.lights_on || []).length;
   return `<div class="ov-group ${multi ? "multi" : ""}">
-    <div class="ov-source"><ha-icon icon="${src.icon}"></ha-icon> ${src.label}${group.can_shorten ? shortenButton(room, group) : ""}</div>
+    <div class="ov-source"><ha-icon icon="${src.icon}"></ha-icon> ${src.label}${group.device ? `: ${escapeHtml(group.device.name || "Gerät")}` : ""}${group.can_shorten ? shortenButton(room, group) : ""}</div>
     ${lines.map((l) => `<div class="ov-line">${l}</div>`).join("")}
     <div class="ov-lights">${lights.join("")}${off > 0 ? `<div class="item-meta">${off} weitere aus</div>` : ""}</div>
   </div>`;

@@ -14,6 +14,7 @@ from .activity_log import SOURCES
 from .combined_lights import BRIGHTNESS_MODES, LightCalibration
 from .const import DOMAIN
 from .merge import ConflictError
+from .models import COPY_PARTS
 from .open_pages import PAGES
 from .permissions import MASTER, MODE, check_user, room_switch
 from .runtime import IQLightRuntime
@@ -74,6 +75,7 @@ def register(hass: HomeAssistant) -> None:
         ws_resume_room,
         ws_shorten_off,
         ws_preview_room,
+        ws_test_device_light,
         ws_save_combined_light,
         ws_adopt_combined_lights,
         ws_delete_combined_light,
@@ -365,6 +367,8 @@ async def ws_duplicate_profile(
         vol.Required("target_ids"): [str],
         vol.Optional("room_ids"): vol.Any(None, [str]),
         vol.Optional("include_defaults", default=False): bool,
+        # Only the Gerätelicht of these rooms, all other rules stay as they are.
+        vol.Optional("part"): vol.In(COPY_PARTS),
     }
 )
 @websocket_api.require_admin
@@ -381,6 +385,7 @@ async def ws_copy_mode_rules(
             msg["target_ids"],
             msg.get("room_ids"),
             msg.get("include_defaults", False),
+            msg.get("part"),
         )
         connection.send_result(
             msg["id"],
@@ -655,6 +660,28 @@ async def ws_preview_room(
         connection.send_result(msg["id"], {"result": res.to_dict(), "state": rt.snapshot()})
     except (ValueError, TypeError, HomeAssistantError) as err:
         connection.send_error(msg["id"], "room_preview_failed", str(err))
+
+
+@websocket_api.websocket_command(
+    {
+        "type": "iqlight/device_light/test",
+        vol.Required("room_id"): str,
+        vol.Required("rule"): dict,
+    }
+)
+@websocket_api.require_admin
+@websocket_api.async_response
+async def ws_test_device_light(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict,
+) -> None:
+    try:
+        rt = get_runtime(hass)
+        lamps = await rt.test_device_light(msg["room_id"], msg["rule"])
+        connection.send_result(msg["id"], {"lamps": lamps, "state": rt.snapshot()})
+    except (ValueError, TypeError, HomeAssistantError) as err:
+        connection.send_error(msg["id"], "device_light_test_failed", str(err))
 
 
 @websocket_api.websocket_command(

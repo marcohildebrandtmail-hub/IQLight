@@ -6,6 +6,33 @@ Lokale Home-Assistant-Integration für **Licht nach Bewegung, Tageszeit und Modu
 
 [Installation](#installation) · [Einrichtung](#einrichtung) · [Aktionen](#aktionen-für-automatisierungen) · [Entitäten](#home-assistant-entitäten) · [Hilfe bei Problemen](#hilfe-bei-problemen) · [Grenzen](#bekannte-grenzen) · [Entfernen](#iqlight-entfernen)
 
+## Gerätelicht: hell, solange ein Gerät läuft (v0.54.0)
+
+Leuchten über Herd, Backofen oder Kaffeemaschine können jetzt **hell werden, solange das Gerät läuft oder seine Tür offen ist**. Der neue Kasten **Gerätelicht** steht je Raum und Modus unter **Räume → Modus-Regeln**, direkt unter „Grundlicht“. Nach dem Update ist er leer, und ohne angelegtes Gerät passiert nichts.
+
+**Gerät anlegen** und einstellen:
+
+| Einstellung | Bedeutung |
+| --- | --- |
+| Bezeichnung | So heißt das Gerät im Protokoll und in der Übersicht, zum Beispiel „Backofen“. |
+| Auslöser | **Tür oder Kontakt** (an, solange offen), **Gerätestatus** (an bei einem oder mehreren Zuständen) oder **Stromverbrauch**. Beim Strom gibt es zwei Grenzen, zum Beispiel an ab 15 W und aus unter 10 W, damit das Licht nicht flackert. Mehrere Auslöser sind möglich, einer reicht. |
+| Leuchten | Eine oder mehrere, auch **einzelne Spots aus einer Hue-Gruppe**. |
+| Licht | Helligkeit und Weißton, am Anfang 100 % und 6500 K. |
+| Nachlaufzeit | So lange bleibt es nach dem Gerät hell, am Anfang 2 Sekunden. Macht ein Gerät Pausen, zum Beispiel ein Kochfeld, passen 60 Sekunden besser. |
+| Maximale Laufzeit | Danach geht das Gerätelicht aus, auch wenn das Gerät weiterläuft. Leer heißt ohne Grenze. |
+| Danach | **Aktuelles Raumlicht**: was im Raum inzwischen gilt, zum Beispiel Grundlicht, Licht durch Bewegung oder aus. **Vorheriger Zustand**: was die Leuchte vor dem Gerät gezeigt hat. |
+| Nur von … bis | Auf Wunsch nur zu bestimmten Uhrzeiten, auch über Mitternacht. |
+
+- **Vorrang:** Das Gerätelicht geht vor Grundlicht, Bewegung, Lichtschalter und anderen Automatisierungen, aber nur für seine eigenen Leuchten. Alle anderen Leuchten im Raum schalten ganz normal weiter. Machst du den Raum beim Kochen am Schalter aus, bleibt nur der Spot über dem Herd hell.
+- **Alles aus:** Schaltest du oben im Banner **Alle Leuchten** aus, geht auch das Gerätelicht aus. Es kommt erst wieder, nachdem das Gerät einmal aus war. Dasselbe gilt, wenn du in einer App genau diese eine Leuchte ausschaltest.
+- **Mehrere Geräte** dürfen dieselbe Leuchte haben. Das zuletzt gestartete bestimmt das Licht, zurückgeschaltet wird erst, wenn das letzte fertig ist.
+- **Neustart:** Nach einem Neustart von Home Assistant erkennt IQLight laufende Geräte wieder. Der Spot über dem Herd fällt nicht mehr auf das Grundlicht zurück.
+- **An | Aus** in der Kopfzeile sperrt das Gerätelicht in einem Modus, ohne dass deine Geräte verloren gehen. Mit **In andere Modi kopieren → Nur das Gerätelicht** übernimmst du sie in andere Modi, ohne dort sonst etwas zu ändern.
+- **Licht 10 Sekunden testen** zeigt das Ergebnis sofort, auch vor dem Speichern.
+- **Übersicht** und Raumkarte zeigen, welches Gerät gerade Licht hat, im **Protokoll** steht als Auslöser „Gerätelicht“.
+
+Schaltet schon eine Automatisierung in Home Assistant dieselbe Leuchte für dasselbe Gerät, schalte sie aus, bevor du das Gerät hier anlegst. Sonst arbeiten beide gegeneinander.
+
 ## Ausnahme für eine Leuchte beim Grundlicht (v0.53.0)
 
 **Ein Raum folgt beim Grundlicht „Global“, und eine einzelne Leuchte ist ausgenommen.** Bisher ging das nur unter „Eigene“, und dort musste man alles neu einstellen. Im Kasten **Grundlicht** gibt es dafür jetzt denselben Knopf wie bei den Bewegungsmeldern:
@@ -328,7 +355,7 @@ data:
 Oben im Banner schaltet **Alle Leuchten** auf jedem Reiter das Licht im ganzen Haus. Darunter steht, wie viele Leuchten gerade an sind.
 
 - Ist irgendwo Licht an, schaltet ein Tipp **alles aus**. Ist alles aus, schaltet er **alles an**: in Räumen mit Tagesverlauf mit der Helligkeit und Farbtemperatur von jetzt, sonst mit dem letzten Wert der Lampe.
-- Geschaltet werden alle Leuchten, die einem IQLight-Raum zugeordnet sind, auch bei Hauptschalter AUS. Vorschalt-Schalter schaltet er nicht mit aus.
+- Geschaltet werden alle Leuchten, die einem IQLight-Raum zugeordnet sind, auch bei Hauptschalter AUS. „Alles aus“ beendet auch jedes Gerätelicht. Vorschalt-Schalter schaltet er nicht mit aus.
 - Bewegungsmelder bleiben aktiv: Nach „alles aus“ geht das Licht bei der nächsten Bewegung wieder an. Nach „alles an“ bleibt es wie nach einem Lichtschalter-Druck an, bis es jemand ausschaltet.
 - Der Schalter oben rechts in der Kopfzeile ist weiterhin der **Hauptschalter** für IQLight selbst.
 
@@ -344,7 +371,7 @@ Oben im Banner schaltet **Alle Leuchten** auf jedem Reiter das Licht im ganzen H
 
 ## Protokoll der letzten 7 Tage (v0.28.0)
 
-Der Reiter **Protokoll** zeigt jede Schaltaktion von IQLight mit Uhrzeit, Raum, Auslöser (Melder, Taster, Fenster, Modus, Tagesverlauf, Bedienung im Panel), aktivem Modus und allen geschalteten Geräten samt Helligkeit, Kelvin oder Farbe. Nicht erreichbare Geräte und Fehler sind rot markiert.
+Der Reiter **Protokoll** zeigt jede Schaltaktion von IQLight mit Uhrzeit, Raum, Auslöser (Melder, Taster, Fenster, Gerät, Modus, Tagesverlauf, Bedienung im Panel), aktivem Modus und allen geschalteten Geräten samt Helligkeit, Kelvin oder Farbe. Nicht erreichbare Geräte und Fehler sind rot markiert.
 
 - Filter nach Raum, Auslöser und Tag, dazu eine Suche nach Lampe, Melder oder Raum.
 - Einträge bleiben 7 Tage gespeichert, auch über einen Neustart von Home Assistant hinweg. Ältere werden automatisch gelöscht. Gespeichert wird lokal in `.storage`, gebündelt höchstens alle 30 Sekunden.
@@ -471,6 +498,7 @@ Im Tab **Räume** bekommt jeder Raum einen eigenen farbig markierten Kasten mit:
 - **Beim Aktivieren des Modus:** global für alle Räume oder je Raum eigen: nichts ändern, Licht aus, Licht an (Helligkeit, Weißton oder Farbe), je Raum zusätzlich Szene aktivieren oder eine feste Lichtstimmung (Helligkeit, RGB-Farbe, Kelvin + W/N/K-Schnelltasten, Effekte, WLED-Presets & Szenen – mit **Live-Test** und 1-Klick-Übernahme des aktuellen Raumlichts)
 - **Bewegungsmeldern:** an/aus, Szene bei Bewegung oder **eigene Helligkeit und Lichtfarbe je Lampe**, Aktion bei **keiner** Bewegung (aus, Szene B, Modus-Licht wiederherstellen oder an lassen) nach X Minuten, **nur bei Dunkelheit** (`sun.sun`), **Zeitfenster** (auch über Mitternacht), nur unter X Lux – und **jeder einzelne Melder** abschaltbar oder mit eigener Szene, Aus-Aktion/-Szene, Nachlaufzeit, Lux-Grenze und Dunkelheitsregel
 - **Lichtschalter:** nichts tun (gesperrt), an/aus, hell (nochmal = aus), aus, Szene (nochmal = aus) oder Modus-Licht wiederherstellen; nach „Licht an“ Bewegungsmelder X Minuten pausieren, nach „Licht aus“ sperren, bis X Minuten niemand gesehen wurde – **jeder Schalter einzeln** sperr- und konfigurierbar (mit eigenem Debounce pro Taste und korrekter Filterung von Release-/Repeat-Events)
+- **Gerätelicht:** ausgewählte Leuchten hell, solange ein Gerät läuft oder seine Tür offen ist, mit Vorrang vor allem anderen im Raum
 - **Fenster / Türen offen:** keine Auswirkung, Bewegungsmelder ignorieren, Licht aus, **Licht aus & Bewegung sperren** oder Licht an (solange offen oder für eine feste Zeit) – auch **jedes Fenster einzeln** einstellbar
 - Jeder Modus hat **Standardregeln für alle Räume**, einzelne Räume können **eigene Regeln** bekommen; bestehende Modi lassen sich mit **„Duplizieren“** schnell als Vorlage nutzen
 
@@ -583,6 +611,7 @@ Hilft das nicht, lade unter **Einstellungen → Geräte & Dienste → IQLight** 
 - Schalter, die direkt mit ihrer Lampe verbunden sind, zum Beispiel ein Hue-Dimmer in der Hue-App, kann IQLight nicht sperren.
 - Die Helligkeit je Lampe gilt nicht für Hue-Szenen und WLED-Voreinstellungen, weil dort die Lampe selbst die Werte kennt.
 - Ist eine Lampe schon an, wenn Home Assistant neu startet, geht sie erst nach der nächsten Bewegung wieder von selbst aus.
+- Wählt eine Regel ein WLED-Preset, ändert es auch einen Streifen, der gerade Gerätelicht zeigt.
 - IQLight lässt sich nur einmal hinzufügen.
 
 ## IQLight entfernen
