@@ -39,6 +39,7 @@ def config(*devices: dict[str, Any], **more: Any) -> dict[str, Any]:
 async def home(hass: HomeAssistant, add_lights, add_iqlight, monkeypatch) -> Any:
     """Start IQLight with these devices; a report of a device is `await home(DOOR, "on")`."""
     monkeypatch.setattr(device_light, "RECHECK_SECONDS", 0.05)
+    monkeypatch.setattr(device_light, "TOGETHER_SECONDS", 0.05)
     hass.states.async_set(DOOR, "off", {"device_class": "door"})
     hass.states.async_set(POWER, "0", {"unit_of_measurement": "W", "device_class": "power"})
 
@@ -138,6 +139,7 @@ async def test_switched_off_by_a_person(hass: HomeAssistant, home, hass_admin_us
         blocking=True,
         context=Context(user_id=hass_admin_user.id),
     )
+    await asyncio.sleep(0.1)
     await home.settle()
     await home.rt.rooms.devices.async_tick()
     assert home.light("a") is None

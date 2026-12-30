@@ -11,8 +11,8 @@ a new mode), but only for its own lamps. The rooms do not have to know about it:
 
 Once the last device that needs a lamp is finished, the lamp shows what the room wanted
 last, or what it showed before. „Alle Leuchten“ aus ends every Gerätelicht. So does
-someone who switches such a lamp off outside IQLight, but only for this lamp. Both hold
-until the device has been off once.
+someone who switches just such a lamp off outside IQLight, but only for this lamp. Both hold
+until the device has been off once. Switching off a whole room is not meant for the device.
 """
 
 from __future__ import annotations
@@ -57,6 +57,8 @@ GONE_SECONDS = 600.0
 RECHECK_SECONDS = 3.0
 # ... but do not fight with it for ever.
 MAX_AGAIN = 5
+# Lamps that go off within this time have been switched off together.
+TOGETHER_SECONDS = 1.5
 BACK_TRANSITION = 1.0
 TEST_SECONDS = 10.0
 
@@ -710,7 +712,7 @@ class DeviceLightControl:
         return list(
             dict.fromkeys(
                 eid
-                for room in self.engine._get_config().ordered_rooms()
+                for room in self._rooms()
                 if room.power_switches
                 and self.engine.is_enabled(room.id)
                 and not set(lamps).isdisjoint(self._lamps_of(room.lights))
@@ -854,7 +856,33 @@ class DeviceLightControl:
         if marked or self._by_automation(context):
             await self.async_ensure([lamp])
         else:
+            # The other lamps of the room may be about to report the same.
+            self.engine._call_later(TOGETHER_SECONDS, lambda: self._off_by_hand(lamp))
+
+    async def _off_by_hand(self, lamp: str) -> None:
+        state = self.hass.states.get(lamp)
+        if lamp not in self.holds or not _reachable(state) or _is_on(state):
+            return
+        if self._went_off_with_others(lamp, state):
+            await self.async_ensure([lamp])
+        else:
             await self._let_go(lamp, "von Hand ausgeschaltet")
+
+    def _went_off_with_others(self, lamp: str, state: Any) -> bool:
+        """Somebody switched off the whole room, e.g. in the Hue app, not just this lamp."""
+        rooms = (single_lamps(self.hass, room.lights) for room in self._rooms())
+        others = {eid for lamps in rooms if lamp in lamps for eid in lamps} - self.holds.keys()
+        since = getattr(state, "last_changed", None)
+        for eid in others if since else ():
+            other = self.hass.states.get(eid)
+            if _reachable(other) and not _is_on(other):
+                gap = abs((other.last_changed - since).total_seconds())
+                if gap <= TOGETHER_SECONDS:
+                    return True
+        return False
+
+    def _rooms(self) -> list[Room]:
+        return self.engine._get_config().ordered_rooms()
 
     async def _let_go(self, lamp: str, why: str) -> None:
         """Leave this lamp alone until its devices have been off."""
@@ -881,21 +909,20 @@ class DeviceLightControl:
         )
 
     def service_called(self, domain: str, service: str, data: dict[str, Any], context: Any) -> None:
-        """Any service call in Home Assistant. The device goes before other automations."""
-        if (
-            not self.holds
-            or domain not in ("light", "switch", "scene", "homeassistant")
-            or not self._by_automation(context)
-        ):
+        """Any service call in Home Assistant. The device goes before other automations, and
+        before what people do with a whole room. Its lamp alone or everything is up to them."""
+        if not self.holds or domain not in ("light", "switch", "scene", "homeassistant"):
             return
         ids = entity_ids(data)
-        lamps: Iterable[str] | None = single_lamps(self.hass, ids)
-        if "all" in ids or any(
-            data.get(key) for key in ("area_id", "device_id", "floor_id", "label_id")
-        ):
+        lamps: list[str] | None = single_lamps(self.hass, ids)
+        if any(data.get(key) for key in ("area_id", "device_id", "floor_id", "label_id")):
             lamps = None
         elif scenes := [eid for eid in ids if eid.startswith("scene.")]:
             lamps = scene_lamps(self.hass, scenes)
+        if self._by_automation(context):
+            lamps = None if "all" in ids else lamps
+        elif "all" in ids or (lamps is not None and self.holds.keys() >= set(lamps)):
+            return
         self._recheck(list(self.holds if lamps is None else self.holds.keys() & set(lamps)))
 
     def _recheck(self, lamps: list[str]) -> None:

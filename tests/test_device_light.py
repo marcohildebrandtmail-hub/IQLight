@@ -166,6 +166,7 @@ class Kitchen:
             attrs |= {**self.lamps[lamp], "color_mode": "color_temp"}
         old, new = self.hass.states.set(lamp, state, **attrs)
         new.context = context
+        new.last_changed = old.last_changed if old and old.state == state else self.now()
         return old, new
 
     def _report_group(self) -> None:
@@ -839,6 +840,7 @@ class OthersTests(unittest.IsolatedAsyncioTestCase):
         await home.report(DOOR, "on")
         await home.seconds(60)
         await home.lamp(OVEN, False, by=Context("app", user_id="someone"))
+        await home.seconds(2)
         self.assertEqual(home.log()[-1][1], "Backofen: von Hand ausgeschaltet → bleibt so, "
                          "bis das Gerät aus war")
         await home.minutes(5)
@@ -854,12 +856,50 @@ class OthersTests(unittest.IsolatedAsyncioTestCase):
     async def test_off_right_after_the_start(self) -> None:
         """In the first seconds a report can still be the old one, the next minute decides."""
         home = Kitchen(OVEN_RULE)
+        await home.seconds(20)
         await home.report(DOOR, "on")
         await home.seconds(1)
         await home.lamp(OVEN, False)
         self.assertIn(OVEN, home.devices.holds)
         await home.minutes(1)
+        await home.seconds(2)
         self.assertNotIn(OVEN, home.devices.holds)
+
+    async def test_whole_room_switched_off_outside_iqlight(self) -> None:
+        """E.g. in the Hue app: like a wall switch, the device keeps its lamp."""
+        home = Kitchen(OVEN_RULE)
+        await home.press()
+        await home.report(DOOR, "on")
+        await home.seconds(60)
+        for lamp in (OVEN, STOVE, SINK):  # the held one may be the first to report
+            await home.lamp(lamp, False)
+        await home.seconds(2)
+        self.assertEqual(home.all(), [None, BRIGHT, None])
+
+    async def test_only_this_lamp_while_the_others_are_dark(self) -> None:
+        home = Kitchen(OVEN_RULE)
+        await home.report(DOOR, "on")
+        await home.seconds(60)
+        await home.lamp(OVEN, False)
+        await home.seconds(2)
+        self.assertIsNone(home.light(OVEN))
+
+    async def test_what_people_do_in_home_assistant(self) -> None:
+        user = Context("tap", user_id="someone")
+        for data, stays in (
+            ({"entity_id": [GROUP]}, True),
+            ({"area_id": ["kueche"]}, True),
+            ({"entity_id": OVEN}, False),
+            ({"entity_id": "all"}, False),
+        ):
+            with self.subTest(data=data):
+                home = Kitchen(OVEN_RULE)
+                await home.report(DOOR, "on")
+                await home.seconds(60)
+                home.devices.service_called("light", "turn_off", data, user)
+                await home.lamp(OVEN, False, by=user)
+                await home.seconds(3)
+                self.assertEqual(home.light(OVEN), BRIGHT if stays else None)
 
     async def test_other_automation(self) -> None:
         for ids in ([GROUP], [OVEN], "all"):
