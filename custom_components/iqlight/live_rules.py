@@ -29,6 +29,10 @@ UNTOUCHED = ""  # motion switches a scene that this lamp is not part of
 Looks = dict[str, dict[str, Look]]
 
 
+class OwnScene(str):
+    """The scene a lamp has as its „Ausnahme“, it contains nothing but such lamps."""
+
+
 def _is_lamp(entity_id: str) -> bool:
     """False for a WLED preset, which the Tagesverlauf can set as well."""
     return entity_id.startswith(("light.", "switch."))
@@ -114,11 +118,21 @@ class LiveRules:
         def each(choice: Callable[[str], LightChoice], lamps: list[str]) -> dict[str, Look]:
             items: list[ProfileItem] = []
             for lamp in lamps:
+                if engine._stands_out(own, lamp):
+                    continue
                 look = choice(lamp)
                 items += engine._uniform_items(
                     [lamp], look.brightness_pct, kelvin=look.kelvin, rgb=look.rgb
                 )
-            return values(items)
+            return with_own(values(items))
+
+        def with_own(looks: dict[str, Look]) -> dict[str, Look]:
+            """Lamps with their own scene, and those motion leaves off."""
+            for lamp, look in own.items():
+                if engine._stands_out(own, lamp) and (eid := engine._light_entity(lamp)):
+                    off = ProfileItem(entity_id=eid, state="off")
+                    looks[eid] = off if look.mode == "off" else OwnScene(look.scenes[0])
+            return looks
 
         scene = self._door_scene(settings, lit.source)
         if variant is not None and variant.light_mode == "scene":
@@ -131,7 +145,8 @@ class LiveRules:
         if fits(scene):
             return by_scene(scene), None
 
-        own = settings.motion_light_overrides
+        exceptions = settings.motion_light_overrides
+        own = engine.own_looks(lit.lights, exceptions)
         sensor = settings.sensor_overrides.get(lit.source)
         scene = sensor.scene if sensor is not None else None
         if (light := settings.motion_light) is not None:
@@ -144,6 +159,9 @@ class LiveRules:
             tweak = settings.daylight_phases.get(moment.phase.id)
             scene = tweak.scene if tweak is not None and fits(tweak.scene) else None
             covered = engine._scene_members(scene) if scene else set()
+            own = engine.own_looks(
+                lit.lights, exceptions, covered | engine._fixed_lamps(tweak)
+            )
             items = engine.daylight_items(
                 lit.lights,
                 moment,
@@ -152,7 +170,7 @@ class LiveRules:
                 allow_selects=lit.whole_room,
                 own=own,
             )
-            looks = values(items)
+            looks = with_own(values(items))
             looks.update({eid: scene for eid in nothing if eid in covered})
             now = moment_light_values(moment, settings.daylight_phases, settings.daylight_scale)
             return looks, (*now, moment.phase.id)
@@ -251,7 +269,7 @@ class LiveRules:
         engine, room = self.engine, lit.room
         source = "Neue Einstellungen"
         with engine._action("manual", room):
-            if any(not isinstance(look, ProfileItem) for look in looks.values()):
+            if any(not isinstance(look, (ProfileItem, OwnScene)) for look in looks.values()):
                 # Scenes are for all of their lamps: switch what motion would switch now.
                 await engine._motion_light(
                     room,
@@ -261,7 +279,20 @@ class LiveRules:
                     unrestricted=lit.whole_room,
                     door_scene=self._door_scene(mode.room_settings(room.id), lit.source),
                 )
-                return
+                # Motion leaves a lamp with the exception „Aus lassen“ as it is.
+                looks = {
+                    eid: look
+                    for eid, look in looks.items()
+                    if isinstance(look, ProfileItem) and look.state == "off"
+                }
+                if not looks:
+                    return
+            scenes: dict[str, list[str]] = {}
+            for target in lit.lights:
+                eid = engine._light_entity(target)
+                if isinstance(looks.get(eid), OwnScene):
+                    scenes.setdefault(looks.pop(eid), []).append(target)
+            tokens = [(group, engine._command_token(group)) for group in lit.groups]
             # Lamps that are still waiting to come online must not get the old values.
             for scope in engine._room_scopes(room.id):
                 engine.delivery.cancel_items(scope, list(looks))
@@ -279,3 +310,5 @@ class LiveRules:
                     await engine.delivery.deliver_items(
                         engine._scope(group), mine, cancel_existing=False
                     )
+            scope = engine._scope(lit.groups[0]) if len(lit.groups) == 1 else room.id
+            await engine._own_scenes(room, scope, scenes, tokens)

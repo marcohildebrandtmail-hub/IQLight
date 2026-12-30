@@ -6,6 +6,30 @@ Lokale Home-Assistant-Integration für **Licht nach Bewegung, Tageszeit und Modu
 
 [Installation](#installation) · [Einrichtung](#einrichtung) · [Aktionen](#aktionen-für-automatisierungen) · [Entitäten](#home-assistant-entitäten) · [Hilfe bei Problemen](#hilfe-bei-problemen) · [Grenzen](#bekannte-grenzen) · [Entfernen](#iqlight-entfernen)
 
+## Ausnahme für eine Leuchte und „Aus“ (v0.52.0)
+
+**Ein Raum folgt „Global“, und eine einzelne Leuchte macht bei Bewegung etwas anderes.** Im Kasten **Bewegungsmelder** gibt es dafür den Knopf **„Ausnahme für eine Leuchte“**, unter „Global“ genauso wie unter „Eigene“. Zeit, Tagesverlauf, Abdunkeln und alle anderen Leuchten bleiben, wie sie sind.
+
+- Eine Leuchte kann **eine eigene Szene**, **eine eigene Helligkeit und Farbe** bekommen oder **aus bleiben**. Relais können nur aus bleiben.
+- Zur Auswahl stehen nur Szenen, die nichts außer dieser Leuchte schalten, zum Beispiel aus einer Hue-Zone, in der nur sie ist. Hat eine Leuchte keine, sagt der Kasten das.
+- Wie viele Ausnahmen es gibt, steht in der Kopfzeile, zum Beispiel „1 Ausnahme“, und auf der Raumkarte als „Global, 1 Ausnahme“.
+- „Aus lassen“ heißt: Bewegung schaltet diese Leuchte nicht ein. Lichtschalter, Modus-Start und „Alle Leuchten“ erreichen sie weiter.
+- Wechselst du von „Eigene“ zu „Global“, bleiben die Ausnahmen. Einzelne Lampen, die du früher unter „Eigene“ eingestellt hattest, kommen erst zurück, wenn du wieder „Eigene“ wählst.
+- Schaltet der Raum bei Bewegung eine Szene, bestimmt sie weiter alle Leuchten. Zustandsvarianten und feste Werte einer Tagesphase gehen ebenfalls vor.
+
+**Neben „Global“ und „Eigene“ gibt es jetzt „Aus“.** Damit ist dieser eine Kasten im Raum und Modus abgeschaltet, ohne „Eigene“ zu wählen und Haken wegzunehmen. Deine eigenen Werte bleiben gespeichert, ein Tipp auf „Eigene“ oder „Global“ holt den alten Stand zurück.
+
+| Kasten | „Aus“ bedeutet |
+| --- | --- |
+| Lichtstimmung beim Modus-Start | Der Start des Modus ändert das Licht in diesem Raum nicht. |
+| Grundlicht | Kein Grundlicht in diesem Raum. |
+| Bewegungsmelder | Bewegung schaltet kein Licht ein und keins aus. |
+| Helligkeit | Licht bei Bewegung geht immer an, egal wie hell es ist. |
+| Lichtschalter / Taster | Die Schalter lösen in IQLight nichts aus. |
+| Fenster / Türen | Fenster und Türen haben keinen Einfluss auf das Licht. |
+
+Nach dem Update ändert sich nichts von allein.
+
 ## Einstellungen ein- und ausklappen (v0.51.0)
 
 In den **Modus-Regeln** eines Raums und in den **Globalen Vorgaben** ist jetzt jeder Kasten einklappbar: Modus-Start, Grundlicht, Bewegungsmelder, Helligkeit, Lichtschalter und Fenster. Beim Öffnen sind alle zu, so passt ein ganzer Raum fast auf einen Handy-Bildschirm.
@@ -39,9 +63,9 @@ Bisher hast du neue Werte für das Licht bei Bewegung erst gesehen, wenn das Lic
 
 ## Lampen bei Bewegung einzeln einstellen (v0.46.0)
 
-Beim Grundlicht ging es schon, jetzt geht es auch bei Bewegung: Jede dimmbare Lampe kann eine **eigene Helligkeit und Lichtfarbe** bekommen. Du findest es je Modus unter **Räume → Modus-Regeln → Bewegungsmelder → „Eigene“ → Einzelne Lampen abweichend einstellen**.
+Beim Grundlicht ging es schon, jetzt geht es auch bei Bewegung: Jede dimmbare Lampe kann eine **eigene Helligkeit und Lichtfarbe** bekommen. Du findest es je Modus unter **Räume → Modus-Regeln → Bewegungsmelder → Ausnahme für eine Leuchte** (seit v0.52.0 auch unter „Global“).
 
-- Hake eine Lampe an und stelle Helligkeit und Lichtfarbe ein. Alle anderen bekommen weiter das normale Licht bei Bewegung.
+- Wähle eine Lampe und stelle Helligkeit und Lichtfarbe ein. Alle anderen bekommen weiter das normale Licht bei Bewegung.
 - Mit der Lichtfarbe **„Wie die anderen Lampen“** ändert sich nur die Helligkeit. Folgt der Raum dem Tagesverlauf, wandert der Weißton weiter mit.
 - Im Tagesverlauf hat eine abweichende Lampe zu jeder Tageszeit dieselbe Helligkeit. Feste Werte und Szenen einer einzelnen Tagesphase gehen vor.
 - **Licht bei Bewegung testen** zeigt das Ergebnis sofort, auch vor dem Speichern.
@@ -183,7 +207,7 @@ Das Grundlicht lässt sich jetzt auch einmal für alle Räume einstellen: **Räu
 - Global gelten Helligkeit, Lichtfarbe, Zeit, Bedingungen und Pause. Szenen, einzelne Lampen, ein eigenes Licht bei Bewegung und Melder zum Zurückholen gibt es nur unter „Eigene“.
 - Die globale Vorgabe gilt nur für dimmbare Lampen. Relais wären voll an und bleiben deshalb aus.
 - „Eigene“ beginnt mit den globalen Werten. Wechselst du zurück auf „Global“, merkt sich der Raum seine eigenen.
-- Soll ein Raum kein Grundlicht haben, stelle ihn auf „Eigene“ und nimm dort den Haken heraus.
+- Soll ein Raum kein Grundlicht haben, stelle ihn auf „Aus“.
 
 Nach dem Update ist die globale Vorgabe ausgeschaltet. Räume, in denen das Grundlicht schon an ist, stehen auf „Eigene“ und behalten es.
 
@@ -343,7 +367,7 @@ Der Nachlauf der Deckenleuchte lässt die Nischen an. Ein Tastendruck pausiert d
 - Unter **Modi** siehst du den aktiven Modus. Die Suche filtert nach Name und Beschreibung.
 - **Aktivieren** wendet einen Modus direkt an. Über das **Dreipunktmenü** einer Karte kannst du den Modus bearbeiten, duplizieren oder eigene Modi löschen.
 - Unter **Räume** öffnet **Modus-Regeln** die Regeln des Raums. Zum Bearbeiten oder Löschen des Raums öffnest du das Dreipunktmenü.
-- Auf jeder Raumkarte steht, welche Regeln im aktiven Modus gelten, z. B. **Global | Global | Eigene | Global**, in der Reihenfolge Bewegungsmelder, Helligkeit, Lichtschalter, Fenster. Ein Strich heißt: Diese Regel gibt es im Raum nicht.
+- Auf jeder Raumkarte steht, welche Regeln im aktiven Modus gelten, z. B. **Global | Global | Eigene | Global**, in der Reihenfolge Bewegungsmelder, Helligkeit, Lichtschalter, Fenster. Fett steht, was von „Global“ abweicht, auch „Aus“ und „Global, 1 Ausnahme“. Ein Strich heißt: Diese Regel gibt es im Raum nicht.
 - Der **Hauptschalter** bleibt beim Scrollen oben rechts erreichbar. Ist er aus, kannst du über **Raumschalter** einzelne Räume freigeben.
 - Auf schmalen Bildschirmen heißen die Tabs für Tagesverlauf und Kombi-Leuchten **Tag** und **Kombi**.
 
@@ -353,7 +377,7 @@ Der Nachlauf der Deckenleuchte lässt die Nischen an. Ein Tastendruck pausiert d
 
 Jeder Modus definiert jetzt klar vier **Globale Vorgaben**: **Bewegungsmelder**, **Helligkeit** (inkl. globalem Helligkeitssensor für alle Räume), **Lichtschalter / Taster** und **Fenster / Türen**.
 
-In den Raum-Regeln gibt es keinen versteckten „Eigene Raum-Regeln“-Haken mehr: Jede Kategorie steht direkt in ihrem eigenen Kasten mit einem klaren **`Global | Eigene`**-Schalter – inklusive 1-Klick-Button, falls Bewegungsmelder im gewählten Modus global aus sind.
+In den Raum-Regeln gibt es keinen versteckten „Eigene Raum-Regeln“-Haken mehr: Jede Kategorie steht direkt in ihrem eigenen Kasten mit einem klaren **`Global | Eigene | Aus`**-Schalter – inklusive 1-Klick-Button, falls Bewegungsmelder im gewählten Modus global aus sind.
 
 ### Smart Delivery (ohne blinde Wartezeiten)
 
@@ -465,7 +489,7 @@ Beim Hinzufügen fragt IQLight nichts ab. Danach steht **IQLight** in der Seiten
 Alles wird auf der Seite **IQLight** eingestellt, YAML ist nicht nötig.
 
 1. **Räume:** Räume anlegen oder mit **Aus HA-Bereichen anlegen** übernehmen, dann Lampen, Bewegungsmelder, Schalter und Fenster zuordnen.
-2. **Modi:** Im Modus **Natürliches Licht** in den Globalen Vorgaben festlegen, was Bewegungsmelder, Helligkeit, Schalter und Fenster tun. Ein Raum folgt ihnen (**Global**) oder bekommt je Kasten **Eigene** Regeln.
+2. **Modi:** Im Modus **Natürliches Licht** in den Globalen Vorgaben festlegen, was Bewegungsmelder, Helligkeit, Schalter und Fenster tun. Ein Raum folgt ihnen (**Global**), bekommt je Kasten **Eigene** Regeln oder keine (**Aus**).
 3. **Tagesverlauf:** Helligkeit und Farbtemperatur für die Tageszeiten einstellen.
 4. **Alte Automatisierungen ausschalten:** Schalte die alte Bewegungsmelder-Automatisierung eines Raums aus, sobald IQLight ihn übernimmt. Mit dem [Raumschalter](#raumschalter-umbauphase) geht das Raum für Raum.
 5. **Weitere Modi**, zum Beispiel für eine Party, mit **Neuer Modus** anlegen. In den Regeln eines Raums übernimmt **Aktuelles Licht des Raums übernehmen** das Licht, wie es gerade ist.

@@ -1,14 +1,16 @@
-/* IQLight 0.51.0 · Grundlicht: weak light instead of "off", per room and mode */
-import { escapeHtml } from "./iqlight-utils.js?v=0.51.0";
+/* IQLight 0.52.0 · Grundlicht: weak light instead of "off", per room and mode */
+import { escapeHtml } from "./iqlight-utils.js?v=0.52.0";
 import {
   CONDITION_STATES,
   automationOptionsHtml,
   buildSlotSelectOptionsHtml,
   effectiveActivate,
+  effectiveRoomBehavior,
   findEntry,
   hexToRgb,
   isRelayTarget,
   isSubPanelOpen,
+  isSwitchedOff,
   kelvinLabel,
   nameOf,
   options,
@@ -17,9 +19,12 @@ import {
   renderSegToggle,
   rgbToHex,
   roomOnlyRelays,
+  scenesOfLamp,
+  setSubPanelOpen,
   slotOptionsScenes,
+  switchedOffHint,
   targetLights,
-} from "./iqlight-rooms.js?v=0.51.0";
+} from "./iqlight-rooms.js?v=0.52.0";
 
 export const EMPTY_BASE_LIGHT = {
   enabled: false,
@@ -49,6 +54,11 @@ const COLORS = [
 ];
 // Single lamps on motion: without a colour they get the one of the other lamps.
 const MOTION_COLORS = [["", "Wie die anderen Lampen"], ...COLORS.slice(1)];
+const EXCEPTIONS = [
+  ["light", "Eigene Helligkeit und Farbe"],
+  ["scene", "Eigene Szene"],
+  ["off", "Aus lassen"],
+];
 
 /** The room's base light with every field filled in; a copy, safe to edit. */
 export function baseLight(rs) {
@@ -67,7 +77,9 @@ export function usesGlobalBase(rs) {
 
 /** The mode's global Grundlicht or the room's own one. `profile`: the mode. */
 export function effectiveBaseLight(profile, rs) {
-  return baseLight(usesGlobalBase(rs) ? profile : rs);
+  const base = baseLight(usesGlobalBase(rs) ? profile : rs);
+  if (isSwitchedOff(rs, "use_global_base_light")) base.enabled = false;
+  return base;
 }
 
 const modeSetsLight = (defaults, rs) =>
@@ -83,16 +95,17 @@ export function activeBaseLight(profile, rs, relay = false) {
 
 /** What motion switches on instead of the normal motion rule, or null. Rooms only. */
 export function baseMotionLight(defaults, rs) {
-  if (usesGlobalBase(rs) || !rs?.base_light?.enabled || modeSetsLight(defaults, rs)) return null;
-  const { motion } = baseLight(rs);
+  if (usesGlobalBase(rs) || modeSetsLight(defaults, rs)) return null;
+  const { enabled, motion } = effectiveBaseLight(null, rs);
+  if (!enabled) return null;
   return motion.mode === "rule" ? null : motion;
 }
 
-/** Rooms with a Grundlicht of their own, they do not follow the global one. */
+/** Rooms with a Grundlicht of their own or none, they do not follow the global one. */
 export function roomsWithOwnBase(profile, rooms) {
   return (rooms || []).filter((room) => {
     const rs = (profile?.rooms || {})[room.id];
-    return rs && !room.automation_room && !usesGlobalBase(rs);
+    return rs && !room.automation_room && (!usesGlobalBase(rs) || isSwitchedOff(rs, "use_global_base_light"));
   });
 }
 
@@ -259,11 +272,10 @@ function renderChoice(room, cat, key, choice, modes, label, { relay, query }) {
     }`;
 }
 
-/** Lamps with a brightness and colour of their own: `own` of the Grundlicht or, as part
- *  "motion_own", those of the motion rule. `more` is shown above the lamps. */
-function renderOwnLooks(room, cat, own, lamps, openSubPanels, { part = "own", colors = COLORS, more = "" } = {}) {
+/** Lamps with a brightness and colour of their own in the Grundlicht. */
+function renderOwnLooks(room, cat, own, lamps, openSubPanels) {
   const count = lamps.filter((id) => own[id]).length;
-  const key = `${part === "own" ? "base-own" : "motion-own"}:${room.id}`;
+  const key = `base-own:${room.id}`;
   const open = isSubPanelOpen(openSubPanels, key, count > 0);
   return `<div style="margin-top:10px;">
       <button type="button" class="subpanel-toggle" data-subpanel="${escapeHtml(key)}" data-default-open="${count ? "1" : "0"}">
@@ -273,12 +285,11 @@ function renderOwnLooks(room, cat, own, lamps, openSubPanels, { part = "own", co
       </button>
       ${
         open
-          ? more +
-            lamps
+          ? lamps
               .map(
                 (id) => `<div class="room-box" style="margin-top:8px;padding:10px 12px;">
-                  <label class="check-row" style="margin:0;"><input type="checkbox" data-bl-own="${escapeHtml(room.id)}|${part}|${escapeHtml(id)}" ${own[id] ? "checked" : ""} /> <b>${escapeHtml(nameOf(cat, id))}</b></label>
-                  ${own[id] ? `<div class="form-grid compact" style="margin-top:8px;">${renderLook(room.id, `${part}|${id}`, own[id], lampColors(cat, id, own[id], colors))}</div>` : ""}
+                  <label class="check-row" style="margin:0;"><input type="checkbox" data-bl-own="${escapeHtml(room.id)}|${escapeHtml(id)}" ${own[id] ? "checked" : ""} /> <b>${escapeHtml(nameOf(cat, id))}</b></label>
+                  ${own[id] ? `<div class="form-grid compact" style="margin-top:8px;">${renderLook(room.id, `own|${id}`, own[id], lampColors(cat, id, own[id], COLORS))}</div>` : ""}
                 </div>`
               )
               .join("")
@@ -287,37 +298,103 @@ function renderOwnLooks(room, cat, own, lamps, openSubPanels, { part = "own", co
     </div>`;
 }
 
-/** The lamps motion switches on in this room and mode that can be dimmed. */
-export function motionLamps(room, rs, cat) {
+/** The lamps motion switches on in this room and mode. */
+export function motionLamps(room, rs) {
   const sources = (room.motion_sensors || []).map((id) => {
     const own = rs?.motion_targets?.[id];
     return own === undefined ? room.motion_targets?.[id] : own;
   });
-  return targetLights(room).filter(
-    (id) => !isRelayTarget(cat, id) && sources.some((ids) => !Array.isArray(ids) || ids.includes(id))
-  );
+  return targetLights(room).filter((id) => sources.some((ids) => !Array.isArray(ids) || ids.includes(id)));
 }
 
-/** „Einzelne Lampen abweichend einstellen“ in the card „Bewegungsmelder“ of a room on „Eigene“.
+/** Lamps that do something else on motion than the others of the room. */
+export function motionExceptions(room, rs) {
+  return motionLamps(room, rs).filter((id) => rs?.motion_light_overrides?.[id]);
+}
+
+/** One lamp and what it does on motion: its own light, its own scene, or it stays off. */
+function renderException(room, cat, id, look) {
+  const rid = escapeHtml(room.id);
+  const name = escapeHtml(nameOf(cat, id));
+  const path = `motion_own|${id}`;
+  const attr = `data-bl="${rid}|${escapeHtml(path)}`;
+  const relay = isRelayTarget(cat, id);
+  const scenes = scenesOfLamp(cat, id);
+  const scene = look.scenes?.[0] || "";
+  if (scene && !scenes.some((s) => s.entity_id === scene)) {
+    scenes.push({ entity_id: scene, name: `${nameOf(cat, scene)} (passt nicht mehr)` });
+  }
+  const modes = EXCEPTIONS.filter(
+    ([key]) => key === look.mode || (key === "scene" ? !relay && scenes.length : key === "off" || !relay)
+  );
+  const fields = {
+    light: () => renderLook(room.id, path, look, lampColors(cat, id, look, MOTION_COLORS)),
+    scene: () => `<label class="field">Szene
+        <select ${attr}|scene">${options([["", "Szene wählen…"], ...scenes.map((s) => [s.entity_id, s.name])], scene)}</select>
+      </label>`,
+    off: () => "",
+  };
+  const hint =
+    look.mode === "off"
+      ? "Bewegung schaltet diese Leuchte nicht ein."
+      : look.mode === "light" && !scenes.length && !relay
+        ? "Eigene Szenen gibt es für diese Leuchte nicht."
+        : "";
+  return `<div class="room-box" style="margin-top:8px;padding:10px 12px;">
+      <div class="exception-head"><b>${name}</b>
+        <button type="button" class="device-remove" aria-label="Ausnahme für ${name} entfernen" data-bl-exc-rm="${rid}|${escapeHtml(id)}"><ha-icon icon="mdi:close"></ha-icon></button>
+      </div>
+      <div class="form-grid compact">
+        <label class="field">Bei Bewegung
+          <select ${attr}|mode">${options(modes, look.mode)}</select>
+        </label>
+        ${fields[look.mode]()}
+      </div>
+      ${hint ? `<div class="item-meta" style="margin-top:4px;">${hint}</div>` : ""}
+    </div>`;
+}
+
+/** „Ausnahme für eine Leuchte“ in the card „Bewegungsmelder“ of a room, on "Global" too.
  *  `scene`: motion switches a scene, `daylight`: it follows the Tagesverlauf. */
-export function renderMotionLamps(room, rs, cat, openSubPanels = null, { scene = false, daylight = false } = {}) {
-  const lamps = motionLamps(room, rs, cat);
+export function renderMotionLamps(room, rs, cat, openSubPanels = null, { scene = false, daylight = false, global = false } = {}) {
+  const lamps = motionLamps(room, rs);
   const own = rs.motion_light_overrides || {};
+  const chosen = motionExceptions(room, rs);
   if (!lamps.length) return "";
   if (scene) {
-    return lamps.some((id) => own[id])
-      ? `<div class="item-meta" style="margin-top:10px;">Einzelne Lampen sind abweichend eingestellt. Das gilt nicht, solange bei Bewegung eine Szene geschaltet wird.</div>`
+    return chosen.length
+      ? `<div class="item-meta" style="margin-top:10px;">Ausnahmen für einzelne Leuchten gelten nicht, solange bei Bewegung eine Szene geschaltet wird.</div>`
       : "";
   }
-  const hint = daylight
-    ? "Eine abweichende Lampe hat zu jeder Tageszeit diese Helligkeit, die anderen folgen dem Tagesverlauf. Feste Werte und Szenen einer Tagesphase gehen vor."
-    : "Die anderen Lampen bekommen das normale Licht bei Bewegung.";
-  return renderOwnLooks(room, cat, own, lamps, openSubPanels, {
-    part: "motion_own",
-    colors: MOTION_COLORS,
-    more: `<div class="item-meta" style="margin-top:6px;">${hint}</div>
-      <div style="margin-top:8px;">${testButton(escapeHtml(room.id), "motion", "Licht bei Bewegung testen")}</div>`,
-  });
+  const rid = escapeHtml(room.id);
+  // The only relay of a room has nothing to differ from.
+  const free = lamps.filter((id) => !own[id] && (lamps.length > 1 || !isRelayTarget(cat, id)));
+  const key = `exception:${room.id}`;
+  const adding = free.length > 0 && isSubPanelOpen(openSubPanels, key, false);
+  const rest = global ? "Zeit und alles andere kommen weiter aus „Global“." : "Alles andere gilt wie für den ganzen Raum.";
+  const day =
+    daylight && !global && chosen.some((id) => own[id].mode !== "off")
+      ? " Feste Werte und Szenen einer Tagesphase gehen vor."
+      : "";
+  return `<div style="margin-top:10px;">
+      ${chosen.map((id) => renderException(room, cat, id, own[id])).join("")}
+      ${chosen.length ? `<div class="item-meta" style="margin-top:6px;">${rest}${day}</div>` : ""}
+      ${
+        adding
+          ? `<label class="field" style="margin-top:8px;">Ausnahme für
+              <select data-bl-exc-add="${rid}"><option value="">Leuchte wählen…</option>${options(free.map((id) => [id, nameOf(cat, id)]))}</select>
+            </label>`
+          : ""
+      }
+      <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px;">
+        ${
+          free.length && !adding
+            ? `<button type="button" class="btn btn-sm" data-subpanel="${escapeHtml(key)}" data-default-open="0"><ha-icon icon="mdi:plus"></ha-icon> Ausnahme für eine Leuchte</button>`
+            : ""
+        }
+        ${chosen.length ? testButton(rid, "motion", "Licht bei Bewegung testen") : ""}
+      </div>
+    </div>`;
 }
 
 function renderConditions(scope, cat, key, list, query) {
@@ -429,15 +506,17 @@ export function renderBaseLight(room, rs, profile, cat, openSubPanels = null, { 
   const base = effectiveBaseLight(profile, rs);
   const relay = roomOnlyRelays(room, cat);
   const global = usesGlobalBase(rs);
+  const off = isSwitchedOff(rs, "use_global_base_light");
   const active = activeBaseLight(profile, rs, relay);
   const [cls, text] = !base.enabled
     ? ["badge-lock", "Aus"]
     : active
       ? ["badge-open", choiceSummary(base.light, cat, relay)]
       : ["badge-lock", "Inaktiv"];
-  const badge = `<span class="badge ${cls}"${active && !global ? ` data-bl-summary="${rid}"` : ""}>${escapeHtml(text)}</span>`;
+  const badge = off ? "" : `<span class="badge ${cls}"${active && !global ? ` data-bl-summary="${rid}"` : ""}>${escapeHtml(text)}</span>`;
   const card = (body) =>
-    baseCard(room.id, openSubPanels, "Grundlicht", badge, renderSegToggle(room.id, "use_global_base_light", global), body);
+    baseCard(room.id, openSubPanels, "Grundlicht", badge, renderSegToggle(room.id, "use_global_base_light", global, off), body);
+  if (off) return card(switchedOffHint("In diesem Raum gibt es in diesem Modus kein Grundlicht."));
   const blocked =
     base.enabled && modeSetsLight(profile?.room_defaults, rs)
       ? `<div class="warn-hint" style="margin-top:8px;">Dieser Modus setzt beim Start schon ein eigenes Licht in diesem Raum. Deshalb bleibt das Grundlicht hier aus.</div>`
@@ -536,6 +615,7 @@ export function setLookField(target, field, el) {
     target.rgb = el.value === "rgb" ? (target.rgb ?? [255, 160, 60]) : null;
   } else if (field === "rgb") target.rgb = hexToRgb(el.value);
   else if (field === "kelvin") target.kelvin = Number(el.value);
+  else if (field === "scene") target.scenes = el.value ? [el.value] : [];
   else if (field === "brightness_pct") {
     target.brightness_pct = Math.max(1, Math.min(100, Math.round(Number(el.value)) || 1));
   } else target[field] = el.value;
@@ -554,15 +634,16 @@ export function ownBaseLight(profile, rs, room, cat) {
   return base;
 }
 
-/** What a lamp starts with when it gets its own light on motion: what motion gives now. */
-export function newMotionLook(profile, rs, daylight = null) {
+/** What a lamp starts with as an exception on motion: what motion gives now. A relay can only stay off. */
+export function newMotionLook(profile, rs, daylight = null, relay = false) {
+  if (relay) return { ...EMPTY_BASE_LIGHT.light, mode: "off", brightness_pct: 100, kelvin: null };
   const light = baseMotionLight(profile?.room_defaults, rs);
   const pct = light?.mode === "light" ? light.brightness_pct : (daylight?.brightness_pct ?? 100);
   return { ...EMPTY_BASE_LIGHT.light, brightness_pct: Math.round(pct), kelvin: null };
 }
 
 /** Bind the cards in `root`. `settingsFor(scope)` returns the object that holds `base_light`:
- *  a room's settings, or for the scope "default" the mode itself. Single lamps on motion
+ *  a room's settings, or for the scope "default" the mode itself. The exceptions for motion
  *  (part "motion_own") are stored next to it, in `motion_light_overrides`. */
 export function bindBaseLight(root, panel, { settingsFor, markDirty, profile = null }) {
   const edit = (rid, change) => {
@@ -646,21 +727,27 @@ export function bindBaseLight(root, panel, { settingsFor, markDirty, profile = n
     });
     panel._render();
   });
-  on("data-bl-own", "change", (el, [rid, part, eid]) => {
-    if (part === "motion_own") {
-      editMotionLamps(rid, (own, rs) => {
-        const follows = rs.behavior?.motion_daylight;
-        if (el.checked) own[eid] = newMotionLook(profile, rs, follows ? panel._state?.daylight_status : null);
-        else delete own[eid];
-      });
-    } else {
-      edit(rid, (base) => {
-        if (el.checked) {
-          const { brightness_pct, kelvin, rgb } = base.light;
-          base.own[eid] = { ...EMPTY_BASE_LIGHT.light, brightness_pct, kelvin, rgb };
-        } else delete base.own[eid];
-      });
-    }
+  on("data-bl-own", "change", (el, [rid, eid]) => {
+    edit(rid, (base) => {
+      if (el.checked) {
+        const { brightness_pct, kelvin, rgb } = base.light;
+        base.own[eid] = { ...EMPTY_BASE_LIGHT.light, brightness_pct, kelvin, rgb };
+      } else delete base.own[eid];
+    });
+    panel._render();
+  });
+  on("data-bl-exc-add", "change", (el, [rid]) => {
+    if (!el.value) return;
+    editMotionLamps(rid, (own, rs) => {
+      const follows = effectiveRoomBehavior(profile?.room_defaults, rs).motion_daylight;
+      const now = follows ? panel._state?.daylight_status : null;
+      own[el.value] = newMotionLook(profile, rs, now, isRelayTarget(panel._catalog || {}, el.value));
+    });
+    setSubPanelOpen(panel, `exception:${rid}`, false);
+    panel._render();
+  });
+  on("data-bl-exc-rm", "click", (_el, [rid, eid]) => {
+    editMotionLamps(rid, (own) => delete own[eid]);
     panel._render();
   });
   on("data-bl-rm", "click", (_el, [rid, key, id]) => {
@@ -697,6 +784,15 @@ export function bindBaseLight(root, panel, { settingsFor, markDirty, profile = n
   });
   on("data-bl-test", "click", async (_el, [rid, part]) => {
     const settings = { ...settingsFor(rid) };
+    if (part === "motion" && settings.use_global_motion !== false) {
+      // The test does not know the global values of this page, so they go along.
+      Object.assign(settings, {
+        behavior: effectiveRoomBehavior(profile?.room_defaults, settings),
+        use_global_motion: false,
+        daylight_phases: {},
+        daylight_scale: 100,
+      });
+    }
     if (usesGlobalBase(settings)) {
       const room = (panel._state?.rooms || []).find((x) => x.id === rid);
       const lights = targetLights(room || {}).filter((id) => !isRelayTarget(panel._catalog || {}, id));

@@ -22,7 +22,7 @@ from .auto_off import AutoOff
 from .base_light import BaseLightControl, DayClock
 from .combined_lights import calibrate_profile_item, uncalibrate_profile_item
 from .const import FREE_DESIGN_PROFILE_ID, NORMAL_PROFILE_ID
-from .daylight import DayMoment, moment_light_values
+from .daylight import DaylightRoomPhase, DayMoment, moment_light_values
 from .delivery import PROFILE_SCOPE, SmartDelivery, is_available, needs_verify
 from .device_triggers import DEVICE_TRIGGER_DOMAIN
 from .live_rules import LiveRules
@@ -712,10 +712,18 @@ class RoomEngine:
         grouped: bool = True,
         targets: list[str] | None = None,
         append: bool = False,
+        prepared: bool = False,
         own: dict[str, LightChoice] | None = None,
     ) -> tuple[int, list[str]]:
-        """Switch the lamps of `room` (or just `targets`) all alike; `own`: except these."""
-        scope = self._scope(room) if append else self._prepare_delivery(room, grouped=grouped)
+        """Switch the lamps of `room` (or just `targets`) all alike; `own`: except these.
+
+        `prepared`: the caller has already ended what was on its way to these lamps.
+        """
+        scope = (
+            self._scope(room)
+            if append or prepared
+            else self._prepare_delivery(room, grouped=grouped)
+        )
         targets = room.lights if targets is None else targets
         lights = list(dict.fromkeys(
             entity for target in targets
@@ -1473,8 +1481,10 @@ class RoomEngine:
                     room, groups, mode, source, unrestricted=unrestricted
                 ):
                     self._note(room, f"{source} → Normalbetrieb")
-                    own = mode.room_settings(room.id).motion_light_overrides
                     for group in groups:
+                        own = self.own_looks(
+                            group.lights, mode.room_settings(room.id).motion_light_overrides
+                        )
                         if targets := [t for t in group.lights if t in own]:
                             await self._plain_motion_light(group, mode, targets)
                 for group in groups:
@@ -1551,9 +1561,11 @@ class RoomEngine:
                 )
             ):
                 return res
+            lamps = [t for g in groups for t in g.lights]
+            own = self.own_looks(lamps, own)
             return await self.apply_choice(
                 room,
-                [t for g in groups for t in g.lights],
+                lamps,
                 light,
                 source,
                 own={lamp: look.coloured_like(light) for lamp, look in own.items()},
@@ -1573,8 +1585,81 @@ class RoomEngine:
         self, group: Room, mode: LightProfile, targets: list[str] | None = None
     ) -> tuple[int, list[str]]:
         """"Licht an": as the lamps were the last time, except those with their own look."""
-        own = mode.room_settings(group.id).motion_light_overrides
-        return await self._lights(group, on=True, targets=targets, own=own)
+        targets = list(group.lights) if targets is None else targets
+        own = self.own_looks(targets, mode.room_settings(group.id).motion_light_overrides)
+        scope = self._prepare_delivery(group, grouped=True)
+        tokens = [(group, self._command_token(group))]
+        applied, errors = 0, []
+        if alike := [t for t in targets if not self._stands_out(own, t)]:
+            applied, errors = await self._lights(
+                group, on=True, targets=alike, own=own, prepared=True
+            )
+        res = await self._own_scenes(group, scope, self._lamps_by_scene(own), tokens)
+        return applied + res.applied, [*errors, *res.errors]
+
+    def own_looks(
+        self,
+        lamps: list[str],
+        own: dict[str, LightChoice],
+        taken: set[str] | frozenset[str] = frozenset(),
+    ) -> dict[str, LightChoice]:
+        """The „Ausnahmen“ in `own` that count for `lamps` when motion switches them.
+
+        Home Assistant only switches whole scenes. So the scene of a lamp counts if all of
+        its lamps have it as their exception, otherwise the lamp does what the others do.
+        `taken`: entities a phase of the Tagesverlauf decides about.
+        """
+        looks = {t: own[t] for t in lamps if t in own and self._light_entity(t) not in taken}
+        for scene, members in self._lamps_by_scene(looks).items():
+            entities = [eid for t in members if (eid := self._light_entity(t))]
+            if not scene or not self._scene_fits(entities, scene):
+                for target in members:
+                    del looks[target]
+        return looks
+
+    @staticmethod
+    def _stands_out(own: dict[str, LightChoice], target: str) -> bool:
+        """Does this lamp get no command together with the others (own scene or „Aus“)?"""
+        return target in own and own[target].mode != "light"
+
+    @staticmethod
+    def _lamps_by_scene(own: dict[str, LightChoice]) -> dict[str, list[str]]:
+        out: dict[str, list[str]] = {}
+        for target, look in own.items():
+            if look.mode == "scene":
+                out.setdefault(next(iter(look.scenes), ""), []).append(target)
+        return out
+
+    async def _own_scenes(
+        self,
+        room: Room,
+        scope: str,
+        scenes: dict[str, list[str]],
+        tokens: list[tuple[Room, tuple[int, int]]],
+    ) -> ExecutionResult:
+        """The scenes of single lamps, after the other lamps got their light.
+
+        `scenes`: `_lamps_by_scene` of `own_looks`. `tokens`: from before the other lamps
+        were switched.
+        """
+        total = ExecutionResult(profile_id=f"room:{room.id}")
+        for scene, lamps in scenes.items():
+            if any(
+                self._command_token(group) != token
+                for group, token in tokens
+                if set(lamps).intersection(group.lights)
+            ):
+                continue  # a switch or a window has decided about them in the meantime
+            res = await self.delivery.deliver_scene(
+                scope,
+                scene,
+                watch_candidates=lamps,
+                power_switches=room.power_switches,
+                cancel_existing=False,
+            )
+            total.applied += res.applied
+            total.errors.extend(res.errors)
+        return total
 
     async def async_motion_detected(
         self, room: Room, sensor: str, *, door_scene: str | None = None, door: bool = False
@@ -2206,8 +2291,12 @@ class RoomEngine:
             return await self._lights(room, on=True, grouped=False)
         # Same values motion would give now, but no scene and nothing stays off.
         settings = mode.room_settings(room.id)
+        own = settings.motion_light_overrides
         items = self.daylight_items(
-            room.lights, moment, settings, own=settings.motion_light_overrides
+            room.lights,
+            moment,
+            settings,
+            own={t: look for t, look in own.items() if look.mode == "light"},
         )
         res = await self.delivery.deliver_items(
             self._prepare_delivery(room, grouped=False),
@@ -2518,7 +2607,8 @@ class RoomEngine:
         """Switch `lamps` of the room to a chosen light (Grundlicht or its motion light).
 
         Several scenes may share the room, e.g. one per Hue zone. Lamps no scene covers
-        get the brightness and colour of the choice, or the look they have in `own`.
+        get the brightness and colour of the choice, or the look they have in `own`; there
+        a lamp can also have a scene of its own or stay as it is („Aus“).
         """
         own = own if own and choice.mode != "scene" else {}
         groups = [
@@ -2539,7 +2629,7 @@ class RoomEngine:
                     left[:] = [t for t in left if t not in group.lights]
 
         whole_room = {t for t in room.lights if t.split(".", 1)[0] in CONTROL_DOMAINS} <= {*lamps}
-        left = list(lamps)
+        left = [t for t in lamps if not self._stands_out(own, t)]
         names: list[str] = []
         total = ExecutionResult(profile_id=f"room:{room.id}")
 
@@ -2591,6 +2681,8 @@ class RoomEngine:
                         cancel_existing=False,
                     )
                 )
+        scope = self._scope(groups[0][0]) if len(groups) == 1 else room.id
+        _add(await self._own_scenes(room, scope, self._lamps_by_scene(own), tokens))
         if names:
             self._note(room, f"{source} → {' + '.join(names)}")
         return total
@@ -2936,6 +3028,7 @@ class RoomEngine:
 
         `values_only` (curve follow-up) leaves lights with fixed values alone. `own`: lamps
         with their own look at any time of day; without a colour they take the white of now.
+        Those with a scene of their own or „Aus“ get no command here.
         """
         own = own or {}
         room_phase = settings.daylight_phases.get(moment.phase.id)
@@ -2964,6 +3057,8 @@ class RoomEngine:
                 out.append(fixed.pop(eid))
                 continue
             domain = eid.split(".", 1)[0]
+            if self._stands_out(own, target):
+                continue
             if domain == "light" and (look := own.get(target)) is not None:
                 follows = self.supports_kelvin(eid) and not (look.kelvin or look.rgb)
                 if follows or not values_only:
@@ -3027,6 +3122,7 @@ class RoomEngine:
             for group in groups:
                 self._prepare_delivery(group, grouped=True)
             scope = self._scope(groups[0]) if len(groups) == 1 else room.id
+        tokens = [(group, self._command_token(group)) for group in groups]
         total = ExecutionResult(profile_id=f"room:{room.id}")
         covered: set[str] = set()
         if scene and (whole_room or self._scene_fits(lights, scene)):
@@ -3041,6 +3137,7 @@ class RoomEngine:
             )
             total.applied += res.applied
             total.errors.extend(res.errors)
+        looks = self.own_looks(lights, own or {}, covered | self._fixed_lamps(room_phase))
         items = self.daylight_items(
             lights,
             moment,
@@ -3048,7 +3145,7 @@ class RoomEngine:
             exclude=covered,
             allow_selects=whole_room and not values_only,
             values_only=values_only,
-            own=own,
+            own=looks,
         )
         if items:
             res = await self.delivery.deliver_items(
@@ -3060,6 +3157,10 @@ class RoomEngine:
             )
             total.applied += res.applied
             total.skipped += res.skipped
+            total.errors.extend(res.errors)
+        if not values_only:
+            res = await self._own_scenes(room, scope, self._lamps_by_scene(looks), tokens)
+            total.applied += res.applied
             total.errors.extend(res.errors)
         bri, kelvin = moment_light_values(
             moment, settings.daylight_phases, settings.daylight_scale
@@ -3076,6 +3177,12 @@ class RoomEngine:
             extra = f" + Szene {scene}" if covered else ""
             self._note(room, f"{source} → {phase.name} ({bri} %, {kelvin} K){extra}")
         return total
+
+    @staticmethod
+    def _fixed_lamps(room_phase: DaylightRoomPhase | None) -> set[str]:
+        """Entities with a fixed value in this phase of the Tagesverlauf."""
+        items = room_phase.items if room_phase else []
+        return {str(raw.get("entity_id") or "").strip() for raw in items}
 
     def _daylight_settings(self, room: Room, mode: LightProfile) -> ModeRoomSettings:
         """Room tweaks of the Tagesverlauf: from `mode`, or from „Natürliches Licht“ if

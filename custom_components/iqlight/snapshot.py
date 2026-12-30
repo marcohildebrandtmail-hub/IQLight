@@ -412,6 +412,7 @@ def build_catalog(
                     "name": entry["name"],
                     "area_id": entry["area_id"],
                     "group_name": st.attributes.get("group_name"),
+                    "members": _members(st),
                 }
             )
         elif dom in ("select", "input_select") and _is_preset_select(eid, st):
@@ -438,6 +439,12 @@ def build_catalog(
     return catalog
 
 
+def _members(st: State) -> list[str]:
+    """What a light group or a scene consists of; Hue scenes do not say it."""
+    members = st.attributes.get("entity_id")
+    return [m for m in members if isinstance(m, str)] if isinstance(members, (list, tuple)) else []
+
+
 def _light_entry(
     st: State, entry: dict[str, Any], ent_reg: er.EntityRegistry | None
 ) -> dict[str, Any]:
@@ -450,6 +457,7 @@ def _light_entry(
         "rgb_color": attrs.get("rgb_color"),
         "color_temp_kelvin": attrs.get("color_temp_kelvin"),
         "is_group": kind in ("hue_group", "group"),
+        "members": _members(st),
         "kind": kind,
         "platform": platform,
         "supported_color_modes": list(attrs.get("supported_color_modes") or []),

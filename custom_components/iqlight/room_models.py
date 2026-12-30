@@ -894,6 +894,8 @@ class RoomVariant:
 
 # "rule": what the motion rule says (Tagesverlauf, scene or plain "Licht an").
 LIGHT_CHOICE_MODES = ("light", "scene", "rule")
+# A single lamp on motion. "off": motion does not switch it on.
+LAMP_CHOICE_MODES = ("light", "scene", "off")
 BASE_LIGHT_KELVIN = 2200  # the warmest white most lamps can do
 
 
@@ -943,13 +945,20 @@ class LightChoice:
         return replace(self, kelvin=other.kelvin, rgb=other.rgb)
 
 
-def _own_looks(raw: Any, default: LightChoice) -> dict[str, LightChoice]:
-    """Lamps with a brightness and colour of their own; a scene is no choice there."""
-    return {
-        lamp.strip(): replace(LightChoice.from_dict(look, default), mode="light", scenes=[])
-        for lamp, look in (raw.items() if isinstance(raw, dict) else ())
-        if isinstance(lamp, str) and _domain(lamp) in CONTROL_DOMAINS
-    }
+def _own_looks(
+    raw: Any, default: LightChoice, modes: tuple[str, ...] = ("light",)
+) -> dict[str, LightChoice]:
+    """Lamps with a light of their own. A scene without a choice yet stays "scene"."""
+    out: dict[str, LightChoice] = {}
+    for lamp, value in raw.items() if isinstance(raw, dict) else ():
+        if not isinstance(lamp, str) or _domain(lamp) not in CONTROL_DOMAINS:
+            continue
+        look = LightChoice.from_dict(value, default)
+        mode = _choice(value.get("mode") if isinstance(value, dict) else None, modes, "light")
+        out[lamp.strip()] = replace(
+            look, mode=mode, scenes=look.scenes[:1] if mode == "scene" else []
+        )
+    return out
 
 
 DAY_POINT_TYPES = ("time", "sunrise", "sunset")
@@ -1091,6 +1100,9 @@ class ModeRoomSettings:
     use_global_activate: bool | None = None
     # Not part of `use_defaults` either: the Grundlicht of the mode or the room's own one.
     use_global_base_light: bool | None = None
+    # „Aus“: these rules do nothing in this room, named by their flag above. The flag and
+    # the own values stay as they are for the way back; see `LightProfile.room_settings`.
+    off: list[str] = field(default_factory=list)
     behavior: RoomBehavior = field(default_factory=RoomBehavior)
     on_activate: str = "keep"
     activate_scene: str | None = None
@@ -1104,8 +1116,9 @@ class ModeRoomSettings:
     motion_time_from: str | None = None
     motion_time_to: str | None = None
     sensor_overrides: dict[str, SensorOverride] = field(default_factory=dict)
-    # Lamps that get a brightness and colour of their own on motion. Without a colour they
-    # take the one of the other lamps. A scene decides about all of its lamps.
+    # „Ausnahmen“: lamps that do something else on motion (LAMP_CHOICE_MODES), under "Global"
+    # and "Eigene" alike. Without a colour they take the one of the other lamps. A scene for
+    # the room decides about all of its lamps.
     motion_light_overrides: dict[str, LightChoice] = field(default_factory=dict)
     switch_overrides: dict[str, SwitchOverride] = field(default_factory=dict)
     window_overrides: dict[str, WindowOverride] = field(default_factory=dict)
@@ -1184,6 +1197,7 @@ class ModeRoomSettings:
             "use_global_window": bool(self.use_global_window),
             "use_global_activate": bool(self.use_global_activate),
             "use_global_base_light": bool(self.use_global_base_light),
+            "off": list(self.off),
             "behavior": self.behavior.to_dict(),
             "on_activate": self.on_activate,
             "activate_scene": self.activate_scene,
@@ -1218,7 +1232,8 @@ class ModeRoomSettings:
         sensors = _overrides(raw.get("sensor_overrides"), MOTION_DOMAINS, SensorOverride.from_dict)
         switches = _overrides(raw.get("switch_overrides"), SWITCH_DOMAINS, SwitchOverride.from_dict)
         windows = _overrides(raw.get("window_overrides"), WINDOW_DOMAINS, WindowOverride.from_dict)
-        lamps = _own_looks(raw.get("motion_light_overrides"), LightChoice())
+        lamps = _own_looks(raw.get("motion_light_overrides"), LightChoice(), LAMP_CHOICE_MODES)
+        off = raw.get("off")
         on_activate = _choice(raw.get("on_activate"), ACTIVATE_ACTIONS, "keep")
         behavior = RoomBehavior.from_dict(raw.get("behavior"), defaults)
         base = defaults or RoomBehavior()
@@ -1240,11 +1255,11 @@ class ModeRoomSettings:
             for key in fields:
                 setattr(behavior, key, getattr(base, key))
 
-        # Device rules only exist under "Eigene": older versions also allowed them in a
-        # category that is on "Global".
+        # Rules of single sensors, switches and contacts only exist under "Eigene": older
+        # versions also allowed them in a category that is on "Global".
         motion_scene = _optional_entity(raw.get("motion_scene"), ("scene",))
-        if use_global["use_global_motion"] and (
-            lamps or any(o.is_active(motion_scene) for o in sensors.values())
+        if use_global["use_global_motion"] and any(
+            o.is_active(motion_scene) for o in sensors.values()
         ):
             make_own("use_global_motion", MOTION_CATEGORY_FIELDS)
         if use_global["use_global_switch"] and any(o.is_active() for o in switches.values()):
@@ -1287,6 +1302,7 @@ class ModeRoomSettings:
             use_global_base_light=(
                 bool(raw["use_global_base_light"]) if "use_global_base_light" in raw else None
             ),
+            off=[flag for flag in CATEGORIES if isinstance(off, list) and flag in off],
             behavior=behavior,
             on_activate=on_activate,
             activate_scene=_optional_entity(raw.get("activate_scene"), ("scene",)),
@@ -1406,6 +1422,18 @@ PARKED_KEYS = (
     "use_global_window",
     "use_global_activate",
 )
+CATEGORIES = (*PARKED_KEYS, "use_global_base_light")
+# What „Aus“ means for the rules of a room, see `ModeRoomSettings.off`.
+OFF_BEHAVIOR: dict[str, dict[str, Any]] = {
+    "use_global_motion": {"motion_enabled": False},
+    "use_global_brightness": {
+        "motion_max_lux": None,
+        "motion_bright_off_seconds": None,
+        "motion_only_when_dark": False,
+    },
+    "use_global_switch": {"switch_action": "ignore"},
+    "use_global_window": {"window_action": "normal", "window_delay_seconds": 0.0},
+}
 
 
 def new_room_id(name: str, existing: set[str] | dict[str, Any]) -> str:
