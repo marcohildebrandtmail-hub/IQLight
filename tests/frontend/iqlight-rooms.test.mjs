@@ -667,7 +667,7 @@ test("button rules recognize relay wrappers and offer dedicated on and off actio
     },
   };
   const mode = { id: "normal", room_defaults: {}, rooms: { wc: rs } };
-  const html = renderSingleRoomModeBody(mode, room, cat, new Set(["switch:wc:open"]));
+  const html = renderSingleRoomModeBody(mode, room, cat, new Set(["card:wc:use_global_switch:open", "switch:wc:open"]));
   assert.match(html, /Relais umschalten/);
   assert.doesNotMatch(html, /data-mrsw="wc\|event\.wall\|brightness_pct"/);
   assert.match(html, /data-mrsw="wc\|event\.up\|scene"/);
@@ -703,7 +703,7 @@ test("WLED device has its own preset control alongside Hue and relay actions", (
       },
     },
   };
-  const html = renderSingleRoomModeBody(mode, room, cat, new Set());
+  const html = renderSingleRoomModeBody(mode, room, cat);
   assert.match(html, /Leuchtenaktion/);
   assert.match(html, /Relaisaktion/);
   assert.match(html, /WLED · Fitnessraum/);
@@ -734,7 +734,7 @@ test("Tür/Fenster auf → Licht an mit optionaler Szene", () => {
     room_defaults: {},
     rooms: { flur: { use_global_window: false, behavior: { window_action: "light_on" }, window_overrides: {} } },
   };
-  const html = renderSingleRoomModeBody(profile, room, { scenes: [{ entity_id: "scene.flur_hell", name: "Hell" }] }, new Set(["window:flur:open"]));
+  const html = renderSingleRoomModeBody(profile, room, { scenes: [{ entity_id: "scene.flur_hell", name: "Hell" }] }, new Set(["card:flur:use_global_window:open", "window:flur:open"]));
   assert.match(html, /value="light_on"/);
   assert.match(html, /data-mrw="flur\|binary_sensor.tuer\|scene"/);
   assert.equal(hasActiveWindowOverride({ action: null, scene: "scene.x" }), true);
@@ -747,7 +747,7 @@ test("Luke: Auf = Licht an, Zu = Licht aus", () => {
     room_defaults: { motion_off_minutes: 2.5 },
     rooms: { dach: { use_global_window: false, behavior: {}, window_overrides: { "binary_sensor.luke": { action: "light_while_open", delay_seconds: 5 } } } },
   };
-  const render = () => renderSingleRoomModeBody(profile, room, {}, new Set(["window:dach:open"]));
+  const render = () => renderSingleRoomModeBody(profile, room, {}, new Set(["card:dach:use_global_window:open", "window:dach:open"]));
   let html = render();
   assert.match(html, /<option value="light_while_open" selected>Auf: Licht an, Zu: Licht aus<\/option>/);
   assert.match(html, /data-mrw="dach\|binary_sensor.luke\|scene"/);
@@ -768,7 +768,7 @@ test("Fenster/Tür: Verzögerung im Raum und je Kontakt", () => {
     rooms: { flur: { use_global_window: false, behavior: { window_action: "lights_off", window_delay_seconds: 20 },
       window_overrides: { "binary_sensor.tuer": { delay_seconds: 5 } } } },
   };
-  const html = renderSingleRoomModeBody(profile, room, {}, new Set(["window:flur:open"]));
+  const html = renderSingleRoomModeBody(profile, room, {}, new Set(["card:flur:use_global_window:open", "window:flur:open"]));
   assert.match(html, /value="20" data-rb="flur\|window_delay_seconds"/);
   assert.match(html, /value="5" data-mrw="flur\|binary_sensor.tuer\|delay_seconds"/);
   assert.equal(effectiveRoomBehavior({ window_delay_seconds: 7 }, {}).window_delay_seconds, 7);
@@ -968,7 +968,7 @@ test("Mehrere Schalter unter Eigene: jede Taste einzeln sichtbar mit Ziel-Leucht
   };
   const profile = { id: "normal", name: "Natürliches Licht", room_defaults: {}, rooms: { tv: rs } };
 
-  const html = renderSingleRoomModeBody(profile, room, cat, new Set());
+  const html = renderSingleRoomModeBody(profile, room, cat);
   assert.match(html, /Jede Taste \/ jeder Schalter kann hier einzeln eingestellt werden/);
   assert.match(html, /data-mrsw="tv\|event\.left\|action"/);
   assert.match(html, /data-mrsw="tv\|event\.right\|action"/);
@@ -983,7 +983,7 @@ test("Mehrere Schalter unter Eigene: jede Taste einzeln sichtbar mit Ziel-Leucht
   assert.match(html, /data-subpanel="switch-default:tv"/);
   assert.doesNotMatch(html, /data-rb="tv\|switch_action"/);
 
-  const expanded = renderSingleRoomModeBody(profile, room, cat, new Set(["switch-default:tv:open"]));
+  const expanded = renderSingleRoomModeBody(profile, room, cat, new Set(["card:tv:use_global_switch:open", "switch-default:tv:open"]));
   assert.match(expanded, /data-rb="tv\|switch_action"/);
 });
 
@@ -1096,7 +1096,7 @@ test("Taster „Hell / zurück auf normal“ hat eigene Helligkeit und steht je 
     },
     room,
     { ...powerCat, lights: [{ entity_id: "light.spiegel", name: "Spiegel", supported_color_modes: ["color_temp"] }] },
-    new Set(["switch:bad:open"])
+    new Set(["card:bad:use_global_switch:open", "switch:bad:open"])
   );
   assert.match(html, /<option value="bright_normal" selected>Hell \/ zurück auf normal<\/option>/);
   assert.match(html, /data-mrsw="bad\|event.a\|brightness_pct"/);
@@ -1192,7 +1192,7 @@ test("Nach „Licht aus“: eigene Zeit, nur wo der Schalter ausschalten kann", 
           },
         },
       },
-      room, cat, new Set()
+      room, cat
     );
   const toggle = html("toggle");
   assert.match(toggle, /value="20" data-rb="bad\|switch_pause_minutes"/);

@@ -1,6 +1,6 @@
-/* IQLight 0.50.1 · native ES module sidebar panel · zero build step */
-import { NAV_CSS, renderAppSwitch } from "./iqlight-navigation.js?v=0.50.1";
-import { DESIGN_CSS, LOGO, masterSwitch } from "./iqlight-design.js?v=0.50.1";
+/* IQLight 0.51.0 · native ES module sidebar panel · zero build step */
+import { NAV_CSS, renderAppSwitch } from "./iqlight-navigation.js?v=0.51.0";
+import { DESIGN_CSS, LOGO, masterSwitch } from "./iqlight-design.js?v=0.51.0";
 import {
   PRESET_COLORS,
   PRESET_ICONS,
@@ -14,8 +14,8 @@ import {
   openDraft,
   percentToBrightness,
   profileStatsText,
-} from "./iqlight-utils.js?v=0.50.1";
-import { bindCombinedTab, renderCombinedTab } from "./iqlight-combined.js?v=0.50.1";
+} from "./iqlight-utils.js?v=0.51.0";
+import { bindCombinedTab, renderCombinedTab } from "./iqlight-combined.js?v=0.51.0";
 import {
   bindModeRooms,
   bindRoomsTab,
@@ -25,9 +25,9 @@ import {
   renderRoomsTab,
   roomEditorDirty,
   setDaylightContext,
-} from "./iqlight-rooms.js?v=0.50.1";
-import { bindCardDrag } from "./iqlight-sort.js?v=0.50.1";
-import { bindDaylightTab, renderDaylightTab } from "./iqlight-daylight.js?v=0.50.1";
+} from "./iqlight-rooms.js?v=0.51.0";
+import { bindCardDrag } from "./iqlight-sort.js?v=0.51.0";
+import { bindDaylightTab, renderDaylightTab } from "./iqlight-daylight.js?v=0.51.0";
 import {
   OVERVIEW_CSS,
   bindOverviewTab,
@@ -36,11 +36,11 @@ import {
   litRooms,
   renderOverviewTab,
   tickOverview,
-} from "./iqlight-overview.js?v=0.50.1";
-import { LOG_CSS, bindLogTab, renderLogTab, tickLog } from "./iqlight-log.js?v=0.50.1";
+} from "./iqlight-overview.js?v=0.51.0";
+import { LOG_CSS, bindLogTab, renderLogTab, tickLog } from "./iqlight-log.js?v=0.51.0";
 
-const FRONTEND_VERSION = "0.50.1";
-const PANEL_TAG = "iqlight-panel-0-50-1";
+const FRONTEND_VERSION = "0.51.0";
+const PANEL_TAG = "iqlight-panel-0-51-0";
 
 // Lamps report their new state a moment after the command (Hue up to a few seconds).
 const LIGHTS_SETTLE_MS = 5000;
@@ -779,6 +779,33 @@ details.room-box[open] > summary { margin-bottom: 10px; }
   font-size: 13px;
   font-weight: 700;
   margin-bottom: 6px;
+}
+.fold-head { display: flex; align-items: center; gap: 6px; }
+.fold-head + * { margin-top: 8px; }
+.fold-toggle, .fold-arrow {
+  appearance: none;
+  border: 0;
+  background: none;
+  padding: 0;
+  min-height: 40px;
+  border-radius: 8px;
+}
+.fold-toggle {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 700;
+  text-align: left;
+}
+.fold-title { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 6px; min-width: 0; }
+.fold-title .badge { font-size: 11px; padding: 2px 8px; border-radius: 10px; }
+.fold-arrow { display: grid; place-items: center; width: 30px; margin-right: -7px; color: var(--iq-muted); }
+.sub-card.fold-card { padding-block: 6px; }
+.sub-card.fold-card:has([aria-expanded="true"]) { padding-bottom: 12px; }
+@container panel (max-width: 380px) {
+  .fold-toggle > ha-icon { display: none; }
 }
 .override-row {
   display: flex;
