@@ -6,6 +6,14 @@ Lokale Home-Assistant-Integration für **Licht nach Bewegung, Tageszeit und Modu
 
 [Installation](#installation) · [Einrichtung](#einrichtung) · [Aktionen](#aktionen-für-automatisierungen) · [Entitäten](#home-assistant-entitäten) · [Hilfe bei Problemen](#hilfe-bei-problemen) · [Grenzen](#bekannte-grenzen) · [Entfernen](#iqlight-entfernen)
 
+## Einstellungen ein- und ausklappen (v0.51.0)
+
+In den **Modus-Regeln** eines Raums und in den **Globalen Vorgaben** ist jetzt jeder Kasten einklappbar: Modus-Start, Grundlicht, Bewegungsmelder, Helligkeit, Lichtschalter und Fenster. Beim Öffnen sind alle zu, so passt ein ganzer Raum fast auf einen Handy-Bildschirm.
+
+- Ein Tipp auf die Kopfzeile klappt den Kasten auf und wieder zu. Was offen ist, bleibt offen, auch beim Wechsel des Modus und beim Speichern.
+- Zugeklappt steht in der Kopfzeile, was eingestellt ist, zum Beispiel „1 %, Kaltweiß 5700 K“, „Aktiv · 5 min“ oder „Unter 3500 lx“.
+- **Global | Eigene** lässt sich auch zugeklappt umschalten. Bei „Eigene“ klappt der Kasten gleich auf.
+
 ## Automatische Lichtdauer (v0.50.0)
 
 Statt fester Minuten je Raum kann IQLight **selbst lernen, wie lange das Licht nach Bewegung an bleibt**. Einschalten musst du es nur einmal: **Räume → Globale Vorgaben → Bewegungsmelder → „Automatisch“**. Es gilt für alle Räume, die auf „Global“ stehen, auch für Relais.

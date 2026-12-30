@@ -1,4 +1,4 @@
-/* IQLight 0.50.1 · rooms tab and per-mode room rules · zero dependencies */
+/* IQLight 0.51.0 · rooms tab and per-mode room rules · zero dependencies */
 import {
   LIGHT_KIND_META,
   brightnessToPercent,
@@ -13,7 +13,7 @@ import {
   openDraft,
   percentToBrightness,
   roomKindMeta,
-} from "./iqlight-utils.js?v=0.50.1";
+} from "./iqlight-utils.js?v=0.51.0";
 import {
   bindLampMatch,
   dropLampMatch,
@@ -21,8 +21,8 @@ import {
   renderLampLevel,
   renderLampMatch,
   saveLampMatch,
-} from "./iqlight-match.js?v=0.50.1";
-import { bindCardDrag } from "./iqlight-sort.js?v=0.50.1";
+} from "./iqlight-match.js?v=0.51.0";
+import { bindCardDrag } from "./iqlight-sort.js?v=0.51.0";
 import {
   EMPTY_BASE_LIGHT,
   activeBaseLight,
@@ -37,7 +37,7 @@ import {
   renderGlobalBaseLight,
   renderMotionLamps,
   usesGlobalBase,
-} from "./iqlight-base.js?v=0.50.1";
+} from "./iqlight-base.js?v=0.51.0";
 
 export const SWITCH_ACTIONS = [
   ["ignore", "Nichts tun (Schalter gesperrt)"],
@@ -1055,6 +1055,44 @@ export function isSubPanelOpen(openSubPanels, key, defaultOpen = false) {
   return defaultOpen;
 }
 
+/** Key of a settings card; `scope`: room id or "default", `part`: its Global/Eigene flag. */
+const cardKey = (scope, part) => `card:${scope}:${part}`;
+
+/** A settings card that is folded until it is opened, so a room fits on one screen. Folded it
+ *  only shows its title line. `info`: short text for what is set, only while it is folded.
+ *  `badges` always show, as HTML or `(open) => HTML`. Without `openSubPanels` everything is shown. */
+export function renderFoldCard({ scope, part, openSubPanels, icon, label, badges = "", info = "", right = "", attrs = "" }, body) {
+  const key = cardKey(scope, part);
+  const open = !openSubPanels || isSubPanelOpen(openSubPanels, key);
+  const toggle = `data-subpanel="${escapeHtml(key)}" data-default-open="0"`;
+  return `<div class="sub-card fold-card" ${attrs}>
+      <div class="fold-head">
+        <button type="button" class="fold-toggle" ${toggle} aria-expanded="${open}">
+          <ha-icon icon="${icon}" style="--mdc-icon-size:17px;"></ha-icon>
+          <span class="fold-title">${label}${typeof badges === "function" ? badges(open) : badges}${open || !info ? "" : `<span class="badge badge-info">${escapeHtml(info)}</span>`}</span>
+        </button>
+        ${right}
+        <button type="button" class="fold-arrow" ${toggle} tabindex="-1" aria-hidden="true"><ha-icon icon="mdi:chevron-${open ? "up" : "down"}"></ha-icon></button>
+      </div>
+      ${open ? body : ""}
+    </div>`;
+}
+
+/** Badge of a card „Bewegungsmelder“, folded with the time until the light goes off. */
+const motionBadge = (b) => (open) => {
+  if (!b.motion_enabled) return `<span class="badge badge-lock">Aus</span>`;
+  const time = open ? "" : ` · ${staysOn(b) ? "bleibt an" : offTimeText(b)}`;
+  return `<span class="badge badge-open">Aktiv${escapeHtml(time)}</span>`;
+};
+
+/** Folded card „Helligkeit“: the lux limit, or that its sensor is missing. */
+function brightnessInfo(b, hasSensor = true) {
+  const parts = [];
+  if (b.motion_max_lux != null) parts.push(hasSensor ? `Unter ${b.motion_max_lux} lx` : "Sensor fehlt");
+  if (b.motion_only_when_dark) parts.push("Nur dunkel");
+  return parts.join(" · ") || "Immer";
+}
+
 const confirmDiscard = () =>
   window.confirm("Du hast ungespeicherte Änderungen. Wirklich verwerfen?");
 
@@ -1166,7 +1204,7 @@ function renderRoomsGlobalCard(panel) {
               <button type="button" class="btn" id="btn-rg-close">Schließen</button>
             </div>
             <div id="rg-form" style="margin-top:8px;">
-              ${renderGlobalDefaultsForm(defaults, cat, st.rooms || [], GLOBAL_TAB, roomsWithOwnActivate(prof, st.rooms), globalBaseCard(panel, panel._roomsGlobalDraft), roomsWithFixedTime(panel._roomsGlobalDraft, st.rooms))}
+              ${renderGlobalDefaultsForm(defaults, cat, st.rooms || [], GLOBAL_TAB, roomsWithOwnActivate(prof, st.rooms), globalBaseCard(panel, panel._roomsGlobalDraft), roomsWithFixedTime(panel._roomsGlobalDraft, st.rooms), panel._openSubPanels)}
             </div>
             <div class="drawer-footer">
               <button type="button" class="btn btn-primary" data-rg-save="1"><ha-icon icon="mdi:content-save"></ha-icon> Globale Vorgaben speichern</button>
@@ -3024,6 +3062,10 @@ function switchActionShort(action) {
   return (SWITCH_ACTIONS.find(([k]) => k === action)?.[1] || action || "").split(" (")[0];
 }
 
+function relaySwitchActionShort(action) {
+  return (RELAY_SWITCH_ACTIONS.find(([k]) => k === action)?.[1] || switchActionShort(action)).split(" (")[0];
+}
+
 function windowActionLabel(action) {
   return WINDOW_ACTIONS.find(([k]) => k === action)?.[1] || action;
 }
@@ -3067,14 +3109,18 @@ function renderActivateLightFields(scope, v) {
 }
 
 /** Mode-wide start light; above the tabs because it applies to lamps and relays alike. */
-function renderGlobalActivateCard(defaults, ownRooms) {
+function renderGlobalActivateCard(defaults, ownRooms, openSubPanels) {
   const d = { ...DEFAULT_BEHAVIOR, ...(defaults || {}) };
-  return `<div class="sub-card" id="gd-activate">
-      <div class="sub-card-title">
-        <ha-icon icon="mdi:lightbulb-on-outline" style="--mdc-icon-size:17px;"></ha-icon>
-        Lichtstimmung beim Modus-Start (Global)
-      </div>
-      <div class="form-grid compact">
+  return renderFoldCard(
+    {
+      scope: "default",
+      part: "use_global_activate",
+      openSubPanels,
+      icon: "mdi:lightbulb-on-outline",
+      label: "Lichtstimmung beim Modus-Start (Global)",
+      info: activateSummary(d.activate_action, d),
+    },
+    `<div class="form-grid compact">
         <label class="field">Beim Aktivieren des Modus
           <select data-rb="default|activate_action">${options(GLOBAL_ACTIVATE_ACTIONS, d.activate_action)}</select>
         </label>
@@ -3085,8 +3131,8 @@ function renderGlobalActivateCard(defaults, ownRooms) {
         ownRooms.length
           ? `<div class="item-meta" style="margin-top:6px;">Eigene Einstellung, folgt dieser Vorgabe nicht: ${ownRooms.map((r) => escapeHtml(r.name)).join(", ")}</div>`
           : ""
-      }
-    </div>`;
+      }`
+  );
 }
 
 function globalBaseCard(panel, profile) {
@@ -3098,12 +3144,12 @@ function globalBaseCard(panel, profile) {
 
 /** `baseCard`: HTML of the global Grundlicht, it only dims lamps and is not shown for relays.
  *  `fixedRooms`: see roomsWithFixedTime(). */
-export function renderGlobalDefaultsForm(d, cat, rooms = [], tab = GLOBAL_TAB, ownActivateRooms = [], baseCard = "", fixedRooms = []) {
+export function renderGlobalDefaultsForm(d, cat, rooms = [], tab = GLOBAL_TAB, ownActivateRooms = [], baseCard = "", fixedRooms = [], openSubPanels = null) {
   const tabs = `<div class="seg-toggle" role="tablist" style="margin:14px 0 10px;display:inline-flex;">
       <button type="button" class="seg-btn ${tab === "relays" ? "" : "active"}" role="tab" aria-selected="${tab !== "relays"}" data-gd-tab="lights"><ha-icon icon="mdi:lightbulb-outline" style="--mdc-icon-size:16px;"></ha-icon> Lichter</button>
       <button type="button" class="seg-btn ${tab === "relays" ? "active" : ""}" role="tab" aria-selected="${tab === "relays"}" data-gd-tab="relays"><ha-icon icon="mdi:electric-switch" style="--mdc-icon-size:16px;"></ha-icon> Relais / Schalter</button>
     </div>`;
-  return renderGlobalActivateCard(d, ownActivateRooms) + tabs + (tab === "relays" ? renderRelayDefaultsForm(d, fixedRooms) : baseCard + renderLightDefaultsForm(d, cat, rooms, fixedRooms));
+  return renderGlobalActivateCard(d, ownActivateRooms, openSubPanels) + tabs + (tab === "relays" ? renderRelayDefaultsForm(d, fixedRooms, openSubPanels) : baseCard + renderLightDefaultsForm(d, cat, rooms, fixedRooms, openSubPanels));
 }
 
 /** „Automatisch“ or a fixed time until the light goes off. For lamps, relays and own rules. */
@@ -3141,49 +3187,59 @@ export function renderLearned(learned, cat) {
   return lines.length ? `<div class="item-meta learned"><b>Gelernt, so lange bleibt das Licht an:</b>${lines.join("")}</div>` : "";
 }
 
-function renderRelayDefaultsForm(d, fixedRooms) {
+function renderRelayDefaultsForm(d, fixedRooms, openSubPanels) {
   const r = { ...DEFAULT_BEHAVIOR, ...(d || {}) };
   return `
     <div class="item-meta" style="margin-bottom:8px;">Für Räume, in denen nur Relais bzw. reine An/Aus-Leuchten hängen. Mehr als an und aus geht dort nicht, darum gibt es hier keinen Tagesverlauf, keine Helligkeit und kein Abdunkeln. Zeitfenster, Helligkeitssensor und Fenster gelten wie bei den Lichtern.</div>
-    <div class="sub-card">
-      <div class="sub-card-title">
-        <ha-icon icon="mdi:motion-sensor" style="--mdc-icon-size:17px;"></ha-icon>
-        Bewegungsmelder (Relais)
-        <span class="badge ${r.relay_motion_enabled ? "badge-open" : "badge-lock"}" style="margin-left:auto;">${r.relay_motion_enabled ? "Aktiv" : "Aus"}</span>
-      </div>
-      <label class="check-row"><input type="checkbox" data-rb="default|relay_motion_enabled" ${r.relay_motion_enabled ? "checked" : ""} /> Bewegung schaltet an</label>
+    ${renderFoldCard(
+      {
+        scope: "default",
+        part: "relay_motion",
+        openSubPanels,
+        icon: "mdi:motion-sensor",
+        label: "Bewegungsmelder (Relais)",
+        badges: motionBadge(relayDefaults(d)),
+      },
+      `<label class="check-row"><input type="checkbox" data-rb="default|relay_motion_enabled" ${r.relay_motion_enabled ? "checked" : ""} /> Bewegung schaltet an</label>
       ${
         r.relay_motion_enabled
           ? `<div class="form-grid compact" style="margin-top:8px;">
               ${renderOffTime("default", r, { field: "relay_motion_off_minutes", label: "Aus nach … Minuten ohne Bewegung (0 = bleibt an)", fixedRooms })}
             </div>`
           : ""
-      }
-    </div>
-    <div class="sub-card">
-      <div class="sub-card-title">
-        <ha-icon icon="mdi:light-switch" style="--mdc-icon-size:17px;"></ha-icon>
-        Lichtschalter / Taster (Relais)
-      </div>
-      <div class="form-grid compact">
+      }`
+    )}
+    ${renderFoldCard(
+      {
+        scope: "default",
+        part: "relay_switch",
+        openSubPanels,
+        icon: "mdi:light-switch",
+        label: "Lichtschalter / Taster (Relais)",
+        info: relaySwitchActionShort(r.relay_switch_action),
+      },
+      `<div class="form-grid compact">
         <label class="field">Lichtschalter gedrückt
           <select data-rb="default|relay_switch_action">${options(RELAY_SWITCH_ACTIONS, r.relay_switch_action)}</select>
         </label>
-      </div>
-    </div>`;
+      </div>`
+    )}`;
 }
 
-function renderLightDefaultsForm(d, cat, rooms, fixedRooms) {
+function renderLightDefaultsForm(d, cat, rooms, fixedRooms, openSubPanels) {
   const offAction = d.motion_off_action || "off";
   const luxOpts = slotOptions(cat, "lux_sensor", null);
   return `
-    <div class="sub-card">
-      <div class="sub-card-title">
-        <ha-icon icon="mdi:motion-sensor" style="--mdc-icon-size:17px;"></ha-icon>
-        Bewegungsmelder (Global)
-        <span class="badge ${d.motion_enabled ? "badge-open" : "badge-lock"}" style="margin-left:auto;">${d.motion_enabled ? "Aktiv" : "Aus"}</span>
-      </div>
-      <label class="check-row"><input type="checkbox" data-rb="default|motion_enabled" ${d.motion_enabled ? "checked" : ""} /> Bewegungsmelder schalten das Licht</label>
+    ${renderFoldCard(
+      {
+        scope: "default",
+        part: "use_global_motion",
+        openSubPanels,
+        icon: "mdi:motion-sensor",
+        label: "Bewegungsmelder (Global)",
+        badges: motionBadge(d),
+      },
+      `<label class="check-row"><input type="checkbox" data-rb="default|motion_enabled" ${d.motion_enabled ? "checked" : ""} /> Bewegungsmelder schalten das Licht</label>
       ${
         d.motion_enabled
           ? `<label class="check-row" style="margin-top:6px;"><input type="checkbox" data-rb="default|motion_daylight" ${d.motion_daylight ? "checked" : ""} /> Tagesverlauf: Licht folgt den Tagesphasen (Natürliches Licht)</label>`
@@ -3205,19 +3261,22 @@ function renderLightDefaultsForm(d, cat, rooms, fixedRooms) {
               </label>
             </div>`
           : ""
-      }
-    </div>
+      }`
+    )}
 
     ${
       // Brightness only limits motion; without motion it has no effect.
       d.motion_enabled
-        ? `
-    <div class="sub-card">
-      <div class="sub-card-title">
-        <ha-icon icon="mdi:brightness-6" style="--mdc-icon-size:17px;"></ha-icon>
-        Helligkeit (Global)
-      </div>
-      <div class="form-grid compact">
+        ? renderFoldCard(
+            {
+              scope: "default",
+              part: "use_global_brightness",
+              openSubPanels,
+              icon: "mdi:brightness-6",
+              label: "Helligkeit (Global)",
+              info: brightnessInfo(d, Boolean(d.motion_lux_sensor || roomLuxSensors(rooms).length)),
+            },
+            `<div class="form-grid compact">
         <label class="field">Globaler Helligkeitssensor
           <select data-rb="default|motion_lux_sensor">
             <option value="" ${!d.motion_lux_sensor ? "selected" : ""}>Je Raum den eigenen Sensor (aus „Raum bearbeiten“)</option>
@@ -3254,17 +3313,21 @@ function renderLightDefaultsForm(d, cat, rooms, fixedRooms) {
             ? `<div class="warn-hint" style="margin-top:8px;">Kein Sensor gewählt, weder hier noch in den Räumen: die Lux-Grenze wird ignoriert.</div>`
             : ""
       }
-      <label class="check-row" style="margin-top:6px;"><input type="checkbox" data-rb="default|motion_only_when_dark" ${d.motion_only_when_dark ? "checked" : ""} /> Nur bei Dunkelheit (Sonnenuntergang bis Sonnenaufgang)</label>
-    </div>`
+      <label class="check-row" style="margin-top:6px;"><input type="checkbox" data-rb="default|motion_only_when_dark" ${d.motion_only_when_dark ? "checked" : ""} /> Nur bei Dunkelheit (Sonnenuntergang bis Sonnenaufgang)</label>`
+          )
         : ""
     }
 
-    <div class="sub-card">
-      <div class="sub-card-title">
-        <ha-icon icon="mdi:light-switch" style="--mdc-icon-size:17px;"></ha-icon>
-        Lichtschalter / Taster (Global)
-      </div>
-      <div class="form-grid compact">
+    ${renderFoldCard(
+      {
+        scope: "default",
+        part: "use_global_switch",
+        openSubPanels,
+        icon: "mdi:light-switch",
+        label: "Lichtschalter / Taster (Global)",
+        info: switchActionShort(d.switch_action),
+      },
+      `<div class="form-grid compact">
         <label class="field">Lichtschalter gedrückt
           <select data-rb="default|switch_action">${options(SWITCH_ACTIONS, d.switch_action)}</select>
         </label>
@@ -3277,15 +3340,19 @@ function renderLightDefaultsForm(d, cat, rooms, fixedRooms) {
             : ""
         }
         ${renderRoomSwitchPause("default", d, { on: true, off: true })}
-      </div>
-    </div>
+      </div>`
+    )}
 
-    <div class="sub-card">
-      <div class="sub-card-title">
-        <ha-icon icon="mdi:window-open-variant" style="--mdc-icon-size:17px;"></ha-icon>
-        Fenster / Türen (Global)
-      </div>
-      <div class="form-grid compact">
+    ${renderFoldCard(
+      {
+        scope: "default",
+        part: "use_global_window",
+        openSubPanels,
+        icon: "mdi:window-open-variant",
+        label: "Fenster / Türen (Global)",
+        info: windowActionLabel(d.window_action),
+      },
+      `<div class="form-grid compact">
         <label class="field">Fenster / Tür offen
           <select data-rb="default|window_action">${options(WINDOW_ACTIONS, d.window_action)}</select>
         </label>
@@ -3293,8 +3360,8 @@ function renderLightDefaultsForm(d, cat, rooms, fixedRooms) {
           <input type="number" min="0" max="3600" step="1" value="${Number(d.window_delay_seconds || 0)}" data-rb="default|window_delay_seconds" />
         </label>
       </div>
-      ${windowHintHtml(d.window_action, d)}
-    </div>`;
+      ${windowHintHtml(d.window_action, d)}`
+    )}`;
 }
 
 function buildMotionFlowHtml(flowOn, offTime, flowOff) {
@@ -3709,13 +3776,20 @@ export function renderSingleRoomModeBody(profile, room, cat, openSubPanels = nul
           </div>`
         : ""
     }
-    <div class="sub-card">
-      <div class="sub-card-title">
-        <ha-icon icon="mdi:lightbulb-on-outline" style="--mdc-icon-size:17px;"></ha-icon>
-        Lichtstimmung beim Modus-Start
-        <span style="margin-left:auto;">${renderSegToggle(room.id, "use_global_activate", start.global)}</span>
-      </div>
-      ${
+    ${renderFoldCard(
+      {
+        scope: room.id,
+        part: "use_global_activate",
+        openSubPanels,
+        icon: "mdi:lightbulb-on-outline",
+        label: "Lichtstimmung beim Modus-Start",
+        info:
+          start.action === "scene" && rs.activate_scene
+            ? `Szene ${nameOf(cat, rs.activate_scene)}`
+            : activateSummary(start.action, relay ? null : start),
+        right: renderSegToggle(room.id, "use_global_activate", start.global),
+      },
+      `${
         start.global
           ? `<div class="global-hint"><span><b>Global</b> („${escapeHtml(profile.name)}“): ${escapeHtml(activateSummary(start.action, relay ? null : start))}</span></div>`
           : `<div class="form-grid compact">
@@ -3738,8 +3812,8 @@ export function renderSingleRoomModeBody(profile, room, cat, openSubPanels = nul
         start.action !== "keep"
           ? `<div style="margin-top:8px;"><button type="button" class="btn btn-sm" data-mr-preview="${escapeHtml(room.id)}"><ha-icon icon="mdi:play"></ha-icon> Live testen</button></div>`
           : ""
-      }
-    </div>
+      }`
+    )}
     ${renderBaseLight(room, rs, profile, cat, openSubPanels, { sun: DAYLIGHT.status, queries })}
 
     ${
@@ -3752,14 +3826,23 @@ export function renderSingleRoomModeBody(profile, room, cat, openSubPanels = nul
             </div>
             <div class="item-meta">Diesem Raum sind keine Bewegungsmelder zugeordnet.</div>
           </div>`
-        : `<div class="sub-card">
-            <div class="sub-card-title">
-              <ha-icon icon="mdi:motion-sensor" style="--mdc-icon-size:17px;"></ha-icon>
-              Bewegungsmelder
-              <span class="badge ${b.motion_enabled ? "badge-open" : "badge-lock"}">${b.motion_enabled ? "Aktiv" : "Aus"}</span>
-              <span style="margin-left:auto;">${renderSegToggle(room.id, "use_global_motion", gMotion)}</span>
-            </div>
-            ${
+        : renderFoldCard(
+            {
+              scope: room.id,
+              part: "use_global_motion",
+              openSubPanels,
+              icon: "mdi:motion-sensor",
+              label: "Bewegungsmelder",
+              badges: motionBadge(b),
+              info: [
+                !gMotion && activeMotionOvs.length ? `${activeMotionOvs.length} abweichend` : "",
+                rs.variants?.length ? `${rs.variants.length} ${rs.variants.length === 1 ? "Variante" : "Varianten"}` : "",
+              ]
+                .filter(Boolean)
+                .join(" · "),
+              right: renderSegToggle(room.id, "use_global_motion", gMotion),
+            },
+            `${
               gMotion
                 ? `<div class="global-hint">
                     <span><b>Global${relay ? " · Relais" : ""}</b> („${escapeHtml(profile.name)}“): ${escapeHtml(globalMotionParts.join(" · "))}</span>
@@ -3840,19 +3923,23 @@ export function renderSingleRoomModeBody(profile, room, cat, openSubPanels = nul
                   ? ""
                   : `<div class="item-meta">In diesem Raum sind Bewegungsmelder in „${escapeHtml(profile.name)}“ ausgeschaltet.</div>`
             }
-            ${renderVariants(room, rs, cat, openSubPanels)}
-          </div>`
+            ${renderVariants(room, rs, cat, openSubPanels)}`
+          )
     }
 
     ${
       motionSensors.length > 0 && b.motion_enabled
-        ? `<div class="sub-card">
-            <div class="sub-card-title">
-              <ha-icon icon="mdi:brightness-6" style="--mdc-icon-size:17px;"></ha-icon>
-              Helligkeit
-              <span style="margin-left:auto;">${renderSegToggle(room.id, "use_global_brightness", gBright)}</span>
-            </div>
-            ${
+        ? renderFoldCard(
+            {
+              scope: room.id,
+              part: "use_global_brightness",
+              openSubPanels,
+              icon: "mdi:brightness-6",
+              label: "Helligkeit",
+              info: brightnessInfo(b, Boolean(effLuxSensor)),
+              right: renderSegToggle(room.id, "use_global_brightness", gBright),
+            },
+            `${
               gBright
                 ? `<div class="global-hint" style="flex-direction:column;align-items:flex-start;gap:2px;"><span><b>Global</b> („${escapeHtml(profile.name)}“): ${escapeHtml(globalBrightParts.join(" · "))}</span><span>${escapeHtml(globalLuxSource)}</span></div>
                    ${
@@ -3888,8 +3975,8 @@ export function renderSingleRoomModeBody(profile, room, cat, openSubPanels = nul
                       : ""
                   }
                   <label class="check-row" style="margin-top:6px;"><input type="checkbox" data-rb="${escapeHtml(room.id)}|motion_only_when_dark" ${b.motion_only_when_dark ? "checked" : ""} /> Nur bei Dunkelheit (Sonnenuntergang bis Sonnenaufgang)</label>`
-            }
-          </div>`
+            }`
+          )
         : ""
     }
 
@@ -3903,15 +3990,18 @@ export function renderSingleRoomModeBody(profile, room, cat, openSubPanels = nul
             </div>
             <div class="item-meta">Diesem Raum sind keine Lichtschalter oder Taster zugeordnet.</div>
           </div>`
-        : `<div class="sub-card">
-            <div class="sub-card-title">
-              <ha-icon icon="mdi:light-switch" style="--mdc-icon-size:17px;"></ha-icon>
-              Lichtschalter / Taster
-              ${multiIndividual && activeSwitchOvs.length === switches.length ? "" : `<span class="badge ${switchBadgeCls}">${escapeHtml(switchBadgeLabel)}</span>`}
-              ${!gSwitch && switches.length > 1 && activeSwitchOvs.length > 0 ? `<span class="badge badge-info">${activeSwitchOvs.length} Tasten individuell</span>` : ""}
-              <span style="margin-left:auto;">${renderSegToggle(room.id, "use_global_switch", gSwitch)}</span>
-            </div>
-            ${
+        : renderFoldCard(
+            {
+              scope: room.id,
+              part: "use_global_switch",
+              openSubPanels,
+              icon: "mdi:light-switch",
+              label: "Lichtschalter / Taster",
+              badges: `${multiIndividual && activeSwitchOvs.length === switches.length ? "" : `<span class="badge ${switchBadgeCls}">${escapeHtml(switchBadgeLabel)}</span>`}
+              ${!gSwitch && switches.length > 1 && activeSwitchOvs.length > 0 ? `<span class="badge badge-info">${activeSwitchOvs.length} Tasten individuell</span>` : ""}`,
+              right: renderSegToggle(room.id, "use_global_switch", gSwitch),
+            },
+            `${
               gSwitch
                 ? `<div class="global-hint"><span><b>Global${relay ? " · Relais" : ""}</b>: ${escapeHtml(globalSwitchParts.join(" · "))}</span></div>
                    ${
@@ -3990,8 +4080,8 @@ export function renderSingleRoomModeBody(profile, room, cat, openSubPanels = nul
                         : ""
                     }
                     ${switchOverridesHtml}`
-            }
-          </div>`
+            }`
+          )
     }
 
     ${
@@ -4004,14 +4094,18 @@ export function renderSingleRoomModeBody(profile, room, cat, openSubPanels = nul
             </div>
             <div class="item-meta">Diesem Raum sind keine Fenster- oder Türkontakte zugeordnet.</div>
           </div>`
-        : `<div class="sub-card">
-            <div class="sub-card-title">
-              <ha-icon icon="mdi:window-open-variant" style="--mdc-icon-size:17px;"></ha-icon>
-              Fenster / Türen
-              <span class="badge ${b.window_action === "normal" ? "badge-info" : "badge-lock"}">${escapeHtml(windowActionLabel(b.window_action))}</span>
-              <span style="margin-left:auto;">${renderSegToggle(room.id, "use_global_window", gWindow)}</span>
-            </div>
-            ${
+        : renderFoldCard(
+            {
+              scope: room.id,
+              part: "use_global_window",
+              openSubPanels,
+              icon: "mdi:window-open-variant",
+              label: "Fenster / Türen",
+              badges: `<span class="badge ${b.window_action === "normal" ? "badge-info" : "badge-lock"}">${escapeHtml(windowActionLabel(b.window_action))}</span>`,
+              info: !gWindow && activeWinOvs.length ? `${activeWinOvs.length} abweichend` : "",
+              right: renderSegToggle(room.id, "use_global_window", gWindow),
+            },
+            `${
               gWindow
                 ? `<div class="global-hint"><span><b>Global</b>: ${escapeHtml(windowActionLabel(defaults.window_action))}${Number(defaults.window_delay_seconds) > 0 ? ` (nach ${Number(defaults.window_delay_seconds)} s)` : ""}</span></div>`
                 : `<div class="form-grid compact" style="margin-bottom:8px;">
@@ -4024,8 +4118,8 @@ export function renderSingleRoomModeBody(profile, room, cat, openSubPanels = nul
                   </div>
                   ${windowHintHtml(b.window_action, b)}`
             }
-            ${windowOverridesHtml}
-          </div>`
+            ${windowOverridesHtml}`
+          )
     }`;
 }
 
@@ -4047,7 +4141,7 @@ export function renderModeRooms(panel) {
     <div class="section" id="global-defaults">
       <h2>Globale Vorgaben für „${escapeHtml(p.name)}“</h2>
       <div class="item-meta" style="margin-bottom:10px;">Gelten für alle Räume, bei denen die jeweilige Kategorie auf „Global“ steht.</div>
-      ${renderGlobalDefaultsForm(defaults, cat, rooms, GLOBAL_TAB, roomsWithOwnActivate(p, rooms), globalBaseCard(panel, p), roomsWithFixedTime(p, rooms))}
+      ${renderGlobalDefaultsForm(defaults, cat, rooms, GLOBAL_TAB, roomsWithOwnActivate(p, rooms), globalBaseCard(panel, p), roomsWithFixedTime(p, rooms), panel._openSubPanels)}
     </div>
     <div class="section">
       <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-bottom:12px;">
@@ -4421,16 +4515,19 @@ export function hexToRgb(hex) {
   return m ? [parseInt(m[1], 16), parseInt(m[2], 16), parseInt(m[3], 16)] : null;
 }
 
+function setSubPanelOpen(panel, key, open) {
+  panel._openSubPanels = panel._openSubPanels || new Set();
+  panel._openSubPanels.delete(`${key}:open`);
+  panel._openSubPanels.delete(`${key}:closed`);
+  panel._openSubPanels.add(`${key}:${open ? "open" : "closed"}`);
+}
+
 function bindSubPanels(root, panel) {
   root.querySelectorAll("[data-subpanel]").forEach((el) =>
     el.addEventListener("click", () => {
-      panel._openSubPanels = panel._openSubPanels || new Set();
       const key = el.dataset.subpanel;
       const defOpen = el.dataset.defaultOpen === "1";
-      const currentlyOpen = isSubPanelOpen(panel._openSubPanels, key, defOpen);
-      panel._openSubPanels.delete(`${key}:open`);
-      panel._openSubPanels.delete(`${key}:closed`);
-      panel._openSubPanels.add(`${key}:${currentlyOpen ? "closed" : "open"}`);
+      setSubPanelOpen(panel, key, !isSubPanelOpen(panel._openSubPanels, key, defOpen));
       panel._render();
     })
   );
@@ -4573,6 +4670,8 @@ function bindSingleRoomModeEvents(panel, p, { onDirty = null, root = null } = {}
       const rs = settingsFor(rid);
       const keys = OVERRIDE_KEYS[field] || [];
       const useGlobal = val === "1";
+      // „Eigene“ is chosen to set something: show the fields right away.
+      if (!useGlobal) setSubPanelOpen(panel, cardKey(rid, field), true);
       ensureOwnFlags(rs);
       if (field === "use_global_base_light") {
         // The room's own Grundlicht is a set of its own and simply stays stored.

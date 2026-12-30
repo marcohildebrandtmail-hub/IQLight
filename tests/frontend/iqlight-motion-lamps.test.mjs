@@ -32,7 +32,7 @@ const look = (brightness_pct, more) => ({ mode: "light", brightness_pct, kelvin:
 const own = (more) => ({ ...emptyRoomSettings(), use_global_motion: false, use_defaults: false, ...more });
 const card = (rs, room = ROOM, open = null) =>
   renderSingleRoomModeBody({ id: "normal", name: "Normal", room_defaults: {}, rooms: { [room.id]: rs } }, room, catalog, open);
-const OPEN = new Set(["motion-own:kueche:open"]);
+const OPEN = new Set(["card:kueche:use_global_motion:open", "motion-own:kueche:open"]);
 
 test("Eigene: every dimmable lamp of the room can be set on its own", () => {
   const closed = card(own());
