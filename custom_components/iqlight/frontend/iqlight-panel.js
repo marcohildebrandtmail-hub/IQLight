@@ -1,6 +1,6 @@
-/* IQLight 0.51.0 · native ES module sidebar panel · zero build step */
-import { NAV_CSS, renderAppSwitch } from "./iqlight-navigation.js?v=0.51.0";
-import { DESIGN_CSS, LOGO, masterSwitch } from "./iqlight-design.js?v=0.51.0";
+/* IQLight 0.51.1 · native ES module sidebar panel · zero build step */
+import { NAV_CSS, renderAppSwitch } from "./iqlight-navigation.js?v=0.51.1";
+import { DESIGN_CSS, LOGO, masterSwitch } from "./iqlight-design.js?v=0.51.1";
 import {
   PRESET_COLORS,
   PRESET_ICONS,
@@ -14,8 +14,8 @@ import {
   openDraft,
   percentToBrightness,
   profileStatsText,
-} from "./iqlight-utils.js?v=0.51.0";
-import { bindCombinedTab, renderCombinedTab } from "./iqlight-combined.js?v=0.51.0";
+} from "./iqlight-utils.js?v=0.51.1";
+import { bindCombinedTab, renderCombinedTab } from "./iqlight-combined.js?v=0.51.1";
 import {
   bindModeRooms,
   bindRoomsTab,
@@ -25,9 +25,9 @@ import {
   renderRoomsTab,
   roomEditorDirty,
   setDaylightContext,
-} from "./iqlight-rooms.js?v=0.51.0";
-import { bindCardDrag } from "./iqlight-sort.js?v=0.51.0";
-import { bindDaylightTab, renderDaylightTab } from "./iqlight-daylight.js?v=0.51.0";
+} from "./iqlight-rooms.js?v=0.51.1";
+import { bindCardDrag } from "./iqlight-sort.js?v=0.51.1";
+import { bindDaylightTab, renderDaylightTab } from "./iqlight-daylight.js?v=0.51.1";
 import {
   OVERVIEW_CSS,
   bindOverviewTab,
@@ -36,11 +36,11 @@ import {
   litRooms,
   renderOverviewTab,
   tickOverview,
-} from "./iqlight-overview.js?v=0.51.0";
-import { LOG_CSS, bindLogTab, renderLogTab, tickLog } from "./iqlight-log.js?v=0.51.0";
+} from "./iqlight-overview.js?v=0.51.1";
+import { LOG_CSS, bindLogTab, renderLogTab, tickLog } from "./iqlight-log.js?v=0.51.1";
 
-const FRONTEND_VERSION = "0.51.0";
-const PANEL_TAG = "iqlight-panel-0-51-0";
+const FRONTEND_VERSION = "0.51.1";
+const PANEL_TAG = "iqlight-panel-0-51-1";
 
 // Lamps report their new state a moment after the command (Hue up to a few seconds).
 const LIGHTS_SETTLE_MS = 5000;
@@ -65,12 +65,21 @@ ${NAV_CSS}
   padding-inline: clamp(14px, 3.5cqi, 40px);
 }
 .wrap { padding-block: 24px calc(48px + env(safe-area-inset-bottom, 0px)); }
+/* The page scrolls behind the phone's status bar. HA's own padding only keeps
+   the bar clear of it at the very top, so it has to stop there as well. */
 #iq-nav {
   position: sticky;
-  top: 0;
+  top: var(--safe-area-inset-top, 0px);
   z-index: 10;
   background: var(--iq-surface);
   border-bottom: 1px solid var(--iq-line);
+}
+#iq-nav::before {
+  content: "";
+  position: absolute;
+  inset: auto 0 100%;
+  height: var(--safe-area-inset-top, 0px);
+  background: inherit;
 }
 .more summary {
   border: none;
