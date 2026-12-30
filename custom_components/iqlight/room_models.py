@@ -894,7 +894,7 @@ class RoomVariant:
 
 # "rule": what the motion rule says (Tagesverlauf, scene or plain "Licht an").
 LIGHT_CHOICE_MODES = ("light", "scene", "rule")
-# A single lamp on motion. "off": motion does not switch it on.
+# „Ausnahme für eine Leuchte“. "off": motion does not switch it on, it has no Grundlicht.
 LAMP_CHOICE_MODES = ("light", "scene", "off")
 BASE_LIGHT_KELVIN = 2200  # the warmest white most lamps can do
 
@@ -1011,7 +1011,8 @@ class BaseLight:
         default_factory=lambda: LightChoice(brightness_pct=1, kelvin=BASE_LIGHT_KELVIN)
     )
     lights: list[str] = field(default_factory=list)  # empty = every light of the room
-    # Lamps with a brightness and colour of their own (not used with scenes).
+    # Lamps with a light or a scene of their own (not used if `light` is a scene), or „Aus“:
+    # without Grundlicht.
     own: dict[str, LightChoice] = field(default_factory=dict)
     # What motion switches on in this room, also while the base light itself is off;
     # see `ModeRoomSettings.motion_light`.
@@ -1030,6 +1031,11 @@ class BaseLight:
 
     def look(self, lamp: str) -> LightChoice:
         return self.own.get(lamp, self.light)
+
+    def with_exceptions(self, lamps: dict[str, LightChoice]) -> BaseLight:
+        """The mode's Grundlicht in a room where some lamps differ from it."""
+        own = {lamp: look.coloured_like(self.light) for lamp, look in lamps.items()}
+        return replace(self, own=own)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -1060,7 +1066,7 @@ class BaseLight:
             end=DayPoint.from_dict(raw.get("end"), base.end),
             light=light,
             lights=_entity_list(raw.get("lights"), CONTROL_DOMAINS),
-            own=_own_looks(raw.get("own"), light),
+            own=_own_looks(raw.get("own"), light, LAMP_CHOICE_MODES),
             motion=LightChoice.from_dict(raw.get("motion"), base.motion, allow_rule=True),
             conditions=_conditions(raw.get("conditions")),
             pause_conditions=_conditions(raw.get("pause_conditions")),
@@ -1137,6 +1143,8 @@ class ModeRoomSettings:
     # Grundlicht: dimmed light without motion. The room's own one, it stays stored while the
     # room follows the mode (`use_global_base_light`).
     base_light: BaseLight = field(default_factory=BaseLight)
+    # „Ausnahmen“ while the room follows the mode: lamps with another Grundlicht or none.
+    base_light_overrides: dict[str, LightChoice] = field(default_factory=dict)
 
     @property
     def has_base_light(self) -> bool:
@@ -1184,6 +1192,7 @@ class ModeRoomSettings:
         base.lights = _replace_ids(base.lights, old, new) or base.lights
         _replace_keys(base.own, old, new)
         _replace_keys(self.motion_light_overrides, old, new)
+        _replace_keys(self.base_light_overrides, old, new)
         parked = self.parked.get("use_global_motion", {}).get("motion_light_overrides")
         if isinstance(parked, dict):
             _replace_keys(parked, old, new)
@@ -1223,6 +1232,7 @@ class ModeRoomSettings:
             "motion_targets": _dump_targets(self.motion_targets),
             "switch_targets": _dump_targets(self.switch_targets),
             "base_light": self.base_light.to_dict(),
+            "base_light_overrides": {k: v.to_dict() for k, v in self.base_light_overrides.items()},
         }
 
     @classmethod
@@ -1323,6 +1333,9 @@ class ModeRoomSettings:
             motion_targets=_mode_targets(raw.get("motion_targets"), MOTION_DOMAINS),
             switch_targets=_mode_targets(raw.get("switch_targets"), SWITCH_DOMAINS),
             base_light=BaseLight.from_dict(raw.get("base_light")),
+            base_light_overrides=_own_looks(
+                raw.get("base_light_overrides"), LightChoice(brightness_pct=1), LAMP_CHOICE_MODES
+            ),
             # A category on "Eigene" uses its live values; a parked copy is stale then.
             parked=_parked(raw.get("parked"), use_global),
         )

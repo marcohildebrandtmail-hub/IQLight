@@ -550,6 +550,11 @@ class LikeOffTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(list(sent[-1]["rgb_color"]), [255, 0, 0])
         self.assertIn("1 % / 10 %", o.status()["last_event"])
 
+    async def test_a_lamp_with_its_own_scene(self) -> None:
+        o = self._room({"own": {DOOR: {"mode": "scene", "scenes": [DIM_DOOR]}}})
+        await o.until(18)
+        self.assertEqual(o.lights(), (3, 25))
+
     async def test_day_and_night(self) -> None:
         o = Outside({"always": True}, hour=12)
         o.mode.room_defaults.switch_action = "off"
@@ -652,6 +657,114 @@ class GlobalTests(unittest.IsolatedAsyncioTestCase):
         await o.until(18)
         self.assertEqual(o.lights(), (102, 102))
         self.assertEqual(self._on(o), {FRONT, DOOR})
+
+    @staticmethod
+    def _except(o: Outside, lamps: dict, **settings) -> None:
+        """„Ausnahme für eine Leuchte“, the room in front stays on "Global"."""
+        o.mode.rooms["vorne"] = room_models.ModeRoomSettings.from_dict(
+            {"base_light_overrides": lamps, **settings}, o.mode.room_defaults
+        )
+
+    async def test_one_lamp_without_it(self) -> None:
+        o = self._house()
+        o.mode.room_defaults.switch_action = "toggle"
+        self._except(o, {DOOR: {"mode": "off"}})
+        await o.until(18)
+        self.assertEqual(self._on(o), {FRONT, self.KITCHEN})
+        # The mode still decides about everything else.
+        self._set_global(o, {"light": {"brightness_pct": 40}})
+        await o.engine.base.async_tick()
+        self.assertEqual(o.lights(), (102, 0))
+        # Motion and the switch have it like every other lamp, afterwards it goes off.
+        await o.pulse(PERSON)
+        self.assertEqual(self._on(o), {FRONT, DOOR, self.KITCHEN})
+        await o.minutes(3)
+        self.assertEqual(o.lights(), (102, 0))
+        await o.change(SWITCH, "t1")
+        self.assertEqual(self._on(o), {FRONT, DOOR, self.KITCHEN})
+        await o.until(9)
+        self.assertNotIn(FRONT, self._on(o))
+
+    async def test_exceptions_count_as_soon_as_they_are_saved(self) -> None:
+        o = self._house()
+        await o.until(18)
+        self.assertEqual(o.lights(), PCT20)
+        self._except(o, {DOOR: {"mode": "off"}})
+        await o.engine.base.async_tick()
+        self.assertEqual(o.lights(), (51, 0))
+        self._except(o, {DOOR: {"mode": "light", "brightness_pct": 40}})
+        await o.engine.base.async_tick()
+        self.assertEqual(o.lights(), (51, 102))
+        self._except(o, {})
+        await o.engine.base.async_tick()
+        self.assertEqual(o.lights(), PCT20)
+
+    async def test_a_lamp_with_its_own_brightness_takes_the_colour_of_the_others(self) -> None:
+        o = self._house({"light": {"brightness_pct": 20, "kelvin": 2200}})
+        self._except(o, {DOOR: {"brightness_pct": 40}})
+        await o.until(18)
+        self.assertEqual(o.lights(), (51, 102))
+        sent = [c[2] for c in o.hass.services.calls if DOOR in c[2]["entity_id"]]
+        self.assertEqual(sent[-1]["color_temp_kelvin"], 2200)
+
+    async def test_a_lamp_with_its_own_scene(self) -> None:
+        o = self._house()
+        self._except(o, {DOOR: {"mode": "scene", "scenes": [DIM_DOOR]}})
+        await o.until(18)
+        self.assertEqual(o.lights(), (51, 25))
+        self.assertIn(DIM_DOOR, o.status()["last_event"])
+        await o.pulse(PERSON)
+        await o.minutes(3)
+        self.assertEqual(o.lights(), (51, 25))
+        # A scene that would switch other lamps too does not count.
+        self._except(o, {DOOR: {"mode": "scene", "scenes": [DIM]}})
+        await o.engine.base.async_tick()
+        self.assertEqual(o.lights(), PCT20)
+
+    async def test_a_hue_room_that_contains_the_lamp(self) -> None:
+        """The command for the whole Hue room would switch the lamp on as well."""
+        o = self._house()
+        rooms, lamp = "light.hue_raum", "light.spot"
+        o.room.lights.append(rooms)
+        attrs = {"supported_color_modes": ["color_temp"]}
+        o.hass.states.set(lamp, "off", **attrs)
+        o.hass.states.set(rooms, "off", entity_id=[DOOR, lamp], is_hue_group=True, **attrs)
+        self._except(o, {DOOR: {"mode": "off"}})
+        await o.until(18)
+        sent = [c[2]["entity_id"] for c in o.hass.services.calls]
+        sent = {eid for ids in sent for eid in (ids if isinstance(ids, list) else [ids])}
+        self.assertEqual(sent, {FRONT, lamp, self.KITCHEN})
+        self.assertEqual(o.lights(), (51, 0))
+
+    async def test_no_lamp_left(self) -> None:
+        o = self._house()
+        self._except(o, {FRONT: {"mode": "off"}, DOOR: {"mode": "off"}})
+        await o.until(18)
+        self.assertEqual(self._on(o), {self.KITCHEN})
+        self.assertIsNone(o.status()["base"])
+
+    async def test_exceptions_only_count_on_global(self) -> None:
+        o = self._house()
+        lamps = {DOOR: {"mode": "off"}}
+        own = {"enabled": True, "light": {"brightness_pct": 40}}
+        self._except(o, lamps, use_global_base_light=False, base_light=own)
+        await o.until(18)
+        self.assertEqual(o.lights(), (102, 102))
+        self._except(o, lamps, off=["use_global_base_light"])
+        await o.engine.base.async_tick()
+        self.assertEqual(o.lights(), OFF)
+
+    def test_exceptions_are_saved(self) -> None:
+        load = room_models.ModeRoomSettings.from_dict
+        settings = load(
+            {"base_light_overrides": {DOOR: {"mode": "off"}, FRONT: {"mode": "light"}, "x.y": {}}}
+        )
+        self.assertTrue(settings.use_global_base_light)
+        self.assertEqual(load(settings.to_dict()), settings)
+        looks = {k: (v.mode, v.brightness_pct) for k, v in settings.base_light_overrides.items()}
+        self.assertEqual(looks, {DOOR: ("off", 1), FRONT: ("light", 1)})
+        settings.replace_lights({DOOR}, "light.neu")
+        self.assertEqual(set(settings.base_light_overrides), {FRONT, "light.neu"})
 
     async def test_from_own_to_global_and_back(self) -> None:
         o = self._house()

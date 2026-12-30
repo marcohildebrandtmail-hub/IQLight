@@ -247,7 +247,8 @@ class LightProfile:
                 ),
             )
         if settings.use_global_base_light:
-            settings = replace(settings, base_light=self.base_light)
+            base = self.base_light.with_exceptions(settings.base_light_overrides)
+            settings = replace(settings, base_light=base)
         for flag in settings.off:
             if flag == "use_global_activate":
                 settings = replace(settings, on_activate="keep")

@@ -19,6 +19,7 @@ from .daylight import format_hm
 from .room_models import (
     CONTROL_DOMAINS,
     BaseLight,
+    LightChoice,
     Room,
     VariantCondition,
 )
@@ -168,7 +169,9 @@ class BaseLightControl:
         lamps = [
             t for t in room.lights if t.split(".", 1)[0] in CONTROL_DOMAINS and t not in taken
         ]
-        if cfg.light.mode == "scene":
+        if cfg.light.mode != "scene":
+            lamps = [t for t in lamps if cfg.look(t).mode != "off"]
+        else:
             covered: set[str] = set()
             for scene in cfg.light.scenes:
                 covered |= self.engine._scene_members(scene)
@@ -176,6 +179,11 @@ class BaseLightControl:
         if cfg.dim_only:
             return [t for t in lamps if self._dimmable(t)]
         return [t for t in lamps if not cfg.lights or t in cfg.lights]
+
+    def exceptions(self, lamps: list[str], cfg: BaseLight) -> dict[str, LightChoice]:
+        """What `own` says for these lamps, and which lamps of the room have no Grundlicht."""
+        off = {t: look for t, look in cfg.own.items() if look.mode == "off"}
+        return self.engine.own_looks(lamps, cfg.own) | off
 
     # ------------------------------------------------------------------- lamps
     def _state(self, target: str) -> str | None:
@@ -224,11 +232,18 @@ class BaseLightControl:
         cfg = self.config(room.id)
         if cfg is None or not self.engine.is_enabled(room.id):
             return {}
-        return {
-            entity: cfg.light.mode == "scene" or bool(look.kelvin or look.rgb)
+        traces = {
+            entity: "scene" in (cfg.light.mode, look.mode) or bool(look.kelvin or look.rgb)
             for target in self.targets(room, cfg)
             if (look := cfg.look(target)) and (entity := self.engine._light_entity(target))
         }
+        # The lamps of a light group may be switched on singly, see `split_groups`.
+        apart = {self.engine._light_entity(target) for target in cfg.own}
+        for entity, colour in list(traces.items()):
+            for lamp in self.engine.delivery.members(entity):
+                if lamp not in apart:
+                    traces.setdefault(lamp, colour)
+        return traces
 
     def keeps(self, room: Room, lamps: list[str], mode: LightProfile) -> bool:
         """Are all of these (lit) lamps base light, or will be with the next tick?"""
@@ -372,7 +387,8 @@ class BaseLightControl:
             await self._apply(room, run, lamps, text)
 
     async def _apply(self, room: Room, run: BaseRun, lamps: list[str], text: str) -> None:
-        await self.engine.apply_choice(room, lamps, run.config.light, text, own=run.config.own)
+        own = self.exceptions(lamps, run.config)
+        await self.engine.apply_choice(room, lamps, run.config.light, text, own=own)
 
     async def async_return(self, room_id: str, lamps: list[str], text: str) -> None:
         """Nobody needs these lamps any more: back to the base light."""

@@ -729,6 +729,9 @@ class RoomEngine:
             entity for target in targets
             if (entity := self._light_entity(target)) and entity.startswith("light.")
         ))
+        if on and own:
+            items = [ProfileItem(entity_id=eid, state="on") for eid in lights]
+            lights = [item.entity_id for item in self.split_groups(items, own)]
         switches = [e for e in targets if e.startswith("switch.")]
         service = "turn_on" if on else "turn_off"
         applied = 0
@@ -1170,12 +1173,13 @@ class RoomEngine:
         with self._action("manual", room):
             if part == "motion":
                 return await self._preview_motion(room, settings)
+            lamps = self.base.targets(room, base)
             return await self.apply_choice(
                 room,
-                self.base.targets(room, base),
+                lamps,
                 base.light,
                 "Vorschau Grundlicht",
-                own=base.own,
+                own=self.base.exceptions(lamps, base),
             )
 
     async def _preview_motion(self, room: Room, settings: ModeRoomSettings) -> ExecutionResult:
@@ -1628,6 +1632,25 @@ class RoomEngine:
         for target, look in own.items():
             if look.mode == "scene":
                 out.setdefault(next(iter(look.scenes), ""), []).append(target)
+        return out
+
+    def split_groups(
+        self, items: list[ProfileItem], own: dict[str, LightChoice]
+    ) -> list[ProfileItem]:
+        """A light group may contain a lamp of `own`: then its other lamps are switched singly."""
+        apart = {self._light_entity(target) for target in own}
+        known = {item.entity_id for item in items} | apart
+        out: list[ProfileItem] = []
+        for item in items:
+            members = self.delivery.members(item.entity_id) if item.state == "on" else []
+            if apart.isdisjoint(members):
+                out.append(item)
+                continue
+            for eid in members:
+                if eid not in known:
+                    known.add(eid)
+                    white = item.color_temp_kelvin if self.supports_kelvin(eid) else None
+                    out.append(replace(item, entity_id=eid, color_temp_kelvin=white))
         return out
 
     async def _own_scenes(
@@ -2608,7 +2631,8 @@ class RoomEngine:
 
         Several scenes may share the room, e.g. one per Hue zone. Lamps no scene covers
         get the brightness and colour of the choice, or the look they have in `own`; there
-        a lamp can also have a scene of its own or stay as it is („Aus“).
+        a lamp can also have a scene of its own or stay as it is („Aus“, also a lamp that is
+        not in `lamps`).
         """
         own = own if own and choice.mode != "scene" else {}
         groups = [
@@ -2676,13 +2700,15 @@ class RoomEngine:
                 _add(
                     await self.delivery.deliver_items(
                         self._scope(group),
-                        items,
+                        self.split_groups(items, own),
                         power_switches=room.power_switches,
                         cancel_existing=False,
                     )
                 )
         scope = self._scope(groups[0][0]) if len(groups) == 1 else room.id
-        _add(await self._own_scenes(room, scope, self._lamps_by_scene(own), tokens))
+        scenes = self._lamps_by_scene(own)
+        _add(await self._own_scenes(room, scope, scenes, tokens))
+        names += [f"Szene {scene}" for scene in scenes]
         if names:
             self._note(room, f"{source} → {' + '.join(names)}")
         return total
@@ -3085,7 +3111,7 @@ class RoomEngine:
             for item in fixed.values()
             if allow_selects and item.domain in ("select", "input_select")
         )
-        return out
+        return self.split_groups(out, own)
 
     async def _apply_daylight(
         self,
