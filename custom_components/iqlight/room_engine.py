@@ -2902,7 +2902,7 @@ class RoomEngine:
         elif action == "block_motion":
             self._note(room, "Fenster offen → Bewegungsmelder pausiert")
         elif action == "light_on":
-            await self._door_pulse(room, window, opened=True)
+            await self._door_pulse(room, window)
         elif action == "light_while_open":
             await self._contact_light_on(room, window)
 
@@ -3007,18 +3007,16 @@ class RoomEngine:
         self._refresh_bright_off(group, rs)
         return True
 
-    async def _door_pulse(self, room: Room, window: str, *, opened: bool) -> None:
+    async def _door_pulse(self, room: Room, window: str) -> None:
         """Door/window set to "Licht an": acts like one short motion.
 
-        Opening switches the light on (like motion, incl. time window and lux limit);
-        opening and closing (re)start the normal "no motion" off timer.
+        Opening switches the light on and starts the normal "no motion" off timer.
         """
         room = self._eff(room)
-        if opened:
-            override = self._get_mode().room_settings(room.id).window_overrides.get(window)
-            await self.async_motion_detected(
-                room, window, door=True, door_scene=override.scene if override else None
-            )
+        override = self._get_mode().room_settings(room.id).window_overrides.get(window)
+        await self.async_motion_detected(
+            room, window, door=True, door_scene=override.scene if override else None
+        )
         for group in room.control_groups():
             if self._control(group).auto_on:
                 self._motion_cleared(group)
@@ -3042,8 +3040,6 @@ class RoomEngine:
             await self._contact_light_off(room, window, by_rule=while_open)
             self._on_change()
             return
-        if action == "light_on":
-            await self._door_pulse(room, window, opened=False)
         # A contact that did not touch light or motion must not switch the light on again.
         if action not in ("normal", "light_on") and not self.blocking_windows_open(room, mode):
             sensors = dict.fromkeys(

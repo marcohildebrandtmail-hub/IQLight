@@ -830,6 +830,32 @@ class EngineTests(unittest.TestCase):
 
         run(go())
 
+    def test_door_close_does_not_extend_timer_but_opening_again_does(self) -> None:
+        cfg, room = _config_with_room()
+        defaults = cfg.profiles["normal"].room_defaults
+        defaults.window_action = "light_on"
+        defaults.motion_off_minutes = 6
+        defaults.motion_dim_before_off = False
+        h = Harness(cfg)
+
+        async def go():
+            door = "binary_sensor.kueche_fenster"
+            await h.change(door, "on")
+            await h.clock.advance(60)
+            await h.change(door, "off")
+            await h.clock.advance(60)
+            await h.change(door, "on")
+            second_open = h.clock.now()
+            await h.clock.advance(60)
+            await h.change(door, "off")
+            self.assertEqual(h.engine.room_status(room)["groups"][0]["off_at"], second_open + 360)
+            await h.clock.advance(299)
+            self.assertEqual(h.hass.states.get("light.kueche").state, "on")
+            await h.clock.advance(1)
+            self.assertEqual(h.hass.states.get("light.kueche").state, "off")
+
+        run(go())
+
     def test_door_override_scene(self) -> None:
         cfg, room = _config_with_room()
         prof = cfg.profiles["normal"]
