@@ -130,6 +130,8 @@ async def test_other_automation_does_not_win(
 
 async def test_switched_off_by_a_person(hass: HomeAssistant, home, hass_admin_user) -> None:
     await home.start(OVEN)
+    # The other lamp of the room stays on, so nobody switched off the whole room.
+    await hass.services.async_call("light", "turn_on", {"entity_id": "light.b"}, blocking=True)
     await home(DOOR, "on")
     home.rt.rooms.devices.holds["light.a"].sent_at -= 60
     await hass.services.async_call(
@@ -143,6 +145,7 @@ async def test_switched_off_by_a_person(hass: HomeAssistant, home, hass_admin_us
     await home.settle()
     await home.rt.rooms.devices.async_tick()
     assert home.light("a") is None
+    assert home.light("b") is not None
     await home(DOOR, "off")
     await home(DOOR, "on")
     assert home.light("a") == (255, 6500)
