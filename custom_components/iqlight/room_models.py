@@ -2,7 +2,7 @@
 
 A *room* bundles everything that belongs together physically: lights (Hue groups,
 single lamps, WLED, Shelly …), wall switches / buttons, motion sensors, windows and an
-optional lux sensor.
+optional lux sensor. Appliances have their own inputs and lamp assignments.
 
 Every mode (profile) decides per room what happens:
 
@@ -210,6 +210,9 @@ class Room:
     automation_room: bool = False
     # Rules per Vorschalt-Schalter. A switch without an entry only comes on with the light.
     power_rules: dict[str, PowerRule] = field(default_factory=dict)
+    # Appliances are assigned once. An empty selection never means every room lamp.
+    light_devices: list[RoomDevice] = field(default_factory=list)
+    device_targets: dict[str, list[str] | str] = field(default_factory=dict)
 
     def automation_states(self, mode_id: str) -> dict[str, bool]:
         """Wanted on/off state of every linked automation while `mode_id` is active."""
@@ -275,9 +278,69 @@ class Room:
         """Keep assignments when merging warm/cold channels or removing a light."""
 
         self.lights = _replace_ids(self.lights, old, new)
-        for mapping in (self.motion_targets, self.switch_targets):
-            for source, targets in mapping.items():
-                mapping[source] = _replace_ids(targets, old, new)
+        replace_targets(self, old, new)
+
+    def device_rule(
+        self, rule: DeviceLight, settings: ModeRoomSettings
+    ) -> DeviceLight | None:
+        """Resolve this mode's behaviour against the physical device in the room."""
+        if not rule.room_device:
+            return rule  # legacy rules and already resolved running lights
+        device = next((d for d in self.light_devices if d.id == rule.id), None)
+        if device is None or self.automation_room:
+            return None
+        selected = settings.device_targets.get(device.id, self.device_targets.get(device.id, []))
+        targets = self.lights if selected == ALL_TARGETS else selected
+        return replace(
+            rule,
+            name=device.name,
+            triggers=[
+                t for t in device.conditions(rule) if t.kind != "state" or t.state
+            ],
+            lights=[
+                eid for eid in targets
+                if _domain(eid) in CONTROL_DOMAINS and eid not in self.power_switches
+            ],
+            room_device=False,
+        )
+
+    def bind_devices(self, settings: ModeRoomSettings) -> None:
+        """Bind saved rules by ID. Older modes owned the entire device.
+
+        A copied device may have received different targets or even different inputs.
+        Preserve the former as a mode override and the latter as a separate device.
+        Never add a running rule to another mode just because it has the same room.
+        """
+        devices = {d.id: d for d in self.light_devices}
+        bound: list[DeviceLight] = []
+        reserved = {entry.id for entry in settings.device_lights}
+        for rule in settings.device_lights if not self.automation_room else ():
+            if not rule.room_device:
+                device = RoomDevice.from_rule(rule)
+                base = device.id
+                number = 1
+                while (
+                    (device.id != base and device.id in reserved)
+                    or (device.id in devices and not devices[device.id].matches(device))
+                ):
+                    number += 1
+                    suffix = f"_{number}"
+                    device.id = base[:48 - len(suffix)] + suffix
+                if device.id not in devices:
+                    self.light_devices.append(device)
+                    devices[device.id] = device
+                    self.device_targets[device.id] = list(rule.lights)
+                elif self.device_targets.get(device.id, []) != rule.lights:
+                    settings.device_targets[device.id] = list(rule.lights)
+                rule = replace(rule, id=device.id, room_device=True, lights=[])
+            if device := devices.get(rule.id):
+                bound.append(
+                    replace(rule, name=device.name, triggers=device.conditions(rule), lights=[])
+                )
+        settings.device_lights = bound
+        settings.device_targets = {
+            key: ids for key, ids in settings.device_targets.items() if key in devices
+        }
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -293,6 +356,8 @@ class Room:
             "motion_sensors": list(self.motion_sensors),
             "motion_targets": {s: list(ids) for s, ids in self.motion_targets.items()},
             "switch_targets": {s: list(ids) for s, ids in self.switch_targets.items()},
+            "light_devices": [d.to_dict() for d in self.light_devices],
+            "device_targets": _dump_targets(self.device_targets),
             "windows": list(self.windows),
             "lux_sensor": self.lux_sensor,
             "automations": {eid: list(modes) for eid, modes in self.automations.items()},
@@ -327,6 +392,7 @@ class Room:
         sensors = _entity_list(raw.get("motion_sensors"), MOTION_DOMAINS)
         windows = _entity_list(raw.get("windows"), WINDOW_DOMAINS)
         automation_room = bool(raw.get("automation_room", False))
+        devices = [] if automation_room else _room_devices(raw.get("light_devices"))
         if automation_room:  # no devices at all, only the linked automations
             power_switches, lights, switches, sensors, windows = [], [], [], [], []
             area_id = None
@@ -356,6 +422,11 @@ class Room:
             motion_sensors=sensors,
             motion_targets=targets("motion_targets", sensors),
             switch_targets=targets("switch_targets", switches),
+            light_devices=devices,
+            device_targets={
+                k: v for k, v in _device_targets(raw.get("device_targets")).items()
+                if any(d.id == k for d in devices)
+            },
             windows=windows,
             lux_sensor=(
                 None
@@ -1171,11 +1242,47 @@ class DeviceTrigger:
         return cls(
             entity_id=eid,
             kind=kind,
-            state=str(raw.get("state") or "").strip() or "on",
+            state=str(raw.get("state", "on") or "").strip() if kind == "state" else "on",
             on_watt=on_watt,
             # Above the limit for "on" the light would go on and off all the time.
             off_watt=min(on_watt, _float(raw.get("off_watt"), cls.off_watt, 0.0, 100_000.0)),
         )
+
+
+@dataclass
+class RoomDevice:
+    """The device's identity and inputs. States and watt limits belong to the mode."""
+
+    id: str
+    name: str
+    triggers: list[tuple[str, str]]
+
+    @classmethod
+    def from_rule(cls, rule: DeviceLight) -> RoomDevice:
+        return cls(rule.id, rule.name, [(t.kind, t.entity_id) for t in rule.triggers])
+
+    def matches(self, other: RoomDevice) -> bool:
+        return self.name == other.name and sorted(self.triggers) == sorted(other.triggers)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "id": self.id, "name": self.name,
+            "triggers": [{"kind": kind, "entity_id": eid} for kind, eid in self.triggers],
+        }
+
+    def conditions(self, rule: DeviceLight) -> list[DeviceTrigger]:
+        """Reordering/removing a sensor must never move its threshold to another sensor."""
+        own = {(t.kind, t.entity_id): t for t in rule.triggers}
+        result = []
+        for kind, eid in self.triggers:
+            if trigger := own.get((kind, eid)):
+                result.append(trigger)
+                continue
+            # Never guess that e.g. a coffee machine's current status means "running".
+            binary = _domain(eid) in ("binary_sensor", "switch", "input_boolean", "light")
+            state = "" if kind == "state" and not binary else "on"
+            result.append(DeviceTrigger(eid, kind, state=state))
+        return result
 
 
 @dataclass
@@ -1200,6 +1307,8 @@ class DeviceLight:
     after: str = "room"
     time_from: str | None = None
     time_to: str | None = None
+    # True for saved mode rules. Running lights and older versions carry their own targets.
+    room_device: bool = False
 
     @property
     def usable(self) -> bool:
@@ -1211,7 +1320,7 @@ class DeviceLight:
             "name": self.name,
             "enabled": self.enabled,
             "triggers": [t.to_dict() for t in self.triggers],
-            "lights": list(self.lights),
+            **({"room_device": True} if self.room_device else {"lights": list(self.lights)}),
             "brightness_pct": self.brightness_pct,
             "kelvin": self.kelvin,
             "follow_seconds": self.follow_seconds,
@@ -1246,6 +1355,7 @@ class DeviceLight:
             follow_seconds=_float(raw.get("follow_seconds"), cls.follow_seconds, 0.0, 3600.0),
             max_minutes=_optional_float(raw.get("max_minutes"), 0.5, 1440.0),
             after=_choice(raw.get("after"), DEVICE_LIGHT_AFTER, "room"),
+            room_device=raw.get("room_device") is True,
             time_from=time_from,
             time_to=time_to,
         )
@@ -1260,7 +1370,26 @@ def _device_lights(raw: Any) -> list[DeviceLight]:
         while rule.id in out:
             rule.id += "_2"
         out[rule.id] = rule
-    return list(out.values())[:30]
+    return list(out.values())
+
+
+def _room_devices(raw: Any) -> list[RoomDevice]:
+    # A room may contain the union of devices from several older modes.
+    devices: dict[str, RoomDevice] = {}
+    if isinstance(raw, list):
+        for item in raw:
+            if isinstance(item, dict) and item.get("id") and (rule := DeviceLight.from_dict(item)):
+                devices.setdefault(rule.id, RoomDevice.from_rule(rule))
+    return list(devices.values())
+
+
+def _device_targets(raw: Any) -> dict[str, list[str] | str]:
+    if not isinstance(raw, dict):
+        return {}
+    return {
+        key: ALL_TARGETS if ids == ALL_TARGETS else _entity_list(ids, CONTROL_DOMAINS)
+        for key, ids in raw.items() if isinstance(key, str) and key
+    }
 
 
 @dataclass
@@ -1316,6 +1445,7 @@ class ModeRoomSettings:
     base_light: BaseLight = field(default_factory=BaseLight)
     # Gerätelicht, one entry for each device. Always the room's own, there is no global one.
     device_lights: list[DeviceLight] = field(default_factory=list)
+    device_targets: dict[str, list[str] | str] = field(default_factory=dict)
     # „Ausnahmen“ while the room follows the mode: lamps with another Grundlicht or none.
     base_light_overrides: dict[str, LightChoice] = field(default_factory=dict)
 
@@ -1353,11 +1483,7 @@ class ModeRoomSettings:
 
     def replace_lights(self, old: set[str], new: str | None = None) -> None:
         """Keep the mode's own light assignment when channels merge or a light goes."""
-        for mapping in (self.motion_targets, self.switch_targets):
-            for source, targets in mapping.items():
-                if targets == ALL_TARGETS:
-                    continue
-                mapping[source] = _replace_ids(targets, old, new)
+        replace_targets(self, old, new)
         for variant in self.variants:
             # An empty list means "all lights": never widen a variant by removing a light.
             variant.lights = _replace_ids(variant.lights, old, new) or variant.lights
@@ -1408,6 +1534,7 @@ class ModeRoomSettings:
             "switch_targets": _dump_targets(self.switch_targets),
             "base_light": self.base_light.to_dict(),
             "device_lights": [d.to_dict() for d in self.device_lights],
+            "device_targets": _dump_targets(self.device_targets),
             "base_light_overrides": {k: v.to_dict() for k, v in self.base_light_overrides.items()},
         }
 
@@ -1510,6 +1637,7 @@ class ModeRoomSettings:
             switch_targets=_mode_targets(raw.get("switch_targets"), SWITCH_DOMAINS),
             base_light=BaseLight.from_dict(raw.get("base_light")),
             device_lights=_device_lights(raw.get("device_lights")),
+            device_targets=_device_targets(raw.get("device_targets")),
             base_light_overrides=_own_looks(
                 raw.get("base_light_overrides"), LightChoice(brightness_pct=1), LAMP_CHOICE_MODES
             ),
@@ -1570,6 +1698,16 @@ def _room_automations(raw: Any) -> dict[str, list[str]]:
 
 
 ALL_TARGETS = "all"
+
+
+def replace_targets(
+    owner: Room | ModeRoomSettings, old: set[str], new: str | None = None
+) -> None:
+    """Keep empty selections explicit. Removing the last lamp must not select all."""
+    for mapping in (owner.motion_targets, owner.switch_targets, owner.device_targets):
+        for source, targets in mapping.items():
+            if targets != ALL_TARGETS:
+                mapping[source] = _replace_ids(targets, old, new)
 
 
 def _replace_ids(ids: list[str], old: set[str], new: str | None) -> list[str]:

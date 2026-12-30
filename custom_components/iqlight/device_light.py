@@ -478,10 +478,15 @@ class DeviceLightControl:
         return {key: rule for room_id in rooms for key, rule in self._rules_of(room_id).items()}
 
     def _rules_of(self, room_id: str) -> dict[RunKey, DeviceLight]:
-        if not self.engine.is_enabled(room_id):
+        room = self.engine._get_config().rooms.get(room_id)
+        if room is None or room.automation_room or not self.engine.is_enabled(room_id):
             return {}
         settings = self.engine._get_mode().room_settings(room_id)
-        return {(room_id, rule.id): rule for rule in settings.device_lights if rule.usable}
+        return {
+            (room_id, rule.id): rule
+            for entry in settings.device_lights
+            if (rule := room.device_rule(entry, settings)) is not None and rule.usable
+        }
 
     def tracked(self) -> set[str]:
         """Everything that tells whether a device is running."""
@@ -539,7 +544,9 @@ class DeviceLightControl:
         `state`: what `entity_id` has just reported, it may already show something else.
         """
         rules = self.rules()
-        self._watched = {lamp for rule in rules.values() for lamp in self._lamps(rule)}
+        self._watched = {
+            lamp for (rid, _), rule in rules.items() for lamp in self._lamps(rid, rule)
+        }
         if not (rules or self.runs or self.holds or self.blocked):
             return
         event = {} if entity_id is None else {entity_id: state}
@@ -593,16 +600,20 @@ class DeviceLightControl:
         return []
 
     # ------------------------------------------------------------------- lamps
-    def _lamps(self, rule: DeviceLight) -> list[str]:
+    def _lamps(self, room_id: str, rule: DeviceLight) -> list[str]:
+        # A group can also contain a relay reserved for power. It must never
+        # become an appliance lamp, including during a ten-second preview.
+        room = self.engine._get_config().rooms.get(room_id)
         targets = (self.engine._light_entity(target) for target in rule.lights)
-        return single_lamps(self.hass, [eid for eid in targets if eid])
+        lamps = single_lamps(self.hass, [eid for eid in targets if eid])
+        return [eid for eid in lamps if not room or eid not in room.power_switches]
 
     def _claims(self) -> dict[str, DeviceRun]:
         """Which device decides about a lamp: the one that began last."""
         claims: dict[str, DeviceRun] = {}
         booting = self.engine._now() - self.started_at < BOOT_SECONDS
         for run in sorted(self.runs.values(), key=lambda run: run.since):
-            lamps = self._lamps(run.rule)
+            lamps = self._lamps(run.key[0], run.rule)
             if booting and len(lamps) < len(run.rule.lights):
                 # A lamp or its group is not there yet.
                 lamps += [lamp for lamp, hold in self.holds.items() if hold.run == run.key]
@@ -762,7 +773,7 @@ class DeviceLightControl:
     async def _finish(self, run: DeviceRun, why: str, lamps: dict[str, Hold]) -> None:
         with self._action(run.key, trigger=run.trigger, keep=True):
             text = f"{run.name}: {why}"
-            others = [lamp for lamp in self._lamps(run.rule) if lamp in self.holds]
+            others = [lamp for lamp in self._lamps(run.key[0], run.rule) if lamp in self.holds]
             if lamps:
                 text += f" → {_back_text(lamps)}"
             elif others and (names := self.names(others)):
@@ -887,7 +898,9 @@ class DeviceLightControl:
     async def _let_go(self, lamp: str, why: str) -> None:
         """Leave this lamp alone until its devices have been off."""
         hold = self.holds[lamp]
-        runs = [run for run in self.runs.values() if lamp in self._lamps(run.rule)]
+        runs = [
+            run for run in self.runs.values() if lamp in self._lamps(run.key[0], run.rule)
+        ]
         name = self.names([lamp])
         for run in runs:
             run.let_go.add(lamp)
@@ -1004,7 +1017,7 @@ class DeviceLightControl:
         now = self.engine._now()
         run = DeviceRun((room.id, f"test:{rule.id}"), rule, now, until=now + TEST_SECONDS)
         run.test = True
-        if not (lamps := self._lamps(rule)):
+        if not (lamps := self._lamps(room.id, rule)):
             return 0
         self.runs[run.key] = run
         await self._apply([run], [])

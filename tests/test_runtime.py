@@ -115,6 +115,79 @@ class RuntimeCase(unittest.IsolatedAsyncioTestCase):
 
 
 class RuntimeTests(RuntimeCase):
+    async def test_one_room_save_merges_targets_without_overwriting_other_rules(self) -> None:
+        mode = self._add_mode("abend", {
+            "motion_targets": {MOTION: [LIGHT]},
+            "motion_scene": "scene.nacht",
+            "switch_targets": {"event.kueche": "all"},
+        })
+        sensor = {"kind": "contact", "entity_id": "binary_sensor.tuer"}
+        device = {"id": "kuehl", "name": "Kühlschrank", "triggers": [sensor]}
+        new_room = {
+            **self.room.to_dict(),
+            "light_devices": [device], "device_targets": {"kuehl": ["light.spot"]},
+            "switches": ["event.kueche"],
+        }
+        edits = {
+            "abend": {
+                "base": {"motion_targets": {MOTION: [LIGHT]}},
+                "targets": {"motion_targets": {MOTION: []}, "device_targets": {"kuehl": []}},
+            }
+        }
+        saved = await self.rt.save_room(new_room, mode_targets=edits)
+        settings = mode.rooms[saved.id]
+        self.assertEqual(settings.motion_scene, "scene.nacht")
+        self.assertEqual(settings.switch_targets, {"event.kueche": "all"})
+        self.assertEqual(settings.motion_targets, {MOTION: []})
+        self.assertEqual(settings.device_targets, {"kuehl": []})
+        self.assertFalse(settings.device_lights)
+        self.assertEqual(saved.device_targets, {"kuehl": ["light.spot"]})
+        self.assertEqual(saved.light_devices[0].to_dict(), device)
+
+        # An older room editor has no appliance fields.
+        old_client = {**saved.to_dict(), "name": "Wohnküche"}
+        del old_client["light_devices"], old_client["device_targets"]
+        updated = await self.rt.save_room(old_client)
+        self.assertEqual(updated.light_devices, saved.light_devices)
+        self.assertEqual(updated.device_targets, saved.device_targets)
+
+    async def test_conflict_does_not_save_half_the_room(self) -> None:
+        mode = self._add_mode("abend", {"motion_targets": {MOTION: [LIGHT]}})
+        change = {"base": {}, "targets": {"motion_targets": {MOTION: []}}}
+        before = self.cfg.to_dict()
+        with self.assertRaises(runtime_mod.ConflictError):
+            await self.rt.save_room(
+                {**self.room.to_dict(), "name": "Anderer Name"},
+                mode_targets={"normal": change, "abend": change},
+            )
+        self.assertEqual(self.cfg.to_dict(), before)
+        await self.rt.save_room(
+            self.room.to_dict(), mode_targets={"abend": change}, overwrite=True
+        )
+        self.assertEqual(mode.rooms[self.room.id].motion_targets, {MOTION: []})
+
+    async def test_no_targets_cannot_turn_into_all_after_removing_the_last_lamp(self) -> None:
+        device = {"id": "herd", "triggers": [{"kind": "power", "entity_id": "sensor.w"}]}
+        room = await self.rt.save_room({
+            **self.room.to_dict(),
+            "lights": [LIGHT, "switch.licht", "light.tisch"],
+            "light_devices": [device],
+            "device_targets": {"herd": [LIGHT, "switch.licht"]},
+        })
+        mode = self._add_mode("besuch", {
+            "device_targets": {"herd": [LIGHT]},
+            "motion_targets": {MOTION: [LIGHT]},
+            "device_lights": [{"id": "herd", "room_device": True}],
+        })
+        updated = await self.rt.save_room({
+            **room.to_dict(), "lights": ["light.tisch"], "power_switches": ["switch.licht"]
+        })
+        rs = mode.rooms[room.id]
+        self.assertEqual(updated.device_targets, {"herd": []})
+        self.assertEqual(rs.device_targets, {"herd": []})
+        self.assertEqual(rs.motion_targets, {MOTION: []})
+        self.assertFalse(updated.device_rule(rs.device_lights[0], rs).usable)
+
     async def test_display_room_is_persistent_and_does_not_move_control(self) -> None:
         yard = await self.rt.save_room({"name": "Hof", "automation_room": True})
         self.hass.states.set(LIGHT, "on")
@@ -313,6 +386,28 @@ class RuntimeTests(RuntimeCase):
         rs = self.rt.rooms.states[self.room.id]
         self.assertTrue(rs.auto_on)
         self.assertIsNotNone(rs.off_at)
+
+    async def test_adding_an_appliance_does_not_restart_the_motion_timer(self) -> None:
+        await self.hass.change(MOTION, "on")
+        await self.hass.change(MOTION, "off")
+        before = self.rt.rooms.states[self.room.id]
+        timer, deadline = before.off_cancel, before.off_at
+        self.assertIsNotNone(timer)
+        door = "binary_sensor.kuhlschrank"
+        device = {"id": "kuehl", "triggers": [{"kind": "contact", "entity_id": door}]}
+        await self.rt.save_room(
+            {
+                **self.room.to_dict(),
+                "light_devices": [device],
+                "device_targets": {"kuehl": [LIGHT]},
+            },
+            mode_targets={"normal": {"base": {}, "targets": {"device_targets": {"kuehl": []}}}},
+        )
+        after = self.rt.rooms.states[self.room.id]
+        self.assertTrue(after.auto_on)
+        self.assertIs(after.off_cancel, timer)
+        self.assertEqual(after.off_at, deadline)
+        self.assertNotIn(door, self.rt.rooms.tracked_entities())
 
     async def test_shortened_off_timer_is_shown_and_logged_once(self) -> None:
         await self.hass.change(MOTION, "on")

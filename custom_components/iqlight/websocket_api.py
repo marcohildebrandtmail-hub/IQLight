@@ -488,6 +488,9 @@ async def ws_undo(
     {
         "type": "iqlight/room/save",
         vol.Required("room"): dict,
+        vol.Optional("mode_targets"): {
+            str: {vol.Required("base"): dict, vol.Required("targets"): dict}
+        },
         **_MERGE,
     }
 )
@@ -500,7 +503,9 @@ async def ws_save_room(
 ) -> None:
     try:
         rt = get_runtime(hass)
-        room = await rt.save_room(msg["room"], **_merge_args(msg))
+        room = await rt.save_room(
+            msg["room"], mode_targets=msg.get("mode_targets"), **_merge_args(msg)
+        )
         connection.send_result(msg["id"], {"room": room.to_dict(), "state": rt.snapshot()})
     except ConflictError as err:
         connection.send_error(msg["id"], "conflict", str(err))

@@ -71,7 +71,7 @@ test("Ausnahme: the header says how many, folded too", () => {
   const rs = { ...emptyRoomSettings(), motion_light_overrides: { "light.regal": look(40), "light.relais": look(100, { mode: "off" }) } };
   assert.match(card(rs, ROOM, new Set()), />2 Ausnahmen</);
   const profile = { id: "n", name: "N", rooms: { kueche: rs } };
-  assert.match(renderRoomRuleSources(profile, ROOM, catalog), /title="Bewegungsmelder: Global, 2 Ausnahmen".*?>Bewegung<\/span>\s*<b class="rule-val rule-glo">Glo\*<\/b>/s);
+  assert.match(renderRoomRuleSources(profile, ROOM, catalog), /title="Bewegungsmelder: Global, 2 Ausnahmen".*?>Bewegung<\/span>\s*<b class="rule-val rule-glo">Global\*<\/b>/s);
   // Not where no sensor switches the lamp, and not while motion does nothing.
   assert.deepEqual(motionExceptions({ ...ROOM, lights: ["light.decke"] }, rs), []);
   profile.room_defaults = { motion_enabled: false, relay_motion_enabled: false };

@@ -6,6 +6,7 @@ import asyncio
 import logging
 import time
 from collections.abc import Callable, Coroutine, Iterable
+from dataclasses import replace
 from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
@@ -68,7 +69,7 @@ from .models import (
 )
 from .motion_history import async_read_motion
 from .room_engine import OFF_SOON_SECONDS, RoomEngine
-from .room_models import DeviceLight, ModeRoomSettings, Room, new_room_id
+from .room_models import DeviceLight, ModeRoomSettings, Room, new_room_id, replace_targets
 from .snapshot import _resolve_area_id, affected_entities, capture_live_items
 from .store import (
     IQLightStore,
@@ -91,6 +92,10 @@ _FIELD_NAMES = {
     "room_defaults": "Globale Vorgaben",
     "base_light": "Grundlicht",
     "device_lights": "Gerätelicht",
+    "light_devices": "Geräte im Raum",
+    "device_targets": "Leuchtenzuordnung der Geräte",
+    "motion_targets": "Leuchtenzuordnung der Bewegungsmelder",
+    "switch_targets": "Leuchtenzuordnung der Taster",
     "lights": "Lichter",
     "switches": "Schalter",
     "motion_sensors": "Bewegungsmelder",
@@ -1348,7 +1353,10 @@ class IQLightRuntime:
             if overwrite:
                 return edited
             raise ConflictError(f"{what} wurde inzwischen gelöscht.")
-        merged, conflicts = merge_edited(base, edited, current, nested=("rooms",))
+        merged, conflicts = merge_edited(
+            base, edited, current,
+            nested=("rooms", "motion_targets", "switch_targets", "device_targets"),
+        )
         if conflicts and not overwrite:
             names = dict.fromkeys(self._field_name(path) for path in conflicts)
             raise ConflictError(
@@ -1415,6 +1423,7 @@ class IQLightRuntime:
 
         raw_profile = {**raw_profile, "updated_at": time.time()}
         profile = LightProfile.from_dict(raw_profile)
+        self.config.bind_devices(profile)
         looks = self.rooms.live.looks()
         self.config.profiles[profile.id] = profile
         changed = self.rooms.live.changed(looks)
@@ -1540,10 +1549,33 @@ class IQLightRuntime:
             raise ValueError(f"Raum nicht gefunden: {room_id}")
         return room
 
+    def _mode_target_changes(
+        self, rid: str, changes: dict[str, Any], overwrite: bool
+    ) -> dict[str, ModeRoomSettings]:
+        """Check all assignments before publishing any part of a room edit."""
+        updated = {}
+        keys = ("motion_targets", "switch_targets", "device_targets")
+        for pid, edit in changes.items():
+            if (mode := self.config.profiles.get(pid)) is None:
+                raise ValueError(f"Modus nicht gefunden: {pid}")
+            settings = mode.rooms.get(rid) or ModeRoomSettings.from_dict({}, mode.room_defaults)
+            current = settings.to_dict()
+            merged = self._merge_saved(
+                f"Leuchtenzuordnung für „{mode.name}“",
+                {key: edit["targets"].get(key, {}) for key in keys},
+                {key: edit["base"].get(key, {}) for key in keys},
+                {key: current[key] for key in keys},
+                overwrite,
+            )
+            parsed = ModeRoomSettings.from_dict(merged)
+            updated[pid] = replace(settings, **{key: getattr(parsed, key) for key in keys})
+        return updated
+
     async def save_room(
         self,
         raw_room: dict[str, Any],
         *,
+        mode_targets: dict[str, Any] | None = None,
         base: dict[str, Any] | None = None,
         overwrite: bool = False,
     ) -> Room:
@@ -1571,6 +1603,8 @@ class IQLightRuntime:
             raw_room = {
                 "motion_targets": previous.motion_targets,
                 "switch_targets": previous.switch_targets,
+                "light_devices": [d.to_dict() for d in previous.light_devices],
+                "device_targets": previous.device_targets,
                 "power_rules": {e: r.to_dict() for e, r in previous.power_rules.items()},
                 "automations": previous.automations,
                 "automation_room": previous.automation_room,
@@ -1579,15 +1613,34 @@ class IQLightRuntime:
                 "sort_order": previous.sort_order,
             }
         room = Room.from_dict({**raw_room, "id": rid})
+        updates = self._mode_target_changes(room.id, mode_targets or {}, overwrite)
+        # A device may intentionally address an individual Hue spot or an external lamp.
+        # Only drop lamps explicitly removed from this room or made power switches.
+        removed = set(room.power_switches)
+        if previous:
+            removed.update(set(previous.lights) - set(room.lights))
+        if removed:
+            replace_targets(room, removed)
+        active = self.active_profile.rooms.get(room.id)
+        before = previous.with_mode_targets(active) if previous else None
+        after = room.with_mode_targets(updates.get(self.active_profile_id, active))
         motion_owned = self.rooms.motion_owned(rid)
-        if previous and any(
-            getattr(previous, key) != getattr(room, key)
+        if before and any(
+            getattr(before, key) != getattr(after, key)
             for key in ("lights", "switches", "motion_sensors", "motion_targets", "switch_targets")
         ):
             self.rooms.reset_room(rid)
         if previous and previous.power_rules != room.power_rules:
             self.rooms.restart_power(previous)
         self.config.rooms[room.id] = room
+        for profile in self.config.profiles.values():
+            if profile.id in updates:
+                profile.rooms[room.id] = updates[profile.id]
+                profile.updated_at = time.time()
+            if settings := profile.rooms.get(room.id):
+                room.bind_devices(settings)
+                if removed:
+                    replace_targets(settings, removed)
         if self.rooms.is_enabled(room.id):
             if motion_owned and not self.rooms.motion_owned(room.id):
                 # The running off timer was reset with the old light list: start it anew.

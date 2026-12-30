@@ -267,6 +267,111 @@ class Kitchen:
 
 
 class ModelTests(unittest.TestCase):
+    def test_device_migration_keeps_mode_assignments_and_behavior(self) -> None:
+        def mode(pid, *rules):
+            return {
+                "id": pid, "name": pid,
+                "rooms": {"kueche": {"device_lights": list(rules)}},
+            }
+
+        cfg = models.Configuration.from_dict({
+            "rooms": {"kueche": {"name": "Küche", "lights": [GROUP]}},
+            "profiles": {
+                "normal": mode("normal", OVEN_RULE, STOVE_RULE),
+                "besuch": mode("besuch", {**OVEN_RULE, "lights": [SINK], "brightness_pct": 45}),
+                "abend": mode("abend", {**OVEN_RULE, "lights": [], "enabled": False}),
+                "urlaub": mode("urlaub"),
+            },
+        })
+        room = cfg.rooms["kueche"]
+        self.assertEqual(len(room.light_devices), 2)
+        self.assertEqual(room.device_targets, {"backofen": [OVEN], "herd": [STOVE]})
+        self.assertFalse(room.has_targets)
+        for pid, lamps, brightness, enabled in (
+            ("normal", [OVEN], 100, True),
+            ("besuch", [SINK], 45, True),
+            ("abend", [], 100, False),
+        ):
+            settings = cfg.profiles[pid].rooms["kueche"]
+            rule = settings.device_lights[0]
+            self.assertTrue(rule.room_device)
+            self.assertNotIn("lights", rule.to_dict())
+            actual = room.device_rule(rule, settings)
+            self.assertEqual(actual.lights, lamps)
+            self.assertEqual(actual.brightness_pct, brightness)
+            self.assertEqual(actual.enabled, enabled)
+        self.assertFalse(cfg.profiles["urlaub"].rooms["kueche"].device_lights)
+        again = models.Configuration.from_dict(cfg.to_dict())
+        self.assertEqual(again.to_dict(), cfg.to_dict())
+
+    def test_legacy_same_id_with_different_inputs_is_not_conflated(self) -> None:
+        room = room_models.Room.from_dict({"name": "Küche", "lights": [GROUP]})
+        old = room_models.ModeRoomSettings.from_dict({"device_lights": [OVEN_RULE]})
+        room.bind_devices(old)
+        other = room_models.ModeRoomSettings.from_dict({"device_lights": [
+            {**STOVE_RULE, "id": "backofen"}, {**COFFEE_RULE, "id": "backofen_2"}
+        ]})
+        room.bind_devices(other)
+        self.assertEqual(len({d.id for d in room.light_devices}), 3)
+        stove, coffee = [room.device_rule(rule, other) for rule in other.device_lights]
+        self.assertEqual((stove.triggers[0].entity_id, stove.lights), (POWER, [STOVE]))
+        self.assertEqual((coffee.triggers[0].entity_id, coffee.lights), (COFFEE, [OVEN]))
+        self.assertEqual(room.device_rule(old.device_lights[0], old).lights, [OVEN])
+
+    def test_sensor_changes_do_not_move_thresholds_or_leave_stale_inputs(self) -> None:
+        room = room_models.Room.from_dict({"name": "Küche", "lights": [GROUP]})
+        rule = {**STOVE_RULE, "triggers": [
+            {"kind": "power", "entity_id": POWER, "on_watt": 400, "off_watt": 80},
+            *COFFEE_RULE["triggers"],
+        ]}
+        rs = room_models.ModeRoomSettings.from_dict({"device_lights": [rule]})
+        room.bind_devices(rs)
+        room.light_devices[0].name = "Kochfeld"
+        room.light_devices[0].triggers.reverse()
+        room.light_devices[0].triggers.append(("power", "sensor.neu"))
+        room.bind_devices(rs)
+        fresh = room.device_rule(rs.device_lights[0], rs)
+        self.assertEqual(fresh.name, "Kochfeld")
+        status, power, added = fresh.triggers
+        self.assertEqual(status.state, "Bereit, Mahlt")
+        self.assertEqual((power.on_watt, power.off_watt), (400, 80))
+        self.assertEqual((added.on_watt, added.off_watt), (15, 10))
+        room.light_devices[0].triggers = [("contact", DOOR)]
+        room.bind_devices(rs)
+        self.assertEqual([t.entity_id for t in rs.device_lights[0].triggers], [DOOR])
+        room.light_devices.clear()
+        room.bind_devices(rs)
+        self.assertFalse(rs.device_lights)
+
+    def test_device_targets_are_explicit_and_never_switch_presets_or_power(self) -> None:
+        room = room_models.Room.from_dict({
+            "name": "Küche", "lights": [GROUP, "switch.spot", "wled_device.abc", "select.e"],
+            "power_switches": ["switch.strom"],
+            "light_devices": [OVEN_RULE],
+            "device_targets": {"nonexistent": [OVEN]},
+        })
+        rs = room_models.ModeRoomSettings.from_dict({
+            "device_lights": [{"id": "backofen", "room_device": True, "lights": [OVEN]}]
+        })
+        room.bind_devices(rs)
+
+        def resolved():
+            return room.device_rule(rs.device_lights[0], rs).lights
+
+        self.assertEqual(room.device_targets, {})
+        self.assertEqual(resolved(), [])
+        room.device_targets["backofen"] = [OVEN, "switch.strom", "select.e"]
+        self.assertEqual(resolved(), [OVEN])
+        rs.device_targets["backofen"] = "all"
+        self.assertEqual(resolved(), [GROUP, "switch.spot", "wled_device.abc"])
+        rs.device_targets["backofen"] = []
+        self.assertEqual(resolved(), [])
+        rs.device_targets.clear()
+        room.replace_lights({OVEN}, "light.neu")
+        self.assertEqual(resolved(), ["light.neu"])
+        room.replace_lights({"light.neu"})
+        self.assertEqual(resolved(), [])
+
     def test_settings_survive_saving(self) -> None:
         raw = {
             **STOVE_RULE,
@@ -357,6 +462,63 @@ class ModelTests(unittest.TestCase):
 
 
 class TriggerTests(unittest.IsolatedAsyncioTestCase):
+    async def test_device_targets_follow_the_mode_and_leave_room_controls_alone(self) -> None:
+        home = Kitchen(OVEN_RULE)
+        home.cfg.bind_devices(home.cfg.profiles["normal"])
+        targets = {"backofen": [SINK]}
+        home.set_rules(
+            {"id": "backofen", "room_device": True},
+            mode="besuch_abends",
+            device_targets=targets,
+        )
+        await home.report(DOOR, "on")
+        self.assertEqual(home.all(), [None, BRIGHT, None])
+        home.mode_id = "besuch_abends"
+        await home.tick()
+        self.assertEqual(home.all(), [None, None, BRIGHT])
+        self.assertEqual(home.room.lights, [GROUP])
+        self.assertFalse(home.room.has_targets)
+        settings = home.cfg.profiles[home.mode_id].rooms["kueche"]
+        settings.device_targets["backofen"] = "all"
+        await home.tick()
+        self.assertEqual(home.all(), [BRIGHT] * 3)
+        settings.device_targets["backofen"] = []
+        await home.tick()
+        self.assertEqual(home.all(), [None] * 3)
+        self.assertNotIn(DOOR, home.engine.tracked_entities())
+        self.assertIn(MOTION, home.engine.tracked_entities())
+        self.assertIn(SWITCH, home.engine.tracked_entities())
+
+    async def test_empty_status_never_adds_an_implicit_on_condition(self) -> None:
+        home = Kitchen()
+        home.room.light_devices = [
+            room_models.RoomDevice("kaffee", "Kaffeemaschine", [("state", COFFEE)])
+        ]
+        home.room.device_targets = {"kaffee": [OVEN]}
+        home.set_rules({"id": "kaffee", "room_device": True})
+        mode = home.cfg.profiles["normal"]
+        home.cfg.bind_devices(mode)
+        rule = mode.rooms["kueche"].device_lights[0]
+        self.assertEqual(rule.triggers[0].state, "")
+        self.assertEqual(room_models.DeviceLight.from_dict(rule.to_dict()), rule)
+        await home.report(COFFEE, "on")
+        self.assertFalse(home.on)
+        rule.triggers[0].state = "Bereit, Mahlt"
+        await home.tick()
+        self.assertFalse(home.on)
+        await home.report(COFFEE, "Mahlt")
+        self.assertEqual(home.all(), [None, BRIGHT, None])
+
+    async def test_nested_group_cannot_claim_a_power_switch_as_an_appliance_lamp(self) -> None:
+        home = Kitchen()
+        home.room.power_switches = ["switch.strom"]
+        home.hass.states.set("switch.strom", "on")
+        home.hass.states.set("light.links", "off", entity_id=["switch.strom", OVEN])
+        home.hass.states.set("light.alle", "off", entity_id=[OVEN, "light.links"])
+        rule = room_models.DeviceLight.from_dict({**OVEN_RULE, "lights": ["light.alle"]})
+        self.assertEqual(await home.devices.async_test(home.room, rule), 1)
+        self.assertEqual(list(home.devices.holds), [OVEN])
+
     async def test_nothing_happens_without_a_rule(self) -> None:
         home = Kitchen()
         for eid, state in ((DOOR, "on"), (POWER, "1700"), (COFFEE, "Bereit")):

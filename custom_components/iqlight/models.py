@@ -767,6 +767,11 @@ class Configuration:
     def ordered_rooms(self) -> list[Room]:
         return sorted(self.rooms.values(), key=lambda r: (r.sort_order, r.name.lower(), r.id))
 
+    def bind_devices(self, profile: LightProfile) -> None:
+        for rid, settings in profile.rooms.items():
+            if room := self.rooms.get(rid):
+                room.bind_devices(settings)
+
     def ordered_combined_lights(self) -> list[CombinedLight]:
         return sorted(self.combined_lights.values(), key=lambda cl: (cl.name.lower(), cl.id))
 
@@ -861,6 +866,10 @@ class Configuration:
         cfg.display_rooms = cfg.valid_display_rooms(raw.get("display_rooms"))
         cfg.ensure_builtins()
         cfg.ensure_seeded()
+        # A legacy device in several modes takes its base lamps from Natürliches Licht
+        # if present, independently of the user's mode order.
+        for profile in sorted(cfg.ordered_profiles(), key=lambda p: p.id != NORMAL_PROFILE_ID):
+            cfg.bind_devices(profile)
         return cfg
 
 

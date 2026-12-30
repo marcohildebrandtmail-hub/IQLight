@@ -6,17 +6,21 @@ Lokale Home-Assistant-Integration für **Licht nach Bewegung, Tageszeit und Modu
 
 [Installation](#installation) · [Einrichtung](#einrichtung) · [Aktionen](#aktionen-für-automatisierungen) · [Entitäten](#home-assistant-entitäten) · [Hilfe bei Problemen](#hilfe-bei-problemen) · [Grenzen](#bekannte-grenzen) · [Entfernen](#iqlight-entfernen)
 
-## Gerätelicht: hell, solange ein Gerät läuft (v0.54.0)
+## Gerätelicht für Kühlschrank, Backofen, Kaffeemaschine und Herd
 
-Leuchten über Herd, Backofen oder Kaffeemaschine können jetzt **hell werden, solange das Gerät läuft oder seine Tür offen ist**. Der neue Kasten **Gerätelicht** steht je Raum und Modus unter **Räume → Modus-Regeln**, direkt unter „Grundlicht“. Nach dem Update ist er leer, und ohne angelegtes Gerät passiert nichts.
+Du legst ein Gerät einmal im Raum an. Pro Modus entscheidest du, wann es Licht braucht und wie hell es wird. Neue Geräte bleiben zunächst in allen Modi inaktiv.
 
-**Gerät anlegen** und einstellen:
+1. Öffne **Räume → ⋯ → Bearbeiten → Gerätelicht → Gerät anlegen**. Gib dem Gerät einen Namen und füge einen Türkontakt, einen Gerätestatus oder einen Leistungssensor hinzu. Ein Kühlschrankkontakt braucht keinen zusätzlichen Eintrag unter „Fenster / Türen“.
+2. Tippe auf **Leuchten zuweisen**. Für den Kühlschrank kannst du zum Beispiel den einzelnen Spot über der Tür aus der Hue-Gruppe der Küche wählen. Backofen und Kaffeemaschine dürfen sich einen Spot teilen. Wähle **Raum speichern**.
+3. Öffne **Modus-Regeln → Gerätelicht** unter „Grundlicht“. Klappe das Gerät auf, wähle **Aktiv in diesem Modus** und lege die Reaktion fest. Bestätige mit **Für Modus speichern**.
+
+Die **Grundeinstellung** der Zuordnung gilt für alle Modi. Im Raum kannst du für einen einzelnen Modus andere Leuchten wählen. **Wie im Raum** übernimmt die Grundeinstellung wieder. **Keine Leuchte** schaltet nichts. Nur **Alle im Raum** bezieht auch später hinzugefügte Raumleuchten ein. Die Modus-Regeln zeigen die wirksame Zuordnung an.
+
+Bereits in IQLight angelegte Geräte und abweichende Zuordnungen bleiben erhalten. Bei unterschiedlichen Leuchten dient die Auswahl aus „Natürliches Licht“ als Grundeinstellung, sofern es dort eine gibt. Das Löschen eines Geräts im Raum entfernt auch seine Regeln in allen Modi.
 
 | Einstellung | Bedeutung |
 | --- | --- |
-| Bezeichnung | So heißt das Gerät im Protokoll und in der Übersicht, zum Beispiel „Backofen“. |
-| Auslöser | **Tür oder Kontakt** (an, solange offen), **Gerätestatus** (an bei einem oder mehreren Zuständen) oder **Stromverbrauch**. Beim Strom gibt es zwei Grenzen, zum Beispiel an ab 15 W und aus unter 10 W, damit das Licht nicht flackert. Mehrere Auslöser sind möglich, einer reicht. |
-| Leuchten | Eine oder mehrere, auch **einzelne Spots aus einer Hue-Gruppe**. |
+| Auslöser | Bei einer Tür geht das Licht beim Öffnen an. Beim Gerätestatus wählst du einen oder mehrere Zustände. Beim Stromverbrauch gibt es zwei Grenzen, zum Beispiel an ab 15 W und aus unter 10 W. Bei mehreren Sensoren reicht eine erfüllte Bedingung. |
 | Licht | Helligkeit und Weißton, am Anfang 100 % und 6500 K. |
 | Nachlaufzeit | So lange bleibt es nach dem Gerät hell, am Anfang 2 Sekunden. Macht ein Gerät Pausen, zum Beispiel ein Kochfeld, passen 60 Sekunden besser. |
 | Maximale Laufzeit | Danach geht das Gerätelicht aus, auch wenn das Gerät weiterläuft. Leer heißt ohne Grenze. |
@@ -27,11 +31,11 @@ Leuchten über Herd, Backofen oder Kaffeemaschine können jetzt **hell werden, s
 - **Alles aus:** Schaltest du oben im Banner **Alle Leuchten** aus, geht auch das Gerätelicht aus. Es kommt erst wieder, nachdem das Gerät einmal aus war. Dasselbe gilt, wenn du in einer App genau diese eine Leuchte ausschaltest.
 - **Mehrere Geräte** dürfen dieselbe Leuchte haben. Das zuletzt gestartete bestimmt das Licht, zurückgeschaltet wird erst, wenn das letzte fertig ist.
 - **Neustart:** Nach einem Neustart von Home Assistant erkennt IQLight laufende Geräte wieder. Der Spot über dem Herd fällt nicht mehr auf das Grundlicht zurück.
-- **An | Aus** in der Kopfzeile sperrt das Gerätelicht in einem Modus, ohne dass deine Geräte verloren gehen. Mit **In andere Modi kopieren → Nur das Gerätelicht** übernimmst du sie in andere Modi, ohne dort sonst etwas zu ändern.
+- Mit **Aus** in der Kopfzeile sperrst du das Gerätelicht für diesen Modus. Die Geräte bleiben gespeichert. **In andere Modi kopieren → Nur das Gerätelicht** kopiert das Verhalten und lässt die Leuchtenzuordnungen der Zielmodi bestehen.
 - **Licht 10 Sekunden testen** zeigt das Ergebnis sofort, auch vor dem Speichern.
 - **Übersicht** und Raumkarte zeigen, welches Gerät gerade Licht hat, im **Protokoll** steht als Auslöser „Gerätelicht“.
 
-Schaltet schon eine Automatisierung in Home Assistant dieselbe Leuchte für dasselbe Gerät, schalte sie aus, bevor du das Gerät hier anlegst. Sonst arbeiten beide gegeneinander.
+IQLight übernimmt keine vorhandenen Home-Assistant-Automatisierungen für das Gerät. Falls eine Automatisierung bereits dieselbe Leuchte für dasselbe Gerät schaltet, deaktiviere sie vor dem Aktivieren der entsprechenden Regel, damit beide Steuerungen einander nicht stören.
 
 ## Ausnahme für eine Leuchte beim Grundlicht (v0.53.0)
 
@@ -397,9 +401,9 @@ IQLight führt Helligkeit und Farbtemperatur selbst über den Tag, für jede Lam
 
 Am schnellsten geht es, das Raumsymbol auf der Karte anzufassen und an die neue Stelle zu ziehen. Alternativ unter **Räume → Räume sortieren** einen Raum auswählen und anschließend auf die gewünschte Einfügeposition tippen. Mit **Reihenfolge speichern** gilt die Reihenfolge dauerhaft. Über **Abbrechen** bleiben die bisherigen Positionen erhalten.
 
-## Leuchten pro Bewegungsmelder und Taste zuweisen (v0.14.0)
+## Leuchten pro Bewegungsmelder, Taste und Gerät zuweisen
 
-Öffne **Räume → ⋯ → Bearbeiten → Leuchten zuweisen**. Sobald der Raum mindestens eine schaltbare Leuchte und einen Melder oder Taster enthält, erscheint für jeden Auslöser eine eigene Zeile. Wähle eine oder mehrere Leuchten und klicke auf **Raum speichern**. Die Auswahl gilt in allen Modi. Unter **Modus-Regeln** siehst du die Zuordnung und legst weiterhin die jeweilige Aktion fest.
+Öffne **Räume → ⋯ → Bearbeiten → Leuchten zuweisen**. Jeder Auslöser hat eine eigene Zeile. Wähle die **Grundeinstellung** oder einen bestimmten Modus, markiere die gewünschten Leuchten und tippe auf **Raum speichern**. IQLight speichert alle Zuordnungen gemeinsam. Unter **Modus-Regeln** siehst du die wirksame Auswahl und legst die jeweilige Aktion fest.
 
 Beispiel für einen Hauswirtschaftsraum mit drei Leuchten:
 
@@ -411,7 +415,7 @@ Beispiel für einen Hauswirtschaftsraum mit drei Leuchten:
 
 Der Nachlauf der Deckenleuchte lässt die Nischen an. Ein Tastendruck pausiert die Bewegungsautomatik nur für die gemeinsam gesteuerten Leuchten. Steuern zwei Melder dieselbe Leuchte, beginnt ihr Nachlauf erst, wenn beide keine Bewegung mehr melden.
 
-- **Alle im Raum** ist die Voreinstellung und umfasst auch später hinzugefügte Leuchten. Ein Klick auf eine einzelne Leuchte startet die eigene Auswahl. Erneutes Anklicken entfernt die Leuchte. Bei **Keine Leuchte** schaltet dieser Auslöser nichts.
+- Für Melder und Taster ist **Alle im Raum** die Voreinstellung. Für neue Geräte ist **Keine Leuchte** voreingestellt. Ein Klick auf eine einzelne Leuchte startet die eigene Auswahl. Erneutes Anklicken entfernt die Leuchte. Bei **Keine Leuchte** schaltet dieser Auslöser nichts.
 - Zur Auswahl stehen Lichtentitäten und als Licht verwendete Schalter. Eine Home-Assistant-Lichtgruppe schaltet alle ihre Mitglieder. Für einzelne Lampen füge diese separat hinzu. Vorschalt-Schalter, Fensterregeln und der Modusstart bleiben raumweit.
 - Home-Assistant-Szenen lassen sich nur vollständig aufrufen. Bei begrenzter Auswahl führt IQLight eine Szene nur aus, wenn ihre gemeldeten Mitglieder auf die betroffenen Leuchten beschränkt sind. Andernfalls schaltet es bei Bewegung oder Tastendruck direkt ein und bei der Aus-Aktion „Szene“ direkt aus. Beim Wiederherstellen werden nur passende Modus-Einträge übernommen und unpassende Szenen übersprungen.
 

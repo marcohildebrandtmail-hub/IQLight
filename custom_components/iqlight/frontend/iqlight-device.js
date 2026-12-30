@@ -1,5 +1,5 @@
-/* IQLight 0.55.0 · Gerätelicht: lamps that are bright while a device is running or open */
-import { clone, escapeHtml } from "./iqlight-utils.js?v=0.55.0";
+/* IQLight 0.56.0 · Gerätelicht: lamps that are bright while a device is running or open */
+import { clone, escapeHtml } from "./iqlight-utils.js?v=0.56.0";
 import {
   automationOptionsHtml,
   findEntry,
@@ -12,8 +12,9 @@ import {
   renderFoldCard,
   renderKelvinSlider,
   setSubPanelOpen,
+  targetChoice,
   targetLights,
-} from "./iqlight-rooms.js?v=0.55.0";
+} from "./iqlight-rooms.js?v=0.56.0";
 
 /** Not a flag like those of the other cards: there is no global Gerätelicht. */
 export const DEVICE_LIGHTS = "device_lights";
@@ -53,21 +54,43 @@ const STATES = {
   outside: ["badge-info", "gerade nicht in der Uhrzeit"],
 };
 
-/** The room's devices with every field filled in; a copy, safe to edit. */
-export function deviceLights(rs) {
-  return clone(rs?.device_lights || []).map((rule) => ({ ...EMPTY_DEVICE_LIGHT, ...rule }));
+/** A device without a selection is idle. Only an explicit "all" follows new room lamps. */
+function assignedLamps(room, id, rs) {
+  const selected = rs?.device_targets?.[id] ?? room.device_targets?.[id] ?? [];
+  if (selected === "all") return targetLights(room);
+  return selected.filter((eid) => /^(light|switch|wled_device)\./.test(eid) && !room.power_switches?.includes(eid));
+}
+
+/** Combine the room's inputs with this mode's conditions by identity, never by position. */
+export function deviceLights(rs, room) {
+  const rules = rs?.device_lights || [];
+  if (!room?.light_devices) return clone(rules).map((rule) => ({ ...EMPTY_DEVICE_LIGHT, ...rule }));
+  return room.light_devices.map(({ id, name, triggers }) => {
+    const saved = rules.find((r) => r.id === id);
+    return {
+      ...EMPTY_DEVICE_LIGHT, enabled: false, ...saved, id, name,
+      lights: assignedLamps(room, id, rs),
+      triggers: triggers.map(({ kind, entity_id }) => ({
+        state: kind === "state" && !/^(binary_sensor|switch|input_boolean|light)\./.test(entity_id) ? "" : "on",
+        on_watt: 15, off_watt: 10,
+        ...saved?.triggers?.find((t) => t.kind === kind && t.entity_id === entity_id),
+        kind, entity_id,
+      })),
+    };
+  });
 }
 
 /** What is still missing before this device can switch anything; "" if nothing is. */
 export function missingIn(rule) {
   if (!rule.triggers.length) return rule.lights.length ? "Auslöser fehlt" : "Auslöser und Leuchte fehlen";
-  return rule.lights.length ? "" : "Leuchte fehlt";
+  if (!rule.lights.length) return "Leuchte fehlt";
+  return rule.triggers.every((t) => t.kind === "state" && !splitStates(t.state).length) ? "Zustand fehlt" : "";
 }
 
 /** The devices that count in this room and mode. */
-export function activeDevices(rs) {
+export function activeDevices(rs, room) {
   if (isSwitchedOff(rs, DEVICE_LIGHTS)) return [];
-  return deviceLights(rs).filter((rule) => rule.enabled && !missingIn(rule));
+  return deviceLights(rs, room).filter((rule) => rule.enabled && !missingIn(rule));
 }
 
 const deviceName = (rule) => rule.name || "Gerät";
@@ -122,6 +145,7 @@ function triggerText(trigger, cat, hass) {
   const name = triggerEntry(cat, trigger)?.name || trigger.entity_id;
   if (trigger.kind === "power") return `${name} ab ${watt(trigger.on_watt)}`;
   if (trigger.kind !== "state") return `${name} offen`;
+  if (!trigger.state) return `${name} (kein Zustand gewählt)`;
   return `${name}: ${splitStates(trigger.state).map((s) => stateLabel(hass, trigger.entity_id, s)).join(", ")}`;
 }
 
@@ -146,17 +170,24 @@ export function toggleState(text, state) {
   return (all.some(same) ? all.filter((s) => !same(s)) : [...all, state]).join(", ");
 }
 
-/** The room's lamps and what its groups consist of, then lamps chosen from elsewhere. */
+/** Follow nested groups just like single_lamps on the server. Guard against cycles. */
+function lampTree(cat, roots, excluded = []) {
+  const groups = new Map((cat?.lights || []).filter((l) => l.members?.length).map((l) => [l.entity_id, l.members]));
+  const lamps = new Map();
+  const add = (id) => {
+    if (lamps.has(id) || excluded.includes(id) || !/^(light|switch|wled_device)\./.test(id)) return;
+    const members = groups.get(id) || [];
+    lamps.set(id, members.length > 0);
+    members.forEach(add);
+  };
+  roots.forEach(add);
+  return lamps;
+}
+
+/** The room's lamps and individual members, then lamps chosen from elsewhere. */
 export function lampChoices(room, cat, chosen = []) {
-  const out = new Map();
-  const add = (id, group = false) => out.has(id) || out.set(id, { id, group, name: nameOf(cat, id) });
-  for (const id of targetLights(room)) {
-    const members = (cat?.lights || []).find((l) => l.entity_id === id)?.members || [];
-    add(id, members.length > 1);
-    members.forEach((member) => add(member));
-  }
-  chosen.forEach((id) => add(id));
-  return [...out.values()];
+  const lamps = lampTree(cat, [...targetLights(room), ...chosen], room.power_switches);
+  return [...lamps].map(([id, group]) => ({ id, group, name: nameOf(cat, id) }));
 }
 
 const pickerOptions = {
@@ -165,8 +196,8 @@ const pickerOptions = {
     return automationOptionsHtml(triggerEntities(cat, kind).filter((e) => !used.has(e.entity_id)), query, "Auswählen");
   },
   lamp: (rule, cat, query, _kind, room) => {
-    const shown = new Set(lampChoices(room, cat, rule.lights).map((lamp) => lamp.id));
-    return automationOptionsHtml((cat?.lights || []).filter((l) => !shown.has(l.entity_id)), query, "Leuchte auswählen");
+    const shown = new Set([...lampChoices(room, cat, rule.lights).map((lamp) => lamp.id), ...(room.power_switches || [])]);
+    return automationOptionsHtml((cat?.lights || []).filter((l) => /^(light|switch|wled_device)\./.test(l.entity_id) && !shown.has(l.entity_id)), query, "Leuchte auswählen");
   },
 };
 
@@ -181,7 +212,7 @@ function picker(ref, part, label, optionsHtml, query) {
     </div>`;
 }
 
-function renderTrigger(ref, trigger, index, cat, hass) {
+function renderTrigger(ref, trigger, index, cat, hass, assigning = false) {
   const known = triggerEntry(cat, trigger);
   const name = known?.name || trigger.entity_id;
   const now = hass?.states?.[trigger.entity_id]?.state ?? known?.state;
@@ -190,7 +221,7 @@ function renderTrigger(ref, trigger, index, cat, hass) {
   let fields = "";
   if (trigger.kind === "contact") {
     current = { on: "offen", off: "geschlossen" }[now] || now;
-    fields = `<div class="item-meta">Licht an, solange offen ist.</div>`;
+    fields = `<div class="item-meta">Das Licht geht beim Öffnen an. Beim Schließen beginnt der Nachlauf.</div>`;
   } else if (trigger.kind === "power") {
     current = now == null ? "" : `${now} ${known?.unit || "W"}`;
     fields = `<div class="form-grid compact">
@@ -219,14 +250,14 @@ function renderTrigger(ref, trigger, index, cat, hass) {
         : ""
     }
       <label class="field" style="margin-top:8px;">Licht an bei Zustand
-        <input type="text" value="${escapeHtml(trigger.state)}" ${attr}|state" title="Mehrere mit Komma, z. B. ready, run" />
+        <input type="text" value="${escapeHtml(trigger.state)}" ${attr}|state" placeholder="Zustand wählen oder eingeben" title="Mehrere mit Komma, z. B. ready, run" />
       </label>`;
   }
   return `<div class="room-box dl-trigger">
       <div class="exception-head"><span><b>${escapeHtml(name)}</b><span class="item-meta" title="${escapeHtml(trigger.entity_id)}">${KINDS.find(([k]) => k === trigger.kind)?.[1] || ""}${current ? ` · gerade: ${escapeHtml(current)}` : ""}</span></span>
-        <button type="button" class="device-remove" aria-label="Auslöser ${escapeHtml(name)} entfernen" data-dv-rm="${ref}|${index}"><ha-icon icon="mdi:close"></ha-icon></button>
+        ${assigning ? `<button type="button" class="device-remove" aria-label="Auslöser ${escapeHtml(name)} entfernen" data-dv-rm="${ref}|${index}"><ha-icon icon="mdi:close"></ha-icon></button>` : ""}
       </div>
-      ${fields}
+      ${assigning ? "" : fields}
     </div>`;
 }
 
@@ -235,52 +266,127 @@ function renderTriggers(ref, scope, rule, cat, { openSubPanels, queries, hass })
   const adding = isSubPanelOpen(openSubPanels, key, !rule.triggers.length);
   const kind = queries[`${key}-kind`] || "contact";
   const query = queries[key] || "";
-  return `<h4>Auslöser</h4>
-    <div class="item-meta">${rule.triggers.length > 1 ? "Es reicht, wenn einer davon zutrifft." : "Woran erkennt IQLight, dass das Gerät gerade Licht braucht?"}</div>
-    ${rule.triggers.map((t, i) => renderTrigger(ref, t, i, cat, hass)).join("")}
+  return `<h4>Sensoren und Kontakte</h4>
+    ${rule.triggers.map((t, i) => renderTrigger(ref, t, i, cat, hass, true)).join("")}
     ${
-      adding
-        ? `<label class="field" style="margin-top:8px;">Art des Auslösers
+      rule.triggers.length >= 10 ? "" : adding
+        ? `<label class="field" style="margin-top:8px;">Signal des Geräts
             <select data-dv-kind="${ref}">${options(KINDS, kind)}</select>
           </label>
           ${picker(ref, "trigger", "Auslöser", pickerOptions.trigger(rule, cat, query, kind), query)}`
-        : moreButton(key, "Weiterer Auslöser")
+        : moreButton(key, "Weiteren Sensor hinzufügen")
     }`;
 }
 
 const moreButton = (key, label) =>
   `<button type="button" class="btn btn-sm" style="margin-top:8px;" data-subpanel="${escapeHtml(key)}" data-default-open="0"><ha-icon icon="mdi:plus"></ha-icon> ${label}</button>`;
 
-function renderLamps(ref, scope, rule, room, cat, { openSubPanels, queries }) {
-  const key = `${scope}:lamp`;
-  const query = queries[key] || "";
-  return `<h4>Leuchten</h4>
-    <div class="chips" role="group" aria-label="Leuchten für ${escapeHtml(deviceName(rule))}">${lampChoices(room, cat, rule.lights)
-      .map(
-        ({ id, group, name }) => `<button type="button" class="target-choice" data-dv-lamp="${ref}|${escapeHtml(id)}" aria-pressed="${rule.lights.includes(id)}" title="${escapeHtml(id)}">
-          ${group ? `<ha-icon icon="mdi:lightbulb-group-outline"></ha-icon>` : `<ha-icon icon="mdi:check"></ha-icon><ha-icon icon="mdi:plus"></ha-icon>`} ${escapeHtml(name)}${group ? " (alle)" : ""}
-        </button>`
-      )
-      .join("")}</div>
-    ${
-      isSubPanelOpen(openSubPanels, key, false)
-        ? picker(ref, "lamp", "Leuchte", pickerOptions.lamp(rule, cat, query, "", room), query)
-        : moreButton(key, "Andere Leuchte")
-    }`;
+/** Sensors are room equipment. Adding one does not enable any mode. */
+export function renderRoomDevices(room, cat, panel) {
+  const rid = escapeHtml(room.id || "neu");
+  const devices = room.light_devices || [];
+  const ctx = { openSubPanels: panel._openSubPanels, queries: panel._baseQuery || {}, hass: panel._hass };
+  return `<section class="targets" id="room-devices">
+    <h3 class="device-heading"><ha-icon icon="mdi:stove"></ha-icon> Gerätelicht
+      <span class="device-count">${devices.length}</span>
+    </h3>
+    <p>Lege hier Kühlschrank, Backofen oder Kaffeemaschine mit ihren Sensoren an. Weise unten die Leuchten zu und aktiviere das Gerätelicht in den Modus-Regeln.</p>
+    ${devices.map((device, index) => {
+      const ref = `${rid}|${index}`;
+      const scope = `room-device:${rid}:${device.id}`;
+      const open = isSubPanelOpen(ctx.openSubPanels, scope, false);
+      const inputs = device.triggers.map((t) => triggerEntry(cat, t)?.name || t.entity_id);
+      const lamps = assignedLamps(room, device.id).map((eid) => nameOf(cat, eid));
+      return `<div class="room-box dl-device">
+        <button type="button" class="fold-toggle" data-subpanel="${escapeHtml(scope)}" data-default-open="0" aria-expanded="${open}">
+          <span class="fold-title">${escapeHtml(device.name || "Neues Gerät")}</span>
+          <ha-icon icon="mdi:chevron-${open ? "up" : "down"}" style="margin-left:auto;"></ha-icon>
+        </button>
+        ${open ? `<div class="dl-config">
+          <label class="field">Bezeichnung
+            <input type="text" maxlength="60" value="${escapeHtml(device.name)}" placeholder="z. B. Kühlschrank" data-dv="${ref}|name" />
+          </label>
+          <div class="dl-sensors">${renderTriggers(ref, scope, device, cat, ctx)}</div>
+          <div>
+            <div class="dl-assignment item-meta"><ha-icon icon="mdi:lightbulb-outline"></ha-icon> ${escapeHtml(lamps.join(", ") || "Keine Leuchte zugewiesen")}</div>
+            <div class="dl-actions">
+              <button type="button" class="btn btn-sm" data-dv-assign="${escapeHtml(device.id)}"><ha-icon icon="mdi:target"></ha-icon> Leuchten zuweisen</button>
+              <button type="button" class="btn btn-sm" data-dv-del="${ref}"><ha-icon icon="mdi:delete-outline"></ha-icon> Gerät löschen</button>
+            </div>
+          </div>
+        </div>`
+          : `<div class="item-meta">${escapeHtml(inputs.join(", ") || "Kein Sensor")} → ${escapeHtml(lamps.join(", ") || "Keine Leuchte")}</div>`}
+      </div>`;
+    }).join("")}
+    <button type="button" class="btn btn-sm" data-dv-new="${rid}"><ha-icon icon="mdi:plus"></ha-icon> Gerät anlegen</button>
+  </section>`;
 }
 
-function renderEditor(ref, scope, rule, room, cat, ctx) {
+/** Keep a group and its individual members mutually exclusive for the same device. */
+export function toggleDeviceTarget(owner, id, target, cat) {
+  const map = owner.device_targets ||= {};
+  if (!target) {
+    delete map[id];
+  } else if (target === "*") {
+    map[id] = "all";
+  } else if (target === "-") {
+    map[id] = [];
+  } else {
+    const picked = Array.isArray(map[id]) ? map[id] : [];
+    const group = lampTree(cat, [target]);
+    map[id] = picked.includes(target)
+      ? picked.filter((eid) => eid !== target)
+      : [...picked.filter((eid) => !group.has(eid) && !lampTree(cat, [eid]).has(target)), target];
+  }
+}
+
+/** Parallel to motion sensors and switches, with access to single spots of a Hue group. */
+export function renderDeviceTargets(room, cat, rs, panel) {
+  if (!room.light_devices?.length) return "";
+  return `<h4><ha-icon icon="mdi:stove"></ha-icon> Gerätelicht</h4>
+    <p>Du kannst einzelne Spots einer Gruppe wählen und denselben Spot mehreren Geräten zuweisen. Ohne Zuordnung bleibt das Gerätelicht aus.</p>
+    ${room.light_devices.map((device, index) => {
+      const { id } = device;
+      const source = escapeHtml(device.name || "Neues Gerät");
+      const inherit = rs && rs.device_targets?.[id] === undefined;
+      const selected = (rs || room).device_targets?.[id] ?? [];
+      const lights = assignedLamps(room, id, rs);
+      const lamps = lampChoices(room, cat, [...assignedLamps(room, id), ...lights]);
+      const summary = lights.map((eid) => nameOf(cat, eid)).join(", ") || "Keine Leuchte";
+      const ref = `${escapeHtml(room.id || "neu")}|${index}`;
+      const key = `room-device:${room.id || "neu"}:${id}:lamp`;
+      const query = panel?._baseQuery?.[key] || "";
+      const option = (target, active, icon, name) => targetChoice(
+        `data-dv-target="${escapeHtml(id)}|${escapeHtml(target)}"`, target, active, icon, escapeHtml(name)
+      );
+      return `<div class="target-row" role="group" id="device-target-${escapeHtml(id)}" aria-label="${source}">
+        <div class="target-source">${source}<span class="item-meta">${inherit ? "Wie im Raum: " : ""}${escapeHtml(summary)}</span></div>
+        <div>
+          <div class="chips">
+            ${rs ? option("", inherit, "home-outline", "Wie im Raum") : ""}
+            ${option("-", !inherit && !selected.length, "lightbulb-off-outline", "Keine Leuchte")}
+            ${targetLights(room).length ? option("*", selected === "all", "lightbulb-group-outline", "Alle im Raum") : ""}
+            ${lamps.map(({ id: eid, group, name }) => option(eid, selected.includes(eid), group ? "lightbulb-group-outline" : "", group ? `${name} (alle)` : name)).join("")}
+          </div>
+          ${isSubPanelOpen(panel?._openSubPanels, key, false)
+            ? picker(ref, "lamp", "Leuchte", pickerOptions.lamp({ lights: lamps.map((l) => l.id) }, cat, query, "", room), query)
+            : moreButton(key, "Andere Leuchte")}
+        </div>
+      </div>`;
+    }).join("")}`;
+}
+
+function renderEditor(ref, rule, cat, ctx) {
   const attr = `data-dv="${ref}`;
   const dimmable = !rule.lights.length || rule.lights.some((id) => !isRelayTarget(cat, id));
   const power = rule.triggers.some((t) => t.kind === "power");
-  return `<div class="form-grid compact">
-      <label class="field">Bezeichnung
-        <input type="text" maxlength="60" value="${escapeHtml(rule.name)}" placeholder="z. B. Backofen" ${attr}|name" />
-      </label>
-    </div>
-    <label class="check-row" style="margin-top:8px;"><input type="checkbox" ${attr}|enabled" ${rule.enabled ? "checked" : ""} /> Aktiv</label>
-    ${renderTriggers(ref, scope, rule, cat, ctx)}
-    ${renderLamps(ref, scope, rule, room, cat, ctx)}
+  const missing = missingIn(rule);
+  return `<label class="check-row" style="margin-top:8px;"><input type="checkbox" ${attr}|enabled" ${rule.enabled ? "checked" : ""} /> Aktiv in diesem Modus</label>
+    ${rule.lights.length ? `<div class="dl-assignment item-meta"><ha-icon icon="mdi:lightbulb-outline"></ha-icon> ${escapeHtml(rule.lights.map((eid) => nameOf(cat, eid)).join(", "))}</div>` : ""}
+    ${missing ? `<p>${missing === "Zustand fehlt" ? "Wähle mindestens einen Gerätestatus." : `${missing}. Bitte im Raum ergänzen.`}</p>` : ""}
+    ${rule.triggers.length ? `<h4>Wann soll das Licht angehen?</h4>` : ""}
+    ${rule.triggers.length > 1 ? `<div class="item-meta">Eine der Bedingungen reicht aus.</div>` : ""}
+    ${rule.triggers.map((t, i) => renderTrigger(ref, t, i, cat, ctx.hass)).join("")}
     ${
       dimmable
         ? `<h4>Licht</h4>
@@ -322,7 +428,6 @@ function renderEditor(ref, scope, rule, room, cat, ctx) {
     </div>
     <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:12px;">
       <button type="button" class="btn btn-sm" data-dv-test="${ref}" ${rule.lights.length ? "" : "disabled"}><ha-icon icon="mdi:play"></ha-icon> Licht 10 Sekunden testen</button>
-      <button type="button" class="btn btn-sm" data-dv-del="${ref}"><ha-icon icon="mdi:delete-outline"></ha-icon> Gerät löschen</button>
     </div>`;
 }
 
@@ -337,7 +442,7 @@ function renderDevice(room, rule, index, cat, ctx) {
         <span class="fold-title">${escapeHtml(rule.name || "Neues Gerät")}${text ? `<span class="badge ${cls}">${text}</span>` : ""}</span>
         <ha-icon icon="mdi:chevron-${open ? "up" : "down"}" style="margin-left:auto;"></ha-icon>
       </button>
-      ${open ? renderEditor(ref, scope, rule, room, cat, ctx) : `<div class="item-meta">${escapeHtml(deviceSummary(rule, cat, ctx.hass))}</div>`}
+      ${open ? renderEditor(ref, rule, cat, ctx) : `<div class="item-meta">${escapeHtml(deviceSummary(rule, cat, ctx.hass))}</div>`}
     </div>`;
 }
 
@@ -355,23 +460,31 @@ const renderSwitch = (rid, off) =>
 
 /** The card „Gerätelicht“ in a room's mode rules. `live`: `devices` is the status of these
  *  devices if this mode is active, `canCopy` whether the page can copy to other modes. */
-export function renderDeviceLights(room, rs, cat, openSubPanels = null, { queries = {}, live = {} } = {}) {
-  if (!targetLights(room).length) return "";
+export function renderDeviceLights(room, rs, cat, openSubPanels = null, { live = {} } = {}) {
+  if (!targetLights(room).length && !room.light_devices?.length) return "";
   const rid = escapeHtml(room.id);
-  const rules = deviceLights(rs);
+  const rules = deviceLights(rs, room);
   const off = isSwitchedOff(rs, DEVICE_LIGHTS);
-  const ctx = { openSubPanels, queries: queries || {}, hass: live.hass, devices: off ? [] : live.devices || [] };
+  const ctx = { openSubPanels, hass: live.hass, devices: off ? [] : live.devices || [] };
   const running = ctx.devices.filter((d) => ["running", "follow"].includes(d.state)).map(deviceName);
-  const count = rules.length === 1 ? "1 Gerät" : `${rules.length} Geräte`;
+  const active = rules.filter((r) => r.enabled && !missingIn(r)).length;
+  const count = active < rules.length
+    ? `${active} von ${rules.length} aktiv`
+    : rules.length === 1 ? "1 Gerät" : `${rules.length} Geräte`;
   const badge = running.length
     ? `<span class="badge badge-open">${escapeHtml(running.join(", "))}</span>`
     : `<span class="badge badge-info">${rules.length ? count : "Kein Gerät"}</span>`;
+  const edit = live.canCopy
+    ? `<button type="button" class="btn btn-sm" data-room-edit="${rid}" data-edit-devices><ha-icon icon="mdi:pencil-outline"></ha-icon> Geräte im Raum bearbeiten</button>`
+    : "";
   const body = off
-    ? `<div class="global-hint" style="flex-direction:column;align-items:flex-start;gap:2px;"><span>In diesem Modus macht kein Gerät in diesem Raum Licht an.</span><span>Deine Geräte bleiben gespeichert.</span></div>`
-    : `<div class="item-meta">Die gewählten Leuchten sind hell, solange ein Gerät läuft oder seine Tür offen ist. Das geht vor Grundlicht, Bewegung und Lichtschalter. Alle anderen Leuchten im Raum schalten normal weiter.</div>
+    ? `<div class="global-hint" style="flex-direction:column;align-items:flex-start;gap:2px;"><span>Das Gerätelicht ist in diesem Modus ausgeschaltet.</span><span>Deine Geräte bleiben gespeichert.</span></div>${edit}`
+    : `<div class="item-meta">${rules.length
+        ? "Lege fest, wann das Gerätelicht in diesem Modus angeht. Es hat Vorrang vor Grundlicht, Bewegung und Lichtschaltern."
+        : "Lege zuerst unter „Raum bearbeiten → Gerätelicht“ ein Gerät mit Sensor und Leuchte an."}</div>
       ${rules.map((rule, index) => renderDevice(room, rule, index, cat, ctx)).join("")}
       <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:10px;">
-        <button type="button" class="btn btn-sm" data-dv-new="${rid}"><ha-icon icon="mdi:plus"></ha-icon> Gerät anlegen</button>
+        ${edit}
         ${live.canCopy && rules.length ? `<button type="button" class="btn btn-sm" data-dv-copy="${rid}"><ha-icon icon="mdi:content-copy"></ha-icon> In andere Modi kopieren</button>` : ""}
       </div>
       ${rules.length ? `<div class="item-meta" style="margin-top:8px;">Gilt nur in diesem Modus. „Alle Leuchten“ aus schaltet auch das Gerätelicht aus, bis das Gerät einmal aus war.</div>` : ""}`;
@@ -383,7 +496,7 @@ export function renderDeviceLights(room, rs, cat, openSubPanels = null, { querie
       icon: "mdi:stove",
       label: "Gerätelicht",
       badges: off ? "" : badge,
-      right: rules.length || off ? renderSwitch(rid, off) : "",
+      right: active || off ? renderSwitch(rid, off) : "",
       attrs: `data-device-card="${rid}"`,
     },
     body
@@ -397,7 +510,7 @@ export function setDeviceField(rule, path, el) {
   const [field, index, detail] = path;
   if (field === "triggers") {
     const trigger = rule.triggers[Number(index)];
-    if (detail === "state") trigger.state = el.value.trim() || "on";
+    if (detail === "state") trigger.state = el.value.trim();
     else if (detail === "on_watt") {
       trigger.on_watt = limit(parseFloat(el.value), 0.1, 100000, 15);
       trigger.off_watt = Math.min(trigger.off_watt, trigger.on_watt);
@@ -412,33 +525,133 @@ export function setDeviceField(rule, path, el) {
   else rule[field] = el.value;
 }
 
-/** Bind the cards in `root`. `settingsFor(roomId)`: the room's settings in the open mode. */
-export function bindDeviceLights(root, panel, { settingsFor, markDirty }) {
-  const read = (rid, index) => deviceLights(settingsFor(rid))[Number(index)];
-  const edit = (rid, change) => {
-    const rs = settingsFor(rid);
-    const rules = deviceLights(rs);
-    change(rules);
-    rs.device_lights = rules;
-    markDirty();
-  };
-  const on = (attr, event, handler) =>
-    root.querySelectorAll(`[${attr}]`).forEach((el) =>
-      el.addEventListener(event, () => handler(el, el.getAttribute(attr).split("|")))
-    );
-  const byKey = (attr, key) => root.querySelector(`[${attr}="${CSS.escape(key)}"]`);
-  const scopeOf = (rid, index) => `device:${rid}:${read(rid, index).id}`;
-  const roomOf = (rid) => (panel._state?.rooms || []).find((x) => x.id === rid);
+function listen(root, attr, event, handler) {
+  root.querySelectorAll(`[${attr}]`).forEach((el) =>
+    el.addEventListener(event, () => handler(el, el.getAttribute(attr).split("|")))
+  );
+}
+
+const findControl = (root, attr, key) => root.querySelector(`[${attr}="${CSS.escape(key)}"]`);
+
+/** Edit only the room draft and its assignment drafts. Changes take effect on room save. */
+export function bindRoomDevices(root, panel, room, targetOwner) {
+  const on = (attr, event, handler) => listen(root, attr, event, handler);
+  const byKey = (attr, key) => findControl(root, attr, key);
+  const device = (index) => room.light_devices[Number(index)];
+  const scopeOf = (rid, index) => `room-device:${rid}:${device(index).id}`;
   const remember = (key, value) => {
     panel._baseQuery = { ...(panel._baseQuery || {}), [key]: value };
   };
   const kindOf = (scope) => panel._baseQuery?.[`${scope}:trigger-kind`] || "contact";
+  const assign = (id, target) => {
+    const owner = targetOwner();
+    toggleDeviceTarget(owner, id, target, panel._catalog);
+    if (owner !== room) owner.changed = true;
+  };
+
+  on("data-dv", "input", (el, [, index]) => {
+    const entry = device(index);
+    entry.name = el.value;
+    const label = entry.name || "Neues Gerät";
+    const title = el.closest?.(".dl-device")?.querySelector(".fold-title");
+    if (title) title.textContent = label;
+    const row = root.querySelector(`#device-target-${CSS.escape(entry.id)}`);
+    if (row) {
+      row.setAttribute("aria-label", label);
+      row.querySelector(".target-source").firstChild.textContent = label;
+    }
+  });
+  on("data-dv-new", "click", (_el, [rid]) => {
+    const id = `geraet_${Date.now().toString(36)}`;
+    (room.light_devices ||= []).push({ id, name: "", triggers: [] });
+    panel._targetMode = null;
+    setSubPanelOpen(panel, `room-device:${rid}:${id}`, true);
+    panel._render();
+  });
+  on("data-dv-del", "click", (_el, [, index]) => {
+    const entry = device(index);
+    const saved = panel._state?.rooms?.find((r) => r.id === room.id)?.light_devices;
+    if (saved?.some((d) => d.id === entry.id) &&
+        !window.confirm(`„${deviceName(entry)}“ mit Zuordnungen und Regeln in allen Modi löschen?`)) return;
+    room.light_devices.splice(Number(index), 1);
+    delete room.device_targets?.[entry.id];
+    for (const draft of Object.values(panel._targetDrafts || {})) delete draft.device_targets?.[entry.id];
+    panel._render();
+  });
+  on("data-dv-rm", "click", (_el, [, index, trigger]) => {
+    device(index).triggers.splice(Number(trigger), 1);
+    panel._render();
+  });
+  on("data-dv-assign", "click", (_el, [id]) => {
+    panel._targetMode = null;
+    panel._scrollTo = { selector: `#device-target-${CSS.escape(id)}`, behavior: "smooth", force: true };
+    panel._render();
+  });
+  on("data-dv-target", "click", (_el, [id, target]) => {
+    assign(id, target);
+    panel._render();
+  });
+  on("data-dv-kind", "change", (el, [rid, index]) => {
+    remember(`${scopeOf(rid, index)}:trigger-kind`, el.value);
+    panel._render();
+  });
+  on("data-dv-search", "input", (el, [rid, index, part]) => {
+    const scope = scopeOf(rid, index);
+    const ref = `${rid}|${index}|${part}`;
+    const entry = device(index);
+    remember(`${scope}:${part}`, el.value);
+    const input = part === "lamp"
+      ? { lights: [...assignedLamps(room, entry.id), ...assignedLamps(room, entry.id, targetOwner())] } : entry;
+    byKey("data-dv-sel", ref).innerHTML = pickerOptions[part](input, panel._catalog || {}, el.value, kindOf(scope), room);
+    byKey("data-dv-add", ref).disabled = true;
+  });
+  on("data-dv-sel", "change", (el, [rid, index, part]) => {
+    byKey("data-dv-add", `${rid}|${index}|${part}`).disabled = !el.value;
+  });
+  on("data-dv-add", "click", (_el, [rid, index, part]) => {
+    const id = byKey("data-dv-sel", `${rid}|${index}|${part}`)?.value;
+    if (!id) return;
+    const scope = scopeOf(rid, index);
+    const entry = device(index);
+    if (part === "lamp") assign(entry.id, id);
+    else {
+      const kind = kindOf(scope);
+      if (entry.triggers.some((t) => t.kind === kind && t.entity_id === id)) return;
+      entry.triggers.push({ kind, entity_id: id });
+      if (!entry.name.trim()) entry.name = (triggerEntry(panel._catalog || {}, { kind, entity_id: id })?.name || id).slice(0, 60);
+    }
+    remember(`${scope}:${part}`, "");
+    setSubPanelOpen(panel, `${scope}:${part}`, false);
+    panel._render();
+  });
+}
+
+/** Only an edited device gets a rule. The room always owns inputs and lamps. */
+export function bindDeviceLights(root, panel, { settingsFor, markDirty }) {
+  const on = (attr, event, handler) => listen(root, attr, event, handler);
+  const byKey = (attr, key) => findControl(root, attr, key);
+  const roomOf = (rid) => panel._state?.rooms?.find((r) => r.id === rid);
+  const read = (rid, index) => deviceLights(settingsFor(rid), roomOf(rid))[Number(index)];
+  const edit = (rid, index, change) => {
+    const rs = settingsFor(rid);
+    const rule = read(rid, index);
+    change(rule);
+    if (roomOf(rid)?.light_devices) {
+      rule.room_device = true;
+      delete rule.lights;
+    }
+    const rules = rs.device_lights ||= [];
+    const pos = rules.findIndex((r) => r.id === rule.id);
+    if (pos < 0) rules.push(rule);
+    else rules[pos] = rule;
+    markDirty();
+  };
 
   // Typed values count at once and draw nothing anew, see `bindBaseLight`.
   root.querySelectorAll("[data-dv]").forEach((el) => {
     const [rid, index, ...path] = el.dataset.dv.split("|");
     const typed = ["text", "number", "time"].includes(el.type);
-    const apply = () => edit(rid, (rules) => setDeviceField(rules[Number(index)], path, el));
+    const apply = () => edit(rid, index, (rule) => setDeviceField(rule, path, el));
     if (typed) el.addEventListener("input", apply);
     el.addEventListener("change", () => {
       apply();
@@ -458,69 +671,11 @@ export function bindDeviceLights(root, panel, { settingsFor, markDirty }) {
       }
     });
   });
-  on("data-dv-new", "click", (_el, [rid]) => {
-    const id = `geraet_${Date.now().toString(36)}`;
-    edit(rid, (rules) => rules.push({ id, ...clone(EMPTY_DEVICE_LIGHT) }));
-    setSubPanelOpen(panel, `device:${rid}:${id}`, true);
-    panel._render();
-  });
-  on("data-dv-del", "click", (_el, [rid, index]) => {
-    edit(rid, (rules) => rules.splice(Number(index), 1));
-    panel._render();
-  });
-  on("data-dv-rm", "click", (_el, [rid, index, trigger]) => {
-    edit(rid, (rules) => rules[Number(index)].triggers.splice(Number(trigger), 1));
-    panel._render();
-  });
   on("data-dv-state", "click", (_el, [rid, index, trigger, ...state]) => {
-    edit(rid, (rules) => {
-      const own = rules[Number(index)].triggers[Number(trigger)];
-      own.state = toggleState(own.state, state.join("|")) || "on";
+    edit(rid, index, (rule) => {
+      const own = rule.triggers[Number(trigger)];
+      own.state = toggleState(own.state, state.join("|"));
     });
-    panel._render();
-  });
-  on("data-dv-lamp", "click", (_el, [rid, index, id]) => {
-    edit(rid, (rules) => {
-      const rule = rules[Number(index)];
-      rule.lights = rule.lights.includes(id) ? rule.lights.filter((x) => x !== id) : [...rule.lights, id];
-    });
-    panel._render();
-  });
-  on("data-dv-kind", "change", (el, [rid, index]) => {
-    remember(`${scopeOf(rid, index)}:trigger-kind`, el.value);
-    panel._render();
-  });
-  on("data-dv-search", "input", (el, [rid, index, part]) => {
-    const scope = scopeOf(rid, index);
-    const ref = `${rid}|${index}|${part}`;
-    remember(`${scope}:${part}`, el.value);
-    byKey("data-dv-sel", ref).innerHTML = pickerOptions[part](
-      read(rid, index), panel._catalog || {}, el.value, kindOf(scope), roomOf(rid)
-    );
-    byKey("data-dv-add", ref).disabled = true;
-  });
-  on("data-dv-sel", "change", (el, [rid, index, part]) => {
-    byKey("data-dv-add", `${rid}|${index}|${part}`).disabled = !el.value;
-  });
-  on("data-dv-add", "click", (_el, [rid, index, part]) => {
-    const id = byKey("data-dv-sel", `${rid}|${index}|${part}`)?.value;
-    if (!id) return;
-    const scope = scopeOf(rid, index);
-    const kind = kindOf(scope);
-    edit(rid, (rules) => {
-      const rule = rules[Number(index)];
-      if (part === "lamp") {
-        rule.lights.push(id);
-        return;
-      }
-      // What the device reports right now is the best guess for a state in words.
-      const now = triggerEntry(panel._catalog || {}, { kind, entity_id: id })?.state;
-      const words = kind === "state" && !/^(binary_sensor|switch|input_boolean)\./.test(id);
-      const state = words && !["unavailable", "unknown", "off"].includes(now) ? String(now ?? "on") : "on";
-      rule.triggers.push({ kind, entity_id: id, state, on_watt: 15, off_watt: 10 });
-    });
-    remember(`${scope}:${part}`, "");
-    setSubPanelOpen(panel, `${scope}:${part}`, false);
     panel._render();
   });
   on("data-dv-copy", "click", () => {

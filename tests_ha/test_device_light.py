@@ -83,6 +83,87 @@ async def test_door_and_wall_switch(hass: HomeAssistant, home) -> None:
     assert home.rt.snapshot()["room_status"]["kueche"]["devices"][0]["state"] == "blocked"
 
 
+async def test_room_assignment_and_separate_mode_rule(hass: HomeAssistant, home, hass_ws_client):
+    """A room edit alone never enables a device. Modes only define what the door does."""
+    await home.start()
+    client = await hass_ws_client(hass)
+
+    async def send(command: str, **fields: Any) -> Any:
+        await client.send_json_auto_id({"type": f"iqlight/{command}", **fields})
+        reply = await client.receive_json()
+        await home.settle()
+        assert reply["success"], reply
+        return reply["result"]
+
+    room = home.rt.config.rooms["kueche"].to_dict()
+    oven = {key: OVEN[key] for key in ("id", "name", "triggers")}
+    saved = await send(
+        "room/save",
+        base=room,
+        room={**room, "light_devices": [oven], "device_targets": {"backofen": ["light.a"]}},
+        mode_targets={
+            "normal": {"base": {}, "targets": {"device_targets": {"backofen": ["light.b"]}}}
+        },
+    )
+    assert saved["room"]["light_devices"] == [oven]
+    assert saved["room"]["device_targets"] == {"backofen": ["light.a"]}
+    await home(DOOR, "on")
+    assert home.light("a") is home.light("b") is None
+
+    normal = next(p for p in saved["state"]["profiles"] if p["id"] == "normal")
+    rs = normal["rooms"]["kueche"]
+    assert rs["device_targets"] == {"backofen": ["light.b"]}
+    assert rs["device_lights"] == []
+    rs["device_lights"] = [{"id": "backofen", "room_device": True, "follow_seconds": 0}]
+    response = await send("profile/save", profile=normal)
+    rule = response["profile"]["rooms"]["kueche"]["device_lights"][0]
+    assert "lights" not in rule and rule["name"] == "Backofen"
+    assert home.light("a") is None
+    assert home.light("b") == (255, 6500)
+
+    # Inherit the base again, even while the door is open.
+    await send(
+        "room/save",
+        room=saved["room"],
+        mode_targets={"normal": {"base": {"device_targets": rs["device_targets"]}, "targets": {}}},
+    )
+    assert home.light("a") == (255, 6500)
+    assert home.light("b") is None
+    await home(DOOR, "off")
+    assert home.light("a") is home.light("b") is None
+
+    await home(DOOR, "on")
+    await send("room/save", room={**saved["room"], "device_targets": {"backofen": []}})
+    assert home.light("a") is home.light("b") is None
+    assert DOOR not in home.rt.rooms.tracked_entities()
+    deleted = await send("room/save", room={**saved["room"], "light_devices": []})
+    assert deleted["room"]["device_targets"] == {}
+    assert home.rt.config.profiles["normal"].rooms["kueche"].device_lights == []
+    await home(DOOR, "off")
+    await home(DOOR, "on")
+    assert home.light("a") is home.light("b") is None
+
+
+async def test_shared_spot_after_migration_and_restart(hass: HomeAssistant, home):
+    await home.start(OVEN, {**STOVE, "brightness_pct": 60})
+    room = home.rt.config.rooms["kueche"]
+    assert {d.id for d in room.light_devices} == {"herd", "backofen"}
+    assert room.device_targets == {"herd": ["light.a"], "backofen": ["light.a"]}
+    await home(DOOR, "on")
+    await home(POWER, "55")
+    assert home.light("a") == (153, 6500)
+    assert await hass.config_entries.async_unload(home.entry.entry_id)
+    assert await hass.config_entries.async_setup(home.entry.entry_id)
+    await home.settle()
+    home.rt = home.entry.runtime_data
+    assert len(home.rt.config.rooms["kueche"].light_devices) == 2
+    assert home.light("a") == (153, 6500)
+    await home(POWER, "0")
+    assert home.light("a") == (255, 6500)
+    await home(DOOR, "off")
+    assert home.light("a") is home.light("b") is None
+
+
 async def test_restart_while_the_stove_is_on(hass: HomeAssistant, home) -> None:
     base = {"enabled": True, "always": True, "light": {"brightness_pct": 1, "kelvin": 2200}}
     await home.start(STOVE, use_global_base_light=False, base_light=base)

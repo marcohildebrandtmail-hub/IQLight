@@ -1,4 +1,4 @@
-/* IQLight 0.55.0 · rooms tab and per-mode room rules · zero dependencies */
+/* IQLight 0.56.0 · rooms tab and per-mode room rules · zero dependencies */
 import {
   LIGHT_KIND_META,
   bindIconPicker,
@@ -15,7 +15,7 @@ import {
   percentToBrightness,
   renderIconPicker,
   roomKindMeta,
-} from "./iqlight-utils.js?v=0.55.0";
+} from "./iqlight-utils.js?v=0.56.0";
 import {
   bindLampMatch,
   dropLampMatch,
@@ -23,8 +23,8 @@ import {
   renderLampLevel,
   renderLampMatch,
   saveLampMatch,
-} from "./iqlight-match.js?v=0.55.0";
-import { bindCardDrag } from "./iqlight-sort.js?v=0.55.0";
+} from "./iqlight-match.js?v=0.56.0";
+import { bindCardDrag } from "./iqlight-sort.js?v=0.56.0";
 import {
   EMPTY_BASE_LIGHT,
   activeBaseLight,
@@ -41,15 +41,17 @@ import {
   motionExceptions,
   renderMotionLamps,
   usesGlobalBase,
-} from "./iqlight-base.js?v=0.55.0";
+} from "./iqlight-base.js?v=0.56.0";
 import {
   DEVICE_LIGHTS,
   activeDevices,
   bindDeviceLights,
-  deviceLights,
+  bindRoomDevices,
   renderDeviceLights,
   renderDeviceStatus,
-} from "./iqlight-device.js?v=0.55.0";
+  renderDeviceTargets,
+  renderRoomDevices,
+} from "./iqlight-device.js?v=0.56.0";
 
 export const SWITCH_ACTIONS = [
   ["ignore", "Nichts tun (Schalter gesperrt)"],
@@ -472,8 +474,8 @@ const ROOM_RULES = [
     label: "Gerätelicht",
     shortLabel: "Gerätelicht",
     icon: "mdi:stove",
-    used: ({ room, rs }) => targetLights(room).length > 0 && rs?.device_lights?.length > 0,
-    source: ({ rs }) => counted(deviceLights(rs).length, "Gerät", "Geräte"),
+    used: ({ room, rs }) => (room.light_devices || rs?.device_lights)?.length > 0,
+    source: ({ room, rs }) => counted(activeDevices(rs, room).length, "Gerät", "Geräte") || "Aus",
   },
   {
     flag: "use_global_motion",
@@ -508,17 +510,15 @@ export function roomRuleSources(profile, room, cat) {
   });
 }
 
-const RULE_SHORT = { Global: "Glo", Eigene: "Eig", Aus: "Aus" };
 const RULE_CLASS = { Global: "glo", Eigene: "eig", Aus: "aus" };
 
-/** Compact 2-column tile table for the room card: left what it is, right Glo / Eig / Aus. */
+/** Show each rule's full source on the room card, with a star for exceptions. */
 export function renderRoomRuleSources(profile, room, cat) {
   if (!profile) return "";
   const rules = roomRuleSources(profile, room, cat);
   const text = (r) => `${r.label}: ${[r.source, r.note].filter(Boolean).join(", ")}`;
   const tiles = rules.map((r) => {
-    const base = RULE_SHORT[r.source] || r.source;
-    const val = r.note ? `${base}*` : base;
+    const val = r.note ? `${r.source}*` : r.source;
     const cls = RULE_CLASS[r.source] || "eig";
     return `<div class="room-slot rule-slot" title="${escapeHtml(text(r))}">
       <ha-icon icon="${escapeHtml(r.icon)}" style="--mdc-icon-size:15px;"></ha-icon>
@@ -530,7 +530,7 @@ export function renderRoomRuleSources(profile, room, cat) {
     tiles.unshift(`<div class="room-slot rule-slot" title="Leuchtenzuordnung: angepasst">
       <ha-icon icon="mdi:target" style="--mdc-icon-size:15px;"></ha-icon>
       <span>Leuchten</span>
-      <b class="rule-val rule-eig">Eig</b>
+      <b class="rule-val rule-eig">Eigene</b>
     </div>`);
   }
   const title = `Modus „${profile.name}“ · ${rules.map(text).join(" · ")}`;
@@ -917,6 +917,7 @@ export function emptyRoomSettings(defaults) {
     switch_targets: {},
     base_light: clone(EMPTY_BASE_LIGHT),
     device_lights: [],
+    device_targets: {},
     base_light_overrides: {},
   };
 }
@@ -1635,12 +1636,13 @@ const TARGET_INPUTS = [
   ["switches", "switch_targets", "Lichtschalter / Taster", "mdi:light-switch"],
 ];
 
-/** Sensors and switches whose lamps this mode assigns differently than the room does. */
-function ownTargetCount(room, rs) {
-  if (!targetLights(room).length) return 0;
+/** Only count overrides for sources still in this room. */
+function ownTargetCount(room, rs, includeDevices = true) {
+  const appliances = includeDevices ? (room.light_devices || []).filter((d) => rs?.device_targets?.[d.id] !== undefined).length : 0;
+  if (!targetLights(room).length) return appliances;
   return TARGET_INPUTS.reduce(
     (n, [slot, key]) => n + (room[slot] || []).filter((id) => rs?.[key]?.[id] !== undefined).length,
-    0
+    appliances
   );
 }
 
@@ -1677,73 +1679,75 @@ function modeTargetSelection(room, rs, key, id) {
   return { own: true, selected: own === "all" ? undefined : own };
 }
 
-/** Rows "Wie im Raum / Alle im Raum / einzelne Leuchten" for one mode's own assignment. */
-function modeTargetRows(room, rs, cat, attr, refPrefix) {
+function targetNames(lights, selected, cat) {
+  if (!selected) return "Alle im Raum";
+  return lights.filter((e) => selected.includes(e)).map((e) => nameOf(cat, e)).join(", ") || "Keine Leuchte";
+}
+
+/** Common control for sensors, switches and appliances. Labels here are escaped HTML. */
+export function targetChoice(attr, target, active, icon, label) {
+  return `<button type="button" class="target-choice" ${attr} aria-pressed="${!!active}"${target.includes(".") ? ` title="${escapeHtml(target)}"` : ""}>
+    ${icon ? `<ha-icon icon="mdi:${icon}"></ha-icon>` : `<ha-icon icon="mdi:check"></ha-icon><ha-icon icon="mdi:plus"></ha-icon>`} ${label}
+  </button>`;
+}
+
+/** One picker for room defaults and mode overrides. An explicit empty list switches nothing. */
+function targetRows(room, cat, rs = null, modeId = null) {
   const lights = targetLights(room);
-  const names = (selected) => {
-    if (!selected) return "Alle im Raum";
-    const picked = lights.filter((e) => selected.includes(e)).map((e) => nameOf(cat, e));
-    return picked.join(", ") || "Keine Leuchte";
-  };
-  return TARGET_INPUTS.map(([slot, tkey, label, icon]) => {
+  if (!lights.length) return "";
+  return TARGET_INPUTS.map(([slot, key, label, icon]) => {
     if (!room[slot]?.length) return "";
     return `<h4><ha-icon icon="${icon}"></ha-icon> ${label}</h4>
       ${room[slot].map((id) => {
-        const { own, selected } = modeTargetSelection(room, rs, tkey, id);
+        const { own, selected } = modeTargetSelection(room, rs, key, id);
+        const inherit = modeId && !own;
         const source = escapeHtml(nameOf(cat, id));
-        const ref = `${escapeHtml(refPrefix)}|${tkey}|${escapeHtml(id)}`;
         const count = lights.filter((e) => selected?.includes(e)).length;
-        return `<div class="target-row" role="group" aria-label="${source}">
+        const option = (target, active, icon, name) => {
+          const attr = modeId
+            ? `data-rtm="${escapeHtml(modeId)}|${key}|${escapeHtml(id)}|${escapeHtml(target)}"`
+            : `data-target="${escapeHtml(target)}"`;
+          return targetChoice(attr, target, active, icon, name);
+        };
+        return `<div class="target-row" role="group" aria-label="${source}" data-target-map="${key}" data-source="${escapeHtml(id)}">
           <div class="target-source" title="${escapeHtml(id)}">${source}
-            <span class="item-meta">${own ? targetCount(selected, count, lights.length) : `Wie im Raum: ${escapeHtml(names(room[tkey]?.[id]))}`}</span>
+            <span class="item-meta">${inherit ? `Wie im Raum: ${escapeHtml(targetNames(lights, selected, cat))}` : targetCount(selected, count, lights.length)}</span>
           </div>
           <div class="chips">
-            <button type="button" class="target-choice" ${attr}="${ref}|" aria-pressed="${!own}">
-              <ha-icon icon="mdi:home-outline"></ha-icon> Wie im Raum
-            </button>
-            <button type="button" class="target-choice" ${attr}="${ref}|*" aria-pressed="${own && !selected}">
-              <ha-icon icon="mdi:lightbulb-group-outline"></ha-icon> Alle im Raum
-            </button>
-            ${lights.map((eid) => `<button type="button" class="target-choice" ${attr}="${ref}|${escapeHtml(eid)}"
-                aria-pressed="${own && !!selected?.includes(eid)}" title="${escapeHtml(eid)}">
-                <ha-icon icon="mdi:check"></ha-icon><ha-icon icon="mdi:plus"></ha-icon>
-                ${targetLabel(cat, eid)}
-              </button>`).join("")}
+            ${modeId ? option("", inherit, "home-outline", "Wie im Raum") : ""}
+            ${option("-", !inherit && selected && !count, "lightbulb-off-outline", "Keine Leuchte")}
+            ${option("*", !inherit && !selected, "lightbulb-group-outline", "Alle im Raum")}
+            ${lights.map((eid) => option(eid, !inherit && selected?.includes(eid), "", targetLabel(cat, eid))).join("")}
           </div>
         </div>`;
       }).join("")}`;
   }).join("");
 }
 
-export function renderModeTargets(room, rs, cat, openSubPanels = null) {
+/** The rules describe the effective targets. There is only one place to edit them. */
+export function renderModeTargets(room, rs, cat, openSubPanels = null, modeId = null) {
   const lights = targetLights(room);
   if (!lights.length || !TARGET_INPUTS.some(([slot]) => room[slot]?.length)) return "";
-  const names = (selected) => {
-    if (!selected) return "Alle im Raum";
-    const picked = lights.filter((e) => selected.includes(e)).map((e) => nameOf(cat, e));
-    return picked.join(", ") || "Keine Leuchte";
-  };
-  const ownCount = ownTargetCount(room, rs);
+  const ownCount = ownTargetCount(room, rs, false);
   const key = `targets:${room.id}`;
   const isOpen = isSubPanelOpen(openSubPanels, key, false);
   const summary = TARGET_INPUTS.flatMap(([slot, tkey, , icon]) =>
-    (room[slot] || []).filter((id) => room[tkey]?.[id] || rs?.[tkey]?.[id] !== undefined).map((id) => {
+    (room[slot] || []).filter((id) => isOpen || room[tkey]?.[id] || rs?.[tkey]?.[id] !== undefined).map((id) => {
       const { own, selected } = modeTargetSelection(room, rs, tkey, id);
       return `<div><ha-icon icon="${icon}"></ha-icon> <b>${escapeHtml(nameOf(cat, id))}</b>
-        → ${escapeHtml(names(selected))}${own ? ` <span class="badge badge-info">nur in diesem Modus</span>` : ""}</div>`;
+        → ${escapeHtml(targetNames(lights, selected, cat))}${own ? ` <span class="badge badge-info">nur in diesem Modus</span>` : ""}</div>`;
     })
   );
-  const rows = modeTargetRows(room, rs, cat, "data-mrt", room.id);
   return `<div class="target-summary targets mode-targets">
-    <button type="button" class="subpanel-toggle" data-subpanel="${escapeHtml(key)}" data-default-open="0">
-      <span><strong>Leuchtenzuordnung</strong> · ${ownCount ? "in diesem Modus angepasst" : "wie im Raum (alle Modi)"}</span>
+    <button type="button" class="subpanel-toggle" data-subpanel="${escapeHtml(key)}" data-default-open="0" aria-expanded="${isOpen}">
+      <span><strong>Leuchtenzuordnung</strong> · ${ownCount ? "in diesem Modus angepasst" : "wie im Raum"}</span>
       ${ownCount ? `<span class="badge badge-info">${ownCount} abweichend</span>` : ""}
       <span style="margin-left:auto;">${isOpen ? "▴" : "▾"}</span>
     </button>
-    ${isOpen
-      ? `<p class="item-meta">Grundeinstellung kommt aus Räume → ⋯ → Bearbeiten und gilt für alle Modi.
-          Hier kannst du sie nur für diesen Modus pro Melder oder Taste ändern. „Wie im Raum“ nimmt wieder die Grundeinstellung.</p>${rows}`
-      : summary.join("")}
+    ${summary.join("")}
+    ${isOpen ? modeId
+      ? `<button type="button" class="btn btn-sm" data-room-edit="${escapeHtml(room.id)}" data-edit-targets="${escapeHtml(modeId)}">Zuordnung im Raum bearbeiten</button>`
+      : `<div class="item-meta">Ändern unter „Raum bearbeiten → Leuchten zuweisen“.</div>` : ""}
   </div>`;
 }
 
@@ -1752,24 +1756,23 @@ function targetModeDraft(panel, profile, roomId) {
   panel._targetDrafts = panel._targetDrafts || {};
   if (!panel._targetDrafts[profile.id]) {
     const rs = (profile.rooms || {})[roomId] || {};
-    panel._targetDrafts[profile.id] = {
-      motion_targets: { ...(rs.motion_targets || {}) },
-      switch_targets: { ...(rs.switch_targets || {}) },
-      changed: false,
-    };
+    panel._targetDrafts[profile.id] = openDraft({
+      motion_targets: rs.motion_targets || {},
+      switch_targets: rs.switch_targets || {},
+      device_targets: rs.device_targets || {},
+    });
   }
   return panel._targetDrafts[profile.id];
 }
 
 export function renderTargets(room, cat, panel = null) {
   const lights = targetLights(room);
-  if (!lights.length || !TARGET_INPUTS.some(([slot]) => room[slot]?.length)) return "";
+  if (!room.light_devices?.length && (!lights.length || !TARGET_INPUTS.some(([slot]) => room[slot]?.length))) return "";
   const profiles = panel?._state?.profiles || [];
   const modeId = profiles.some((x) => x.id === panel?._targetMode) ? panel._targetMode : null;
   const ownCount = (prof) => {
-    const d = panel?._targetDrafts?.[prof.id];
-    const rs = d || (prof.rooms || {})[room.id] || {};
-    return Object.keys(rs.motion_targets || {}).length + Object.keys(rs.switch_targets || {}).length;
+    const rs = panel?._targetDrafts?.[prof.id] || (prof.rooms || {})[room.id];
+    return ownTargetCount(room, rs);
   };
   const pills = profiles.length
     ? `<div class="mode-pills" style="margin-bottom:10px;">
@@ -1783,44 +1786,23 @@ export function renderTargets(room, cat, panel = null) {
     const prof = profiles.find((x) => x.id === modeId);
     const draft = targetModeDraft(panel, prof, room.id);
     return `
-    <section class="targets">
+    <section class="targets" id="room-targets">
       <h3>Leuchten zuweisen</h3>
       ${pills}
       <p>Nur für den Modus „${escapeHtml(prof.name)}“. „Wie im Raum“ übernimmt die Grundeinstellung, alles andere gilt nur in diesem Modus.</p>
-      ${modeTargetRows(room, draft, cat, "data-rtm", modeId)}
+      ${targetRows(room, cat, draft, modeId)}
+      ${renderDeviceTargets(room, cat, draft, panel)}
       <button class="btn btn-primary" type="button" data-save-targets><ha-icon icon="mdi:content-save-outline"></ha-icon> Raum speichern</button>
     </section>`;
   }
   return `
-    <section class="targets">
+    <section class="targets" id="room-targets">
       <h3>Leuchten zuweisen</h3>
       ${pills}
-      <p>Wähle pro Melder und Taste eine oder mehrere Leuchten und Relais. Das ist die Grundeinstellung für alle Modi. Oben kannst du einen Modus wählen und dort abweichend zuweisen.
+      <p>Wähle pro Melder, Taste oder Gerät eine oder mehrere Leuchten und Relais. Die Grundeinstellung gilt für alle Modi. Oben kannst du je Modus eine andere Zuordnung festlegen.
         „Alle im Raum“ schließt auch später hinzugefügte Leuchten ein.</p>
-      ${TARGET_INPUTS.map(([slot, key, label, icon]) => {
-        if (!room[slot]?.length) return "";
-        return `<h4><ha-icon icon="${icon}"></ha-icon> ${label}</h4>
-          ${room[slot].map((id) => {
-            const selected = room[key]?.[id];
-            const count = lights.filter((e) => selected?.includes(e)).length;
-            const source = escapeHtml(nameOf(cat, id));
-            return `<div class="target-row" role="group" aria-label="${source}" data-target-map="${key}" data-source="${escapeHtml(id)}">
-              <div class="target-source" title="${escapeHtml(id)}">${source}
-                <span class="item-meta">${targetCount(selected, count, lights.length)}</span>
-              </div>
-              <div class="chips">
-                <button type="button" class="target-choice" data-target="" aria-pressed="${!selected}">
-                  <ha-icon icon="mdi:lightbulb-group-outline"></ha-icon> Alle im Raum
-                </button>
-                ${lights.map((eid) => `<button type="button" class="target-choice" data-target="${escapeHtml(eid)}"
-                    aria-pressed="${!!selected?.includes(eid)}" title="${escapeHtml(eid)}">
-                    <ha-icon icon="mdi:check"></ha-icon><ha-icon icon="mdi:plus"></ha-icon>
-                    ${targetLabel(cat, eid)}
-                  </button>`).join("")}
-              </div>
-            </div>`;
-          }).join("")}`;
-      }).join("")}
+      ${targetRows(room, cat)}
+      ${renderDeviceTargets(room, cat, null, panel)}
       <p class="item-meta">Vorschalt-Schalter gelten für den ganzen Raum. Bei eigener Auswahl werden nur passende Szenen ausgeführt. Sonst schaltet IQLight die gewählten Leuchten direkt ein oder aus. Beim Wiederherstellen werden unpassende Szenen übersprungen.</p>
       <button class="btn btn-primary" type="button" data-save-targets><ha-icon icon="mdi:content-save-outline"></ha-icon> Raum speichern</button>
     </section>`;
@@ -2184,50 +2166,27 @@ function bindTargets(root, room, panel = null) {
       panel._render();
     })
   );
-  root.querySelectorAll("[data-rtm]").forEach((el) =>
+  root.querySelectorAll("[data-rtm], [data-target]").forEach((el) =>
     el.addEventListener("click", () => {
-      const [modeId, key, source, target] = el.dataset.rtm.split("|");
-      const prof = (panel._state?.profiles || []).find((x) => x.id === modeId);
-      if (!prof) return;
-      const draft = targetModeDraft(panel, prof, room.id);
-      const map = (draft[key] = { ...(draft[key] || {}) });
-      if (!target) {
-        delete map[source];
-      } else if (target === "*") {
-        map[source] = "all";
-      } else {
-        const lights = targetLights(room);
+      const { targetMap, source: input } = el.closest(".target-row").dataset;
+      const [modeId, key, source, target] = el.dataset.rtm?.split("|") || ["", targetMap, input, el.dataset.target];
+      const prof = modeId && panel._state.profiles.find((x) => x.id === modeId);
+      if (modeId && !prof) return;
+      const owner = prof ? targetModeDraft(panel, prof, room.id) : room;
+      const map = owner[key] ||= {};
+      if (!target || (!modeId && target === "*")) delete map[source];
+      else if (target === "*") map[source] = "all";
+      else if (target === "-") map[source] = [];
+      else {
         const ids = new Set(Array.isArray(map[source]) ? map[source] : []);
         if (ids.has(target)) ids.delete(target);
         else ids.add(target);
-        map[source] = lights.filter((eid) => ids.has(eid));
+        map[source] = targetLights(room).filter((eid) => ids.has(eid));
       }
-      draft.changed = true;
+      if (prof) owner.changed = true;
       panel._render();
     })
   );
-  root.querySelectorAll(".target-row").forEach((row) => {
-    const { targetMap, source } = row.dataset;
-    const buttons = row.querySelectorAll("[data-target]");
-    buttons.forEach((button) => button.addEventListener("click", () => {
-      const id = button.dataset.target;
-      const map = room[targetMap] ||= {};
-      if (!id) {
-        delete map[source];
-      } else {
-        const ids = new Set(map[source]);
-        if (ids.has(id)) ids.delete(id);
-        else ids.add(id);
-        map[source] = targetLights(room).filter((eid) => ids.has(eid));
-      }
-      const selected = map[source];
-      for (const option of buttons) {
-        const eid = option.dataset.target;
-        option.setAttribute("aria-pressed", String(eid ? !!selected?.includes(eid) : !selected));
-      }
-      row.querySelector(".item-meta").textContent = targetCount(selected, selected?.length, buttons.length - 1);
-    }));
-  });
 }
 
 function renderRoomEditor(panel) {
@@ -2282,6 +2241,7 @@ function renderRoomEditor(panel) {
           </select>
         </label>`}
       </div>
+      ${room.automation_room ? "" : renderRoomDevices(room, cat, panel)}
       ${room.automation_room ? "" : renderTargets(room, cat, panel)}
       ${renderRoomAutomations(room, cat, panel)}
       ${room.automation_room ? "" : `<div class="room-editor-slots">
@@ -2581,6 +2541,8 @@ export function bindRoomsTab(panel) {
       switches: [],
       motion_sensors: [],
       windows: [],
+      light_devices: [],
+      device_targets: {},
     });
     panel._roomSlotFilters = {};
     panel._scrollTo = "#room-editor";
@@ -2626,7 +2588,8 @@ export function bindRoomsTab(panel) {
       panel._editRoom = openDraft(room);
       panel._roomTest = null;
       panel._roomSlotFilters = {};
-      panel._scrollTo = "#room-editor";
+      panel._targetMode = el.dataset.editTargets || null;
+      panel._scrollTo = panel._targetMode ? "#room-targets" : el.hasAttribute("data-edit-devices") ? "#room-devices" : "#room-editor";
       panel._render();
     })
   );
@@ -2968,6 +2931,14 @@ export function bindRoomsTab(panel) {
   const room = panel._editRoom;
   if (!room) return;
   bindTargets(r, room, panel);
+  const editor = r.getElementById("room-editor");
+  if (editor && !room.automation_room) {
+    bindSubPanels(editor, panel);
+    bindRoomDevices(editor, panel, room, () => {
+      const mode = panel._state.profiles?.find((p) => p.id === panel._targetMode);
+      return mode ? targetModeDraft(panel, mode, room.id) : room;
+    });
+  }
   bindPowerRules(r, room, panel);
   r.getElementById("room-automation-room")?.addEventListener("change", (e) => {
     room.automation_room = e.target.checked;
@@ -3055,6 +3026,16 @@ export function bindRoomsTab(panel) {
       r.querySelector(`[data-room-add="${el.dataset.roomAddSel}"]`).disabled = !el.value;
     })
   );
+  const removeLamp = (eid) => {
+    room.lights = (room.lights || []).filter((x) => x !== eid);
+    for (const owner of [room, ...Object.values(panel._targetDrafts || {})]) {
+      for (const key of ["motion_targets", "switch_targets", "device_targets"]) {
+        for (const [source, ids] of Object.entries(owner[key] || {})) {
+          if (Array.isArray(ids)) owner[key][source] = ids.filter((id) => id !== eid);
+        }
+      }
+    }
+  };
   r.querySelectorAll("[data-room-add]").forEach((el) =>
     el.addEventListener("click", () => {
       const slot = el.dataset.roomAdd;
@@ -3063,7 +3044,7 @@ export function bindRoomsTab(panel) {
       const eid = sel.value;
       room[slot] = [...(room[slot] || []), eid];
       if (slot === "power_switches") {
-        room.lights = (room.lights || []).filter((x) => x !== eid);
+        removeLamp(eid);
       } else if (slot === "lights") {
         room.power_switches = (room.power_switches || []).filter((x) => x !== eid);
       }
@@ -3087,7 +3068,8 @@ export function bindRoomsTab(panel) {
   r.querySelectorAll("[data-room-rm]").forEach((el) =>
     el.addEventListener("click", () => {
       const [slot, eid] = el.dataset.roomRm.split("|");
-      room[slot] = (room[slot] || []).filter((x) => x !== eid);
+      if (slot === "lights") removeLamp(eid);
+      else room[slot] = (room[slot] || []).filter((x) => x !== eid);
       panel._render();
     })
   );
@@ -3107,28 +3089,20 @@ export function bindRoomsTab(panel) {
       panel._showToast(powerError, true);
       return;
     }
+    // Send room and mode assignments together. A running device must never briefly
+    // see just the default assignment before the active mode's selection arrives.
+    const mode_targets = {};
+    for (const [mode, draft] of Object.entries(panel._targetDrafts || {})) {
+      const { changed, ...targets } = draft;
+      if (changed) mode_targets[mode] = { base: draftBase(draft), targets };
+    }
     const res = await call(
-      { type: "iqlight/room/save", room, base: room.id ? draftBase(room) : undefined },
+      { type: "iqlight/room/save", room, base: room.id ? draftBase(room) : undefined, mode_targets },
       `Raum „${room.name}“ gespeichert`
     );
     if (!res) return;
     const rid = (room.id = res.room.id);
     if (await saveLampMatch(panel, room, call)) {
-      for (const [modeId, draft] of Object.entries(panel._targetDrafts || {})) {
-        if (!draft.changed) continue;
-        const current = (panel._state.profiles || []).find((x) => x.id === modeId);
-        if (!current) continue;
-        const prof = clone(current);
-        prof.rooms = prof.rooms || {};
-        const rs = prof.rooms[rid] || emptyRoomSettings(prof.room_defaults);
-        rs.motion_targets = draft.motion_targets || {};
-        rs.switch_targets = draft.switch_targets || {};
-        prof.rooms[rid] = rs;
-        await call(
-          { type: "iqlight/profile/save", profile: prof, base: current },
-          `Leuchtenzuordnung für „${prof.name}“ gespeichert`
-        );
-      }
       panel._scrollTo = roomCardSelector(rid);
       closeRoomEditor(panel);
       panel._render();
@@ -4044,7 +4018,7 @@ export function renderSingleRoomModeBody(profile, room, cat, openSubPanels = nul
   }
 
   return `
-    ${renderModeTargets(room, rs, cat, openSubPanels)}
+    ${renderModeTargets(room, rs, cat, openSubPanels, live.canCopy ? profile.id : null)}
     ${
       powerList.length
         ? `<div class="power-note">
@@ -4096,7 +4070,7 @@ export function renderSingleRoomModeBody(profile, room, cat, openSubPanels = nul
       }`
     )}
     ${renderBaseLight(room, rs, profile, cat, openSubPanels, { sun: DAYLIGHT.status, queries })}
-    ${renderDeviceLights(room, rs, cat, openSubPanels, { queries, live })}
+    ${renderDeviceLights(room, rs, cat, openSubPanels, { live })}
 
     ${
       motionSensors.length === 0
@@ -4464,7 +4438,7 @@ export function renderModeRooms(panel) {
           const hasOwn =
             rs.off.length ||
             motionExceptions(room, rs).length ||
-            rs.device_lights.length ||
+            room.light_devices?.length || rs.device_lights.length ||
             !categoryFlag(rs, "use_global_motion") ||
             !categoryFlag(rs, "use_global_brightness") ||
             !categoryFlag(rs, "use_global_switch") ||
@@ -4485,7 +4459,7 @@ export function renderModeRooms(panel) {
                 <span class="badge ${b.switch_action === "ignore" ? "badge-lock" : "badge-info"}">${escapeHtml(switchActionShort(b.switch_action))}</span>
                 ${b.window_action !== "normal" ? `<span class="badge badge-lock">${escapeHtml(windowActionLabel(b.window_action))}</span>` : ""}
                 ${activeBaseLight(p, rs, roomOnlyRelays(room, cat)) ? `<span class="badge badge-info">Grundlicht</span>` : ""}
-                ${activeDevices(rs).length ? `<span class="badge badge-info">Gerätelicht</span>` : ""}
+                ${activeDevices(rs, room).length ? `<span class="badge badge-info">Gerätelicht</span>` : ""}
                 ${hasOwn ? `<span class="badge badge-info">eigene Regeln</span>` : ""}
               </span>
               <span class="item-meta" style="width:100%;">Start: ${escapeHtml(activateSummary(start.action, roomOnlyRelays(room, cat) ? null : start) + startScene)} · ${escapeHtml(behaviorSummary(b))}</span>
@@ -5087,28 +5061,6 @@ function bindSingleRoomModeEvents(panel, p, { onDirty = null, root = null } = {}
     })
   );
   bindSubPanels(r, panel);
-  r.querySelectorAll("[data-mrt]").forEach((el) =>
-    el.addEventListener("click", () => {
-      const [rid, key, source, target] = el.dataset.mrt.split("|");
-      const room = (panel._state?.rooms || []).find((x) => x.id === rid);
-      if (!room) return;
-      const rs = settingsFor(rid);
-      const map = (rs[key] = { ...(rs[key] || {}) });
-      if (!target) {
-        delete map[source];
-      } else if (target === "*") {
-        map[source] = "all";
-      } else {
-        const lights = targetLights(room);
-        const ids = new Set(Array.isArray(map[source]) ? map[source] : []);
-        if (ids.has(target)) ids.delete(target);
-        else ids.add(target);
-        map[source] = lights.filter((eid) => ids.has(eid));
-      }
-      markDirty();
-      panel._render();
-    })
-  );
   const variantAt = (ref) => {
     const [rid, idx] = ref.split("|");
     const rs = settingsFor(rid);

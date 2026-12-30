@@ -596,17 +596,26 @@ test("Leuchtenzuordnung je Modus: Raum-Standard und eigene Auswahl", () => {
     switch_targets: { "event.t1": ["light.a"] },
   };
   const closed = renderModeTargets(room, {}, {});
-  assert.match(closed, /wie im Raum \(alle Modi\)/);
+  assert.match(closed, /wie im Raum/);
   assert.match(closed, /light\.a|→/);
   const open = new Set(["targets:hwr:open"]);
-  const inherited = renderModeTargets(room, {}, {}, open);
-  assert.match(inherited, /data-mrt="hwr\|switch_targets\|event\.t1\|" aria-pressed="true"/);
+  const inherited = renderModeTargets(room, {}, {}, open, "normal");
+  assert.doesNotMatch(inherited, /data-mrt|data-rtm|data-target=/);
+  assert.match(inherited, /data-room-edit="hwr" data-edit-targets="normal"/);
   const own = renderModeTargets(room, { switch_targets: { "event.t1": ["light.b"] } }, {}, open);
   assert.match(own, /in diesem Modus angepasst/);
-  assert.match(own, /data-mrt="hwr\|switch_targets\|event\.t1\|light\.b"\s+aria-pressed="true"/);
-  assert.match(own, /data-mrt="hwr\|switch_targets\|event\.t1\|" aria-pressed="false"/);
+  assert.match(own, /→ light\.b/);
   const all = renderModeTargets(room, { switch_targets: { "event.t1": "all" } }, {}, open);
-  assert.match(all, /data-mrt="hwr\|switch_targets\|event\.t1\|\*" aria-pressed="true"/);
+  assert.match(all, /→ Alle im Raum/);
+  const none = renderModeTargets(room, { switch_targets: { "event.t1": [] } }, {}, open);
+  assert.match(none, /→ Keine Leuchte/);
+  const panel = { _targetMode: "normal", _state: { profiles: [{ id: "normal", name: "Normal", rooms: {} }] } };
+  const draft = () => renderTargets(room, {}, panel);
+  assert.match(draft(), /data-rtm="normal\|switch_targets\|event\.t1\|" aria-pressed="true"/);
+  panel._targetDrafts.normal.switch_targets["event.t1"] = "all";
+  assert.match(draft(), /data-rtm="normal\|switch_targets\|event\.t1\|\*" aria-pressed="true"/);
+  panel._targetDrafts.normal.switch_targets["event.t1"] = [];
+  assert.match(draft(), /data-rtm="normal\|switch_targets\|event\.t1\|-" aria-pressed="true"/);
 });
 
 test("Wie Hue: Abdunkeln vor dem Ausschalten", () => {
@@ -924,7 +933,7 @@ test("Raumkarte nennt, was im aktiven Modus von Global abweicht", () => {
   });
   assert.match(card("normal"), /class="room-slots room-rule-sources"/);
   assert.doesNotMatch(card("normal"), /rule-eig|rule-aus/);
-  assert.match(card("besuch"), /title="Grundlicht: Eigene".*?>Grundlicht<\/span>\s*<b class="rule-val rule-eig">Eig<\/b>/s);
+  assert.match(card("besuch"), /title="Grundlicht: Eigene".*?>Grundlicht<\/span>\s*<b class="rule-val rule-eig">Eigene<\/b>/s);
   assert.match(
     card("besuch"),
     /Modus „Besuch“ · Modus-Start: Global · Grundlicht: Eigene · Bewegungsmelder: Global · Helligkeit: Global · Lichtschalter: Global · Fenster: Global/
@@ -947,7 +956,7 @@ test("Raumkarte: nur Regeln, die es im Raum gibt", () => {
   assert.deepEqual(sources(legacy, { lights: ["light.a"], switches: ["event.t"], windows: ["binary_sensor.f"] }), [
     "Modus-Start Global", "Grundlicht Global", "Lichtschalter Eigene", "Fenster Eigene",
   ]);
-  assert.match(renderRoomRuleSources(normal, { id: "r", lights: ["light.a"] }, {}), /rule-glo">Glo</);
+  assert.match(renderRoomRuleSources(normal, { id: "r", lights: ["light.a"] }, {}), /rule-glo">Global</);
   assert.equal(renderRoomRuleSources(undefined, { id: "r", switches: ["event.t"] }, {}), "");
 });
 
@@ -957,22 +966,22 @@ test("Raumkarte: auch was neben Global gilt, und kein „sonst“ ohne Rest", ()
   };
   const html = (rs, mode) =>
     renderRoomRuleSources({ id: "n", name: "N", ...mode, room_defaults: { motion_enabled: true }, rooms: { r: { ...emptyRoomSettings(), ...rs } } }, room, {});
-  assert.match(html({ variants: [{ name: "Im Bett" }] }), /title="Bewegungsmelder: Global, 1 Variante".*?>Bewegung<\/span>\s*<b class="rule-val rule-glo">Glo\*<\/b>/s);
+  assert.match(html({ variants: [{ name: "Im Bett" }] }), /title="Bewegungsmelder: Global, 1 Variante".*?>Bewegung<\/span>\s*<b class="rule-val rule-glo">Global\*<\/b>/s);
   assert.match(
     html({ motion_time_from: "22:00", motion_time_to: "06:00" }),
-    /title="Bewegungsmelder: Global, nur 22:00–06:00 Uhr".*?>Bewegung<\/span>\s*<b class="rule-val rule-glo">Glo\*<\/b>/s
+    /title="Bewegungsmelder: Global, nur 22:00–06:00 Uhr".*?>Bewegung<\/span>\s*<b class="rule-val rule-glo">Global\*<\/b>/s
   );
-  assert.match(html({ motion_targets: { "binary_sensor.m": ["light.a"] } }), /title="Leuchtenzuordnung: angepasst".*?>Leuchten<\/span>\s*<b class="rule-val rule-eig">Eig<\/b>/s);
+  assert.match(html({ motion_targets: { "binary_sensor.m": ["light.a"] } }), /title="Leuchtenzuordnung: angepasst".*?>Leuchten<\/span>\s*<b class="rule-val rule-eig">Eigene<\/b>/s);
   assert.doesNotMatch(html({ motion_targets: { "binary_sensor.weg": ["light.a"] } }), /Leuchten/);
   // A scene for the whole room goes before the exceptions, the rules do not count them either.
   const exception = { motion_light_overrides: { "light.a": { mode: "off" } } };
-  assert.match(html(exception), /title="Bewegungsmelder: Global, 1 Ausnahme".*?>Bewegung<\/span>\s*<b class="rule-val rule-glo">Glo\*<\/b>/s);
-  assert.doesNotMatch(html({ ...exception, motion_scene: "scene.x" }), /Glo\*/);
+  assert.match(html(exception), /title="Bewegungsmelder: Global, 1 Ausnahme".*?>Bewegung<\/span>\s*<b class="rule-val rule-glo">Global\*<\/b>/s);
+  assert.doesNotMatch(html({ ...exception, motion_scene: "scene.x" }), /Global\*/);
   const base = { base_light_overrides: { "light.a": { mode: "off" } } };
-  assert.doesNotMatch(html(base), /Glo\*/); // the mode has no Grundlicht
+  assert.doesNotMatch(html(base), /Global\*/); // the mode has no Grundlicht
   assert.match(
     html(base, { base_light: { enabled: true } }),
-    /title="Grundlicht: Global, 1 Ausnahme".*?>Grundlicht<\/span>\s*<b class="rule-val rule-glo">Glo\*<\/b>/s
+    /title="Grundlicht: Global, 1 Ausnahme".*?>Grundlicht<\/span>\s*<b class="rule-val rule-glo">Global\*<\/b>/s
   );
   const all = ["use_global_activate", "use_global_base_light", "use_global_motion", "use_global_switch"];
   assert.doesNotMatch(html({ off: all }), /rule-glo/);

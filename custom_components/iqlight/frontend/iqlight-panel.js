@@ -1,6 +1,6 @@
-/* IQLight 0.55.0 · native ES module sidebar panel · zero build step */
-import { NAV_CSS, renderAppSwitch } from "./iqlight-navigation.js?v=0.55.0";
-import { DESIGN_CSS, LOGO, masterSwitch } from "./iqlight-design.js?v=0.55.0";
+/* IQLight 0.56.0 · native ES module sidebar panel · zero build step */
+import { NAV_CSS, renderAppSwitch } from "./iqlight-navigation.js?v=0.56.0";
+import { DESIGN_CSS, LOGO, masterSwitch } from "./iqlight-design.js?v=0.56.0";
 import {
   PRESET_COLORS,
   PRESET_ICONS,
@@ -17,8 +17,8 @@ import {
   percentToBrightness,
   profileStatsText,
   renderIconPicker,
-} from "./iqlight-utils.js?v=0.55.0";
-import { bindCombinedTab, renderCombinedTab } from "./iqlight-combined.js?v=0.55.0";
+} from "./iqlight-utils.js?v=0.56.0";
+import { bindCombinedTab, renderCombinedTab } from "./iqlight-combined.js?v=0.56.0";
 import {
   bindModeRooms,
   bindRoomsTab,
@@ -28,9 +28,9 @@ import {
   renderRoomsTab,
   roomEditorDirty,
   setDaylightContext,
-} from "./iqlight-rooms.js?v=0.55.0";
-import { bindCardDrag } from "./iqlight-sort.js?v=0.55.0";
-import { bindDaylightTab, renderDaylightTab } from "./iqlight-daylight.js?v=0.55.0";
+} from "./iqlight-rooms.js?v=0.56.0";
+import { bindCardDrag } from "./iqlight-sort.js?v=0.56.0";
+import { bindDaylightTab, renderDaylightTab } from "./iqlight-daylight.js?v=0.56.0";
 import {
   OVERVIEW_CSS,
   bindOverviewTab,
@@ -39,11 +39,11 @@ import {
   litRooms,
   renderOverviewTab,
   tickOverview,
-} from "./iqlight-overview.js?v=0.55.0";
-import { LOG_CSS, bindLogTab, renderLogTab, tickLog } from "./iqlight-log.js?v=0.55.0";
+} from "./iqlight-overview.js?v=0.56.0";
+import { LOG_CSS, bindLogTab, renderLogTab, tickLog } from "./iqlight-log.js?v=0.56.0";
 
-const FRONTEND_VERSION = "0.55.0";
-const PANEL_TAG = "iqlight-panel-0-55-0";
+const FRONTEND_VERSION = "0.56.0";
+const PANEL_TAG = "iqlight-panel-0-56-0";
 
 // Lamps report their new state a moment after the command (Hue up to a few seconds).
 const LIGHTS_SETTLE_MS = 5000;
@@ -588,7 +588,15 @@ input[type="color"] {
   background: rgba(128,128,128,0.08);
 }
 .room-slot b { margin-left: auto; }
-.room-rule-sources { margin-top: 8px; }
+.room-rule-sources { margin-top: 8px; container: room-rules / inline-size; }
+.rule-slot { flex-wrap: wrap; row-gap: 2px; }
+.rule-slot .rule-val { white-space: nowrap; }
+@container room-rules (max-width: 320px) {
+  .rule-slot { padding-inline: 6px; column-gap: 4px; }
+}
+@container room-rules (max-width: 292px) {
+  .rule-slot ha-icon { display: none; }
+}
 .rule-slot .rule-val.rule-glo { color: var(--iq-muted); font-weight: 600; }
 .rule-slot .rule-val.rule-eig { color: var(--iq-link); }
 .rule-slot .rule-val.rule-aus { color: color-mix(in srgb, #f59e0b 45%, var(--iq-ink)); }
@@ -855,6 +863,18 @@ details.room-box[open] > summary { margin-bottom: 10px; }
 .power-rule h4:first-child { margin-top: 0; }
 [data-base-card] h4, [data-device-card] h4 { margin: 16px 0 6px; font-size: 14px; color: var(--iq-link); }
 .power-rule .chips { margin-top: 8px; }
+#room-devices .dl-device + [data-dv-new] { margin-top: 12px; }
+@container panel (min-width: 820px) {
+  .dl-config { display: grid; grid-template-columns: minmax(0, 42%) minmax(0, 1fr); grid-template-rows: auto 1fr; column-gap: 24px; }
+  .dl-sensors { grid-column: 2; grid-row: 1 / 3; }
+  .dl-sensors h4 { margin-top: 0; }
+}
+.dl-assignment { display: flex; align-items: center; gap: 6px; margin-top: 12px; }
+.dl-assignment ha-icon { color: var(--iq-link); --mdc-icon-size: 17px; }
+.dl-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.dl-device, .dl-trigger, .target-source, .target-choice { overflow-wrap: anywhere; min-width: 0; }
+.target-row > div { min-width: 0; }
+.target-choice { max-width: 100%; }
 .dl-device { margin: 10px 0 0; padding: 4px 12px 12px; background: var(--iq-surface); }
 .dl-device .fold-toggle { width: 100%; font-size: 14px; }
 .dl-device .fold-toggle > ha-icon { display: block; color: var(--iq-muted); }
