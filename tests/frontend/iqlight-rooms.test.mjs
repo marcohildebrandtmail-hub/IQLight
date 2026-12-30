@@ -905,12 +905,12 @@ test("saving one room's rules keeps changes saved elsewhere meanwhile", () => {
   assert.deepEqual(mergeRoomRules(undefined, draft, "bad"), draft);
 });
 
-test("Raumkarte zeigt Global oder Eigene je Regel des aktiven Modus", () => {
+test("Raumkarte nennt, was im aktiven Modus von Global abweicht", () => {
   const room = {
     id: "flur", name: "Flur EG", icon: "mdi:door", lights: ["light.flur"],
     motion_sensors: ["binary_sensor.m"], switches: ["event.t"], windows: ["binary_sensor.f"],
   };
-  const own = { use_global_motion: true, use_global_brightness: true, use_global_switch: false, use_global_window: true };
+  const own = { ...emptyRoomSettings(), use_global_base_light: false };
   const profiles = [
     { id: "normal", name: "Natürliches Licht", room_defaults: {}, rooms: {} },
     { id: "besuch", name: "Besuch", room_defaults: {}, rooms: { flur: own } },
@@ -918,23 +918,55 @@ test("Raumkarte zeigt Global oder Eigene je Regel des aktiven Modus", () => {
   const card = (active) => renderRoomsTab({
     _state: { rooms: [room], profiles, active_profile_id: active, room_status: {}, enabled: true }, _catalog: {},
   });
-  assert.match(card("normal"), />Global \| Global \| Global \| Global</);
-  assert.match(card("besuch"), />Global \| Global \| <b>Eigene<\/b> \| Global</);
-  assert.match(card("besuch"), /Modus „Besuch“ · Bewegungsmelder: Global · Helligkeit: Global · Lichtschalter: Eigene · Fenster: Global/);
+  assert.match(card("normal"), />Alles Global</);
+  assert.match(card("besuch"), /><b>Grundlicht: Eigene<\/b>\s\| sonst Global</);
+  assert.match(
+    card("besuch"),
+    /Modus „Besuch“ · Modus-Start: Global · Grundlicht: Eigene · Bewegungsmelder: Global · Helligkeit: Global · Lichtschalter: Global · Fenster: Global/
+  );
 });
 
-test("Raumkarte: Regeln, die es im Raum nicht gibt, stehen als Strich", () => {
-  const sources = (profile, room) => roomRuleSources(profile, { id: "r", ...room }, {}).map((r) => r.source);
+test("Raumkarte: nur Regeln, die es im Raum gibt", () => {
+  const sources = (profile, room) =>
+    roomRuleSources(profile, { id: "r", ...room }, {}).map((r) => `${r.label} ${r.source}`);
   const normal = { id: "normal", name: "N", room_defaults: {}, rooms: {} };
-  assert.deepEqual(sources(normal, { switches: ["event.t"] }), [null, null, "Global", null]);
+  assert.deepEqual(sources(normal, { switches: ["event.t"] }), ["Modus-Start Global", "Lichtschalter Global"]);
   // Like the rules drawer: no brightness rule while the motion sensors are off.
   const motionOff = { ...normal, room_defaults: { motion_enabled: false } };
-  assert.deepEqual(sources(motionOff, { lights: ["light.a"], motion_sensors: ["binary_sensor.m"] }), ["Global", null, null, null]);
-  // Rules saved before the per-category switches only have use_defaults.
+  assert.deepEqual(sources(motionOff, { lights: ["light.a"], motion_sensors: ["binary_sensor.m"] }), [
+    "Modus-Start Global", "Grundlicht Global", "Bewegungsmelder Global",
+  ]);
+  // Rules saved before the per-category switches only have use_defaults. It never covered
+  // the Modus-Start and the Grundlicht.
   const legacy = { ...normal, rooms: { r: { use_defaults: false } } };
-  assert.deepEqual(sources(legacy, { switches: ["event.t"], windows: ["binary_sensor.f"] }), [null, null, "Eigene", "Eigene"]);
-  assert.equal(renderRoomRuleSources(normal, { id: "r", lights: ["light.a"] }, {}), "");
+  assert.deepEqual(sources(legacy, { lights: ["light.a"], switches: ["event.t"], windows: ["binary_sensor.f"] }), [
+    "Modus-Start Global", "Grundlicht Global", "Lichtschalter Eigene", "Fenster Eigene",
+  ]);
+  assert.match(renderRoomRuleSources(normal, { id: "r", lights: ["light.a"] }, {}), />Alles Global</);
   assert.equal(renderRoomRuleSources(undefined, { id: "r", switches: ["event.t"] }, {}), "");
+});
+
+test("Raumkarte: auch was neben Global gilt, und kein „sonst“ ohne Rest", () => {
+  const room = {
+    id: "r", lights: ["light.a", "light.b"], motion_sensors: ["binary_sensor.m"], switches: ["event.t"], windows: [],
+  };
+  const line = (rs) =>
+    renderRoomRuleSources({ id: "n", name: "N", room_defaults: { motion_enabled: true }, rooms: { r: { ...emptyRoomSettings(), ...rs } } }, room, {})
+      .replace(/<div[^>]*>|<\/div>/g, "")
+      .replaceAll("\u00a0", " "); // keeps the "|" at the end of a line
+  assert.equal(line({ variants: [{ name: "Im Bett" }] }), "<b>Bewegungsmelder: Global, 1 Variante</b> | sonst Global");
+  assert.equal(
+    line({ motion_time_from: "22:00", motion_time_to: "06:00" }),
+    "<b>Bewegungsmelder: Global, nur 22:00–06:00 Uhr</b> | sonst Global"
+  );
+  assert.equal(line({ motion_targets: { "binary_sensor.m": ["light.a"] } }), "<b>Leuchtenzuordnung: angepasst</b> | sonst Global");
+  assert.equal(line({ motion_targets: { "binary_sensor.weg": ["light.a"] } }), "Alles Global");
+  // A scene for the whole room goes before the exceptions, the rules do not count them either.
+  const exception = { motion_light_overrides: { "light.a": { mode: "off" } } };
+  assert.equal(line(exception), "<b>Bewegungsmelder: Global, 1 Ausnahme</b> | sonst Global");
+  assert.equal(line({ ...exception, motion_scene: "scene.x" }), "Alles Global");
+  const all = ["use_global_activate", "use_global_base_light", "use_global_motion", "use_global_switch"];
+  assert.doesNotMatch(line({ off: all }), /Global/);
 });
 
 test("Mehrere Schalter unter Eigene: jede Taste einzeln sichtbar mit Ziel-Leuchte und eingeklapptem Raum-Standard", () => {

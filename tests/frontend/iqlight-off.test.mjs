@@ -8,6 +8,7 @@ import {
   emptyRoomSettings,
   renderRoomRuleSources,
   renderSingleRoomModeBody,
+  roomRuleSources,
   roomsWithOwnActivate,
 } from "../../custom_components/iqlight/frontend/iqlight-rooms.js";
 import { countConfiguredRooms } from "../../custom_components/iqlight/frontend/iqlight-utils.js";
@@ -106,8 +107,35 @@ test("Aus and back: Global and Eigene are as before", () => {
 
 test("room card: „Aus“ stands out next to Global", () => {
   const rs = { ...emptyRoomSettings(), off: ["use_global_switch"], use_global_window: false };
-  assert.match(renderRoomRuleSources(profile(rs), ROOM, cat), />Global \| Global \| <b>Aus<\/b> \| <b>Eigene<\/b></);
+  assert.match(renderRoomRuleSources(profile(rs), ROOM, cat), /><b>Lichtschalter: Aus<\/b>\s\| <b>Fenster: Eigene<\/b>\s\| sonst Global</);
   // Without motion there is nothing the brightness could decide about.
-  rs.off = ["use_global_motion"];
-  assert.match(renderRoomRuleSources(profile(rs), ROOM, cat), />\u003cb>Aus<\/b> \| – \| Global \|/);
+  rs.off = ["use_global_motion", "use_global_brightness"];
+  assert.match(renderRoomRuleSources(profile(rs), ROOM, cat), /><b>Bewegungsmelder: Aus<\/b>\s\| <b>Fenster: Eigene<\/b>\s\| sonst Global</);
+});
+
+test("room card: names the same cards as the mode rules, with what is chosen there", () => {
+  // A new card with Global | Eigene | Aus needs its line in ROOM_RULES, otherwise this fails.
+  const names = { 1: "Global", 0: "Eigene", off: "Aus" };
+  const inRules = (p, room) =>
+    [...renderSingleRoomModeBody(p, room, cat, new Set()).matchAll(/aria-pressed="true" data-mrcat="[^"|]*\|([^"|]+)\|([^"|]+)"/g)]
+      .map(([, flag, value]) => [flag, names[value]]);
+  const onCard = (p, room) => roomRuleSources(p, room, cat).map((r) => [r.flag, r.source]);
+  const rooms = [
+    ROOM,
+    { ...ROOM, motion_sensors: [] },
+    { ...ROOM, switches: [], windows: [] },
+    { ...ROOM, lights: [] },
+    { ...ROOM, lights: ["switch.relais"] },
+  ];
+  for (const room of rooms) {
+    for (const flag of [null, ...FLAGS]) {
+      for (const value of ["0", "off"]) {
+        const rs = emptyRoomSettings();
+        const p = profile(rs);
+        if (flag) chooseRuleSource(p, rs, flag, value, { room, cat });
+        assert.deepEqual(onCard(p, room), inRules(p, room), `${flag} ${value}`);
+      }
+    }
+  }
+  assert.deepEqual(onCard(profile(emptyRoomSettings()), ROOM).map(([flag]) => flag), FLAGS);
 });
