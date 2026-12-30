@@ -1,4 +1,4 @@
-/* IQLight 0.52.0 · rooms tab and per-mode room rules · zero dependencies */
+/* IQLight 0.52.1 · rooms tab and per-mode room rules · zero dependencies */
 import {
   LIGHT_KIND_META,
   brightnessToPercent,
@@ -13,7 +13,7 @@ import {
   openDraft,
   percentToBrightness,
   roomKindMeta,
-} from "./iqlight-utils.js?v=0.52.0";
+} from "./iqlight-utils.js?v=0.52.1";
 import {
   bindLampMatch,
   dropLampMatch,
@@ -21,8 +21,8 @@ import {
   renderLampLevel,
   renderLampMatch,
   saveLampMatch,
-} from "./iqlight-match.js?v=0.52.0";
-import { bindCardDrag } from "./iqlight-sort.js?v=0.52.0";
+} from "./iqlight-match.js?v=0.52.1";
+import { bindCardDrag } from "./iqlight-sort.js?v=0.52.1";
 import {
   EMPTY_BASE_LIGHT,
   activeBaseLight,
@@ -38,7 +38,7 @@ import {
   motionExceptions,
   renderMotionLamps,
   usesGlobalBase,
-} from "./iqlight-base.js?v=0.52.0";
+} from "./iqlight-base.js?v=0.52.1";
 
 export const SWITCH_ACTIONS = [
   ["ignore", "Nichts tun (Schalter gesperrt)"],
@@ -321,6 +321,7 @@ function categoryFlag(rs, flag) {
   if (flag === "use_global_activate" && typeof rs?.[flag] !== "boolean") {
     return !rs?.on_activate || rs.on_activate === "keep";
   }
+  if (flag === "use_global_base_light") return usesGlobalBase(rs);
   return typeof rs?.[flag] === "boolean" ? rs[flag] : rs?.use_defaults !== false;
 }
 
@@ -339,37 +340,67 @@ const OFF_BEHAVIOR = {
   use_global_window: { window_action: "normal", window_delay_seconds: 0 },
 };
 
-const exceptionCount = (n) => (n ? `${n} ${n === 1 ? "Ausnahme" : "Ausnahmen"}` : "");
+const counted = (n, one, many) => (n ? `${n} ${n === 1 ? one : many}` : "");
+const exceptionCount = (n) => counted(n, "Ausnahme", "Ausnahmen");
+const variantCount = (n) => counted(n, "Variante", "Varianten");
 
-/** Per rule category: does the room follow the mode's defaults, its own rules or none („Aus“)?
- *  `source` is null where the room has no such rule (same conditions as the rules drawer).
- *  `note`: lamps with an exception on motion. */
-export function roomRuleSources(profile, room, cat) {
-  const rs = (profile?.rooms || {})[room.id];
-  const defaults = roomOnlyRelays(room, cat) ? relayDefaults(profile?.room_defaults) : profile?.room_defaults;
-  const motion = (room.motion_sensors || []).length > 0;
-  const moves = motion && effectiveRoomBehavior(defaults, rs).motion_enabled;
-  return [
-    ["Bewegungsmelder", "use_global_motion", motion, moves ? exceptionCount(motionExceptions(room, rs).length) : ""],
-    ["Helligkeit", "use_global_brightness", moves],
-    ["Lichtschalter", "use_global_switch", (room.switches || []).length > 0],
-    ["Fenster", "use_global_window", (room.windows || []).length > 0],
-  ].map(([label, flag, used, note = ""]) => ({
-    label,
-    source: !used ? null : isSwitchedOff(rs, flag) ? "Aus" : categoryFlag(rs, flag) ? "Global" : "Eigene",
-    note,
-  }));
+/** Does one scene decide about all lamps on motion? Then exceptions of single lamps rest. */
+function motionByScene(defaults, rs, b, relay) {
+  const base = relay ? null : baseMotionLight(defaults, rs);
+  return base ? base.mode === "scene" : (!b.motion_daylight || relay) && Boolean(rs?.motion_scene);
 }
 
-/** One line for the room card, e.g. "Global | Eigene | Global | –". */
+/** What applies in the card „Bewegungsmelder“ on top of "Global". */
+function motionNotes({ room, rs, defaults, b, relay, global }) {
+  const own = global && rs?.motion_time_from && rs.motion_time_to;
+  return [
+    b.motion_enabled && !motionByScene(defaults, rs, b, relay) ? exceptionCount(motionExceptions(room, rs).length) : "",
+    variantCount((rs?.variants || []).length),
+    b.motion_enabled && own ? `nur ${rs.motion_time_from}–${rs.motion_time_to} Uhr` : "",
+  ].filter(Boolean).join(", ");
+}
+
+/** Every card with Global | Eigene | Aus in the mode rules of a room, in their order. The room
+ *  card names them from here, so a new card needs its line too (a test compares both).
+ *  `used`: does the room have the card? `note`: what differs although the card is on "Global". */
+const ROOM_RULES = [
+  { flag: "use_global_activate", label: "Modus-Start" },
+  { flag: "use_global_base_light", label: "Grundlicht", used: ({ room }) => targetLights(room).length > 0 },
+  { flag: "use_global_motion", label: "Bewegungsmelder", used: ({ room }) => room.motion_sensors?.length > 0, note: motionNotes },
+  { flag: "use_global_brightness", label: "Helligkeit", used: ({ room, b }) => room.motion_sensors?.length > 0 && b.motion_enabled },
+  { flag: "use_global_switch", label: "Lichtschalter", used: ({ room }) => room.switches?.length > 0 },
+  { flag: "use_global_window", label: "Fenster", used: ({ room }) => room.windows?.length > 0 },
+];
+
+/** Per card the room has: does it follow the mode's defaults, its own rules or none („Aus“)? */
+export function roomRuleSources(profile, room, cat) {
+  const rs = (profile?.rooms || {})[room.id];
+  const relay = roomOnlyRelays(room, cat);
+  const defaults = relay ? relayDefaults(profile?.room_defaults) : profile?.room_defaults;
+  const ctx = { room, rs, defaults, relay, b: effectiveRoomBehavior(defaults, rs) };
+  return ROOM_RULES.filter(({ used }) => !used || used(ctx)).map(({ flag, label, note }) => {
+    const global = categoryFlag(rs, flag);
+    if (isSwitchedOff(rs, flag)) return { flag, label, source: "Aus", note: "" };
+    return { flag, label, source: global ? "Global" : "Eigene", note: note?.({ ...ctx, global }) || "" };
+  });
+}
+
+/** One line for the room card: what differs from "Global" by name, the rest in one word,
+ *  e.g. "Grundlicht: Eigene | Fenster: Aus | sonst Global" or "Alles Global". */
 export function renderRoomRuleSources(profile, room, cat) {
-  const sources = profile ? roomRuleSources(profile, room, cat) : [];
-  if (!sources.some((r) => r.source)) return "";
-  const text = (r) => [r.source, r.note].filter(Boolean).join(", ");
-  const title = `Modus „${profile.name}“ · ${sources.map((r) => `${r.label}: ${text(r) || "nicht vorhanden"}`).join(" · ")}`;
-  return `<div class="item-meta room-rule-sources" title="${escapeHtml(title)}">${sources
-    .map((r) => (r.source && (r.source !== "Global" || r.note) ? `<b>${text(r)}</b>` : r.source || "–"))
-    .join(" | ")}</div>`;
+  if (!profile) return "";
+  const rules = roomRuleSources(profile, room, cat);
+  const text = (r) => `${r.label}: ${[r.source, r.note].filter(Boolean).join(", ")}`;
+  const differs = rules.filter((r) => r.source !== "Global" || r.note).map(text);
+  if (ownTargetCount(room, (profile.rooms || {})[room.id])) differs.unshift("Leuchtenzuordnung: angepasst");
+  const rest = !differs.length ? "Alles Global" : rules.some((r) => r.source === "Global" && !r.note) ? "sonst Global" : "";
+  const title = `Modus „${profile.name}“ · ${rules.map(text).join(" · ")}`;
+  return `<div class="item-meta room-rule-sources" title="${escapeHtml(title)}">${[
+    ...differs.map((part) => `<b>${escapeHtml(part)}</b>`),
+    rest,
+  ]
+    .filter(Boolean)
+    .join("\u00a0| ")}</div>`;
 }
 
 /** What a room does when the mode starts: the mode's global default or its own choice. */
@@ -1454,6 +1485,15 @@ const TARGET_INPUTS = [
   ["switches", "switch_targets", "Lichtschalter / Taster", "mdi:light-switch"],
 ];
 
+/** Sensors and switches whose lamps this mode assigns differently than the room does. */
+function ownTargetCount(room, rs) {
+  if (!targetLights(room).length) return 0;
+  return TARGET_INPUTS.reduce(
+    (n, [slot, key]) => n + (room[slot] || []).filter((id) => rs?.[key]?.[id] !== undefined).length,
+    0
+  );
+}
+
 export function targetLights(room) {
   return (room.lights || []).filter(
     (id) => /^(light|switch|wled_device)\./.test(id) && !room.power_switches?.includes(id)
@@ -1533,10 +1573,7 @@ export function renderModeTargets(room, rs, cat, openSubPanels = null) {
     const picked = lights.filter((e) => selected.includes(e)).map((e) => nameOf(cat, e));
     return picked.join(", ") || "Keine Leuchte";
   };
-  const ownCount = TARGET_INPUTS.reduce(
-    (n, [slot, key]) => n + (room[slot] || []).filter((id) => rs?.[key]?.[id] !== undefined).length,
-    0
-  );
+  const ownCount = ownTargetCount(room, rs);
   const key = `targets:${room.id}`;
   const isOpen = isSubPanelOpen(openSubPanels, key, false);
   const summary = TARGET_INPUTS.flatMap(([slot, tkey, , icon]) =>
@@ -3469,10 +3506,8 @@ export function renderSingleRoomModeBody(profile, room, cat, openSubPanels = nul
   const luxOpts = slotOptions(cat, "lux_sensor", room.area_id);
 
   // A scene for the whole room goes before the exceptions of single lamps.
-  const motionByScene = baseMotion
-    ? baseMotion.mode === "scene"
-    : (!b.motion_daylight || relay) && Boolean(rs.motion_scene);
-  const exceptions = b.motion_enabled && !motionByScene ? motionExceptions(room, rs).length : 0;
+  const byScene = motionByScene(defaults, rs, b, relay);
+  const exceptions = b.motion_enabled && !byScene ? motionExceptions(room, rs).length : 0;
 
   // Human-readable global hints
   const globalMotionParts = [defaults.motion_enabled ? "Aktiv" : "Aus"];
@@ -3905,7 +3940,7 @@ export function renderSingleRoomModeBody(profile, room, cat, openSubPanels = nul
                     (exceptions ? `<span class="badge badge-info">${exceptionCount(exceptions)}</span>` : ""),
               info: off("use_global_motion") ? "" : [
                 !gMotion && activeMotionOvs.length ? `${activeMotionOvs.length} abweichend` : "",
-                rs.variants?.length ? `${rs.variants.length} ${rs.variants.length === 1 ? "Variante" : "Varianten"}` : "",
+                variantCount(rs.variants?.length),
               ]
                 .filter(Boolean)
                 .join(" · "),
@@ -3981,7 +4016,7 @@ export function renderSingleRoomModeBody(profile, room, cat, openSubPanels = nul
                       : ""
                   }
                   ${renderMotionLamps(room, rs, cat, openSubPanels, {
-                    scene: motionByScene,
+                    scene: byScene,
                     daylight: b.motion_daylight && !relay,
                     global: gMotion,
                   })}

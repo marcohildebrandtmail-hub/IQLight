@@ -6,13 +6,21 @@ Lokale Home-Assistant-Integration für **Licht nach Bewegung, Tageszeit und Modu
 
 [Installation](#installation) · [Einrichtung](#einrichtung) · [Aktionen](#aktionen-für-automatisierungen) · [Entitäten](#home-assistant-entitäten) · [Hilfe bei Problemen](#hilfe-bei-problemen) · [Grenzen](#bekannte-grenzen) · [Entfernen](#iqlight-entfernen)
 
+## Raumkarte zeigt alle Abweichungen (v0.52.1)
+
+Auf der Raumkarte stand bisher eine Reihe wie „Global | Global | Global | Global“. Modus-Start und Grundlicht fehlten darin, und man sah nicht, welches Wort zu welchem Kasten gehört. Jetzt steht dort **mit Namen, was im aktiven Modus von „Global“ abweicht**:
+
+- **Alles Global**: In diesem Raum ist nichts anders eingestellt.
+- **Grundlicht: Eigene | sonst Global**: Nur das Grundlicht hat eigene Werte. Genauso steht dort „Aus“, zum Beispiel „Fenster: Aus“.
+- Auch was neben „Global“ gilt, ist genannt: „Bewegungsmelder: Global, 1 Ausnahme“, „1 Variante“, „nur 22:00–06:00 Uhr“ und „Leuchtenzuordnung: angepasst“.
+
 ## Ausnahme für eine Leuchte und „Aus“ (v0.52.0)
 
 **Ein Raum folgt „Global“, und eine einzelne Leuchte macht bei Bewegung etwas anderes.** Im Kasten **Bewegungsmelder** gibt es dafür den Knopf **„Ausnahme für eine Leuchte“**, unter „Global“ genauso wie unter „Eigene“. Zeit, Tagesverlauf, Abdunkeln und alle anderen Leuchten bleiben, wie sie sind.
 
 - Eine Leuchte kann **eine eigene Szene**, **eine eigene Helligkeit und Farbe** bekommen oder **aus bleiben**. Relais können nur aus bleiben.
 - Zur Auswahl stehen nur Szenen, die nichts außer dieser Leuchte schalten, zum Beispiel aus einer Hue-Zone, in der nur sie ist. Hat eine Leuchte keine, sagt der Kasten das.
-- Wie viele Ausnahmen es gibt, steht in der Kopfzeile, zum Beispiel „1 Ausnahme“, und auf der Raumkarte als „Global, 1 Ausnahme“.
+- Wie viele Ausnahmen es gibt, steht in der Kopfzeile, zum Beispiel „1 Ausnahme“, und auf der Raumkarte als „Bewegungsmelder: Global, 1 Ausnahme“.
 - „Aus lassen“ heißt: Bewegung schaltet diese Leuchte nicht ein. Lichtschalter, Modus-Start und „Alle Leuchten“ erreichen sie weiter.
 - Wechselst du von „Eigene“ zu „Global“, bleiben die Ausnahmen. Einzelne Lampen, die du früher unter „Eigene“ eingestellt hattest, kommen erst zurück, wenn du wieder „Eigene“ wählst.
 - Schaltet der Raum bei Bewegung eine Szene, bestimmt sie weiter alle Leuchten. Zustandsvarianten und feste Werte einer Tagesphase gehen ebenfalls vor.
@@ -371,7 +379,7 @@ Der Nachlauf der Deckenleuchte lässt die Nischen an. Ein Tastendruck pausiert d
 - Unter **Modi** siehst du den aktiven Modus. Die Suche filtert nach Name und Beschreibung.
 - **Aktivieren** wendet einen Modus direkt an. Über das **Dreipunktmenü** einer Karte kannst du den Modus bearbeiten, duplizieren oder eigene Modi löschen.
 - Unter **Räume** öffnet **Modus-Regeln** die Regeln des Raums. Zum Bearbeiten oder Löschen des Raums öffnest du das Dreipunktmenü.
-- Auf jeder Raumkarte steht, welche Regeln im aktiven Modus gelten, z. B. **Global | Global | Eigene | Global**, in der Reihenfolge Bewegungsmelder, Helligkeit, Lichtschalter, Fenster. Fett steht, was von „Global“ abweicht, auch „Aus“ und „Global, 1 Ausnahme“. Ein Strich heißt: Diese Regel gibt es im Raum nicht.
+- Auf jeder Raumkarte steht, was im aktiven Modus von „Global“ abweicht, z. B. **Grundlicht: Eigene | sonst Global**. Weicht nichts ab, steht dort **Alles Global**.
 - Der **Hauptschalter** bleibt beim Scrollen oben rechts erreichbar. Ist er aus, kannst du über **Raumschalter** einzelne Räume freigeben.
 - Auf schmalen Bildschirmen heißen die Tabs für Tagesverlauf und Kombi-Leuchten **Tag** und **Kombi**.
 
