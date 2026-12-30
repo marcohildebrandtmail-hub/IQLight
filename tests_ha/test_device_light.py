@@ -1,0 +1,198 @@
+"""Gerätelicht in a real Home Assistant: events, restart, other automations, the page."""
+
+from __future__ import annotations
+
+import asyncio
+from typing import Any
+
+import pytest
+from homeassistant.core import Context, HomeAssistant
+from homeassistant.setup import async_setup_component
+
+from custom_components.iqlight import device_light
+
+DOOR, POWER = "binary_sensor.backofen_tuer", "sensor.kochfeld_leistung"
+OVEN = {
+    "id": "backofen",
+    "name": "Backofen",
+    "triggers": [{"kind": "contact", "entity_id": DOOR}],
+    "lights": ["light.a"],
+    "follow_seconds": 0,
+}
+STOVE = {
+    "id": "herd",
+    "name": "Herd",
+    "triggers": [{"kind": "power", "entity_id": POWER, "on_watt": 15, "off_watt": 10}],
+    "lights": ["light.a"],
+    "follow_seconds": 0,
+}
+
+
+def config(*devices: dict[str, Any], **more: Any) -> dict[str, Any]:
+    room = {"id": "kueche", "name": "Küche", "lights": ["light.a", "light.b"]}
+    rules = {"kueche": {"device_lights": list(devices), **more}}
+    normal = {"id": "normal", "name": "Natürliches Licht", "rooms": rules}
+    return {"rooms": {"kueche": room}, "profiles": {"normal": normal}}
+
+
+@pytest.fixture
+async def home(hass: HomeAssistant, add_lights, add_iqlight, monkeypatch) -> Any:
+    """Start IQLight with these devices; a report of a device is `await home(DOOR, "on")`."""
+    monkeypatch.setattr(device_light, "RECHECK_SECONDS", 0.05)
+    hass.states.async_set(DOOR, "off", {"device_class": "door"})
+    hass.states.async_set(POWER, "0", {"unit_of_measurement": "W", "device_class": "power"})
+
+    class Home:
+        async def start(self, *devices: dict[str, Any], **more: Any) -> None:
+            self.lamps = await add_lights("a", "b")
+            self.entry = await add_iqlight(config(*devices, **more))
+            self.rt = self.entry.runtime_data
+
+        async def __call__(self, entity_id: str, state: str) -> None:
+            hass.states.async_set(entity_id, state, hass.states.get(entity_id).attributes)
+            await self.settle()
+
+        async def settle(self) -> None:
+            await hass.async_block_till_done()
+            await asyncio.sleep(0.02)
+            await hass.async_block_till_done()
+
+        def light(self, name: str) -> tuple[int, int] | None:
+            state = hass.states.get(f"light.{name}")
+            if state.state != "on":
+                return None
+            return state.attributes["brightness"], state.attributes["color_temp_kelvin"]
+
+    return Home()
+
+
+async def test_door_and_wall_switch(hass: HomeAssistant, home) -> None:
+    await home.start(OVEN)
+    await home(DOOR, "on")
+    assert home.light("a") == (255, 6500)
+    assert home.light("b") is None
+    await home.rt.rooms.async_switch_all(True)
+    assert home.light("a") == (255, 6500)
+    assert home.light("b") is not None
+    await home(DOOR, "off")
+    assert home.light("a") == home.light("b")  # what „Alle Leuchten“ an means for this lamp
+    await home(DOOR, "on")
+    await home.rt.rooms.async_switch_all(False)
+    assert home.light("a") is home.light("b") is None
+    assert home.rt.snapshot()["room_status"]["kueche"]["devices"][0]["state"] == "blocked"
+
+
+async def test_restart_while_the_stove_is_on(hass: HomeAssistant, home) -> None:
+    base = {"enabled": True, "always": True, "light": {"brightness_pct": 1, "kelvin": 2200}}
+    await home.start(STOVE, use_global_base_light=False, base_light=base)
+    await home.settle()
+    assert home.light("a") == home.light("b") == (3, 2200)
+    await home(POWER, "1700")
+    assert home.light("a") == (255, 6500)
+
+    assert await hass.config_entries.async_unload(home.entry.entry_id)
+    await home(POWER, "unavailable")  # its integration starts later than IQLight
+    assert await hass.config_entries.async_setup(home.entry.entry_id)
+    await home.settle()
+    home.rt = home.entry.runtime_data
+    assert home.light("a") == (255, 6500)
+    await home(POWER, "1650")
+    await home.rt.rooms.base.async_tick()
+    assert home.light("a") == (255, 6500)
+    await home(POWER, "0")
+    assert home.light("a") == (3, 2200)
+
+
+async def test_other_automation_does_not_win(
+    hass: HomeAssistant, home, monkeypatch, tmp_path
+) -> None:
+    automation = {
+        "alias": "Nachts aus",
+        "trigger": {"platform": "event", "event_type": "nachts"},
+        "action": {
+            "service": "light.turn_off",
+            "target": {"entity_id": ["light.a", "light.b"]},
+        },
+    }
+    with monkeypatch.context() as patch:
+        # Home Assistant writes its example blueprints there.
+        patch.setattr(hass.config, "config_dir", str(tmp_path))
+        assert await async_setup_component(hass, "automation", {"automation": automation})
+    await home.start(OVEN)
+    await home(DOOR, "on")
+    hass.bus.async_fire("nachts")
+    await home.settle()
+    await asyncio.sleep(0.1)
+    await home.settle()
+    assert home.light("a") == (255, 6500)
+
+
+async def test_switched_off_by_a_person(hass: HomeAssistant, home, hass_admin_user) -> None:
+    await home.start(OVEN)
+    await home(DOOR, "on")
+    home.rt.rooms.devices.holds["light.a"].sent_at -= 60
+    await hass.services.async_call(
+        "light",
+        "turn_off",
+        {"entity_id": "light.a"},
+        blocking=True,
+        context=Context(user_id=hass_admin_user.id),
+    )
+    await home.settle()
+    await home.rt.rooms.devices.async_tick()
+    assert home.light("a") is None
+    await home(DOOR, "off")
+    await home(DOOR, "on")
+    assert home.light("a") == (255, 6500)
+
+
+async def test_page(hass: HomeAssistant, home, hass_ws_client, monkeypatch) -> None:
+    monkeypatch.setattr(device_light, "TEST_SECONDS", 0.1)
+    options = {"device_class": "enum", "options": ["ready", "run"]}
+    hass.states.async_set("sensor.kaffeemaschine", "ready", options)
+    hass.states.async_set("sensor.temperatur", "21", {"unit_of_measurement": "°C"})
+    await home.start()
+    client = await hass_ws_client(hass)
+
+    async def send(command: str, **data: Any) -> Any:
+        await client.send_json_auto_id({"type": f"iqlight/{command}", **data})
+        answer = await client.receive_json()
+        await hass.async_block_till_done()
+        return answer["result"] if answer["success"] else answer["error"]["code"]
+
+    catalog = await send("catalog")
+    assert [e["entity_id"] for e in catalog["power_sensors"]] == [POWER]
+    assert catalog["device_states"] == [
+        {
+            "entity_id": "sensor.kaffeemaschine",
+            "name": "sensor.kaffeemaschine",
+            "state": "ready",
+            "options": ["ready", "run"],
+        }
+    ]
+    assert (await send("device_light/test", room_id="kueche", rule=OVEN))["lamps"] == 1
+    assert home.light("a") == (255, 6500)
+    await asyncio.sleep(0.15)
+    await home.settle()
+    assert home.light("a") is None
+    empty = {**OVEN, "lights": []}
+    code = "device_light_test_failed"
+    assert await send("device_light/test", room_id="kueche", rule=empty) == code
+    assert await send("device_light/test", room_id="gibt_es_nicht", rule=OVEN) == code
+
+    normal = next(p for p in (await send("get"))["profiles"] if p["id"] == "normal")
+    normal["rooms"]["kueche"]["device_lights"] = [OVEN]
+    assert "profile" in await send("profile/save", profile=normal)
+    await home(DOOR, "on")
+    assert home.light("a") == (255, 6500)
+    copied = await send(
+        "profile/copy_rules",
+        source_id="normal",
+        target_ids=["besuch_abends"],
+        room_ids=["kueche"],
+        part="device_lights",
+    )
+    rules = copied["profiles"][0]["rooms"]["kueche"]
+    assert [d["name"] for d in rules["device_lights"]] == ["Backofen"]
+    entries = (await send("log/get", source="device"))["entries"]
+    assert entries[0]["text"] == "Backofen → Gerätelicht an"

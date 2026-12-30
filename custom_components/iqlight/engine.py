@@ -23,6 +23,43 @@ def _set_transition(data: dict[str, Any], item: ProfileItem, default_transition:
         data["transition"] = default_transition
 
 
+def service_for(
+    item: ProfileItem, default_transition: float
+) -> tuple[str, str, dict[str, Any]] | None:
+    """The service call (domain, service, data) that brings about `item`."""
+    dom = item.domain
+    data: dict[str, Any] = {"entity_id": item.entity_id}
+    if dom == "switch":
+        return dom, "turn_on" if item.state == "on" else "turn_off", data
+    if dom == "scene":
+        return dom, "turn_on", data
+    if dom in ("select", "input_select") and item.option:
+        return dom, "select_option", {**data, "option": item.option}
+    if dom != "light":
+        return None
+    if item.state == "off":
+        _set_transition(data, item, default_transition)
+        return dom, "turn_off", data
+    if item.brightness is not None:
+        data["brightness"] = item.brightness
+    if item.color_temp_kelvin is not None:
+        data["color_temp_kelvin"] = item.color_temp_kelvin
+    elif item.rgbww_color is not None:
+        data["rgbww_color"] = list(item.rgbww_color)
+    elif item.rgbw_color is not None:
+        data["rgbw_color"] = list(item.rgbw_color)
+    elif item.rgb_color is not None:
+        data["rgb_color"] = list(item.rgb_color)
+    elif item.xy_color is not None:
+        data["xy_color"] = list(item.xy_color)
+    elif item.hs_color is not None:
+        data["hs_color"] = list(item.hs_color)
+    if item.effect is not None:
+        data["effect"] = item.effect
+    _set_transition(data, item, default_transition)
+    return dom, "turn_on", data
+
+
 async def apply_item(
     hass: HomeAssistant,
     item: ProfileItem,
@@ -41,51 +78,11 @@ async def apply_item(
         return False, f"Entität nicht erreichbar: {eid}"
 
     try:
-        if dom == "switch":
-            service = "turn_on" if item.state == "on" else "turn_off"
-            await async_switch(hass, "switch", service, {"entity_id": eid})
+        if (call := service_for(item, default_transition)) is not None:
+            await async_switch(hass, *call)
             return True, None
-
-        if dom == "scene":
-            await async_switch(hass, "scene", "turn_on", {"entity_id": eid})
-            return True, None
-
         if dom in ("select", "input_select"):
-            if not item.option:
-                return False, None
-            await async_switch(
-                hass, dom, "select_option", {"entity_id": eid, "option": item.option}
-            )
-            return True, None
-
-        if dom == "light":
-            if item.state == "off":
-                data: dict[str, Any] = {"entity_id": eid}
-                _set_transition(data, item, default_transition)
-                await async_switch(hass, "light", "turn_off", data)
-                return True, None
-
-            data = {"entity_id": eid}
-            if item.brightness is not None:
-                data["brightness"] = item.brightness
-            if item.color_temp_kelvin is not None:
-                data["color_temp_kelvin"] = item.color_temp_kelvin
-            elif item.rgbww_color is not None:
-                data["rgbww_color"] = list(item.rgbww_color)
-            elif item.rgbw_color is not None:
-                data["rgbw_color"] = list(item.rgbw_color)
-            elif item.rgb_color is not None:
-                data["rgb_color"] = list(item.rgb_color)
-            elif item.xy_color is not None:
-                data["xy_color"] = list(item.xy_color)
-            elif item.hs_color is not None:
-                data["hs_color"] = list(item.hs_color)
-            if item.effect is not None:
-                data["effect"] = item.effect
-            _set_transition(data, item, default_transition)
-            await async_switch(hass, "light", "turn_on", data)
-            return True, None
-
+            return False, None  # no option chosen
     except Exception as err:  # noqa: BLE001
         return False, f"{eid}: {err}"
 

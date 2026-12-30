@@ -32,7 +32,9 @@ const FIELD = /data-(rb|mr|bl|mrsw|mrw)="/;
 test("Raum: jeder Kasten ist erst zugeklappt und zeigt nur die Kopfzeile", () => {
   const html = room(own({ behavior: { ...DEFAULTS } }), new Set());
   // Same name as the flag of Global/Eigene, so that „Eigene“ opens the right card.
-  assert.deepEqual(keys(html), FLAGS.map((flag) => `card:terrasse:${flag}`));
+  // The Gerätelicht is not on „Global“ or „Eigene“.
+  const all = [...FLAGS.slice(0, 2), "device_lights", ...FLAGS.slice(2)];
+  assert.deepEqual(keys(html), all.map((flag) => `card:terrasse:${flag}`));
   for (const flag of FLAGS) assert.match(html, new RegExp(`data-mrcat="terrasse\\|${flag}\\|0"`));
   assert.doesNotMatch(html, /aria-expanded="true"/);
   assert.doesNotMatch(html, FIELD);

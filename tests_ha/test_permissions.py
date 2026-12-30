@@ -45,6 +45,18 @@ async def test_read_only_user_cannot_switch(
     assert (await client.receive_json())["success"]
 
 
+async def test_testing_a_device_light_is_for_admins(
+    hass: HomeAssistant, rt, hass_ws_client, hass_read_only_access_token
+) -> None:
+    client = await hass_ws_client(hass, hass_read_only_access_token)
+    rule = {"id": "ofen", "lights": ["light.a"]}
+    await client.send_json_auto_id(
+        {"type": "iqlight/device_light/test", "room_id": "flur", "rule": rule}
+    )
+    assert (await client.receive_json())["error"]["code"] == "unauthorized"
+    assert hass.states.get("light.a").state == "off"
+
+
 async def test_user_without_any_rights_sees_nothing(
     hass: HomeAssistant, rt, hass_ws_client, hass_read_only_user, hass_read_only_access_token
 ) -> None:

@@ -20,6 +20,7 @@ from .const import (
 from .daylight import DaylightPlan
 from .room_models import (
     ACTIVATE_LIGHT_FIELDS,
+    DEVICE_LIGHTS,
     OFF_BEHAVIOR,
     BaseLight,
     ModeRoomSettings,
@@ -257,6 +258,8 @@ class LightProfile:
                 settings = replace(settings, switch_overrides={})
             elif flag == "use_global_window":
                 settings = replace(settings, window_overrides={})
+            elif flag == DEVICE_LIGHTS:
+                settings = replace(settings, device_lights=[])
         return settings
 
     def room_behavior(self, room_id: str, relay: bool = False) -> RoomBehavior:
@@ -438,22 +441,38 @@ _EVENT_BEHAVIOR = {
 }
 
 
+COPY_PARTS = (DEVICE_LIGHTS,)
+
+
 def copy_mode_rules(
     source: LightProfile,
     target: LightProfile,
     room_ids: list[str] | None = None,
     include_defaults: bool = False,
+    part: str | None = None,
 ) -> LightProfile:
     """Return ``target`` with room rules copied from ``source``.
 
     ``room_ids`` limits the copy to these rooms; ``None`` makes the target's
     room rules identical to the source's. ``include_defaults`` also copies the mode's global
     room defaults (Globale Vorgaben incl. Grundlicht). Name, icon, scenes/items and all other
-    mode settings of the target stay untouched.
+    mode settings of the target stay untouched. ``part`` copies only this part of the rules
+    of these rooms (``COPY_PARTS``), the others stay as they are in the target.
     """
     src = source.to_dict()
     data = target.to_dict()
     src_rooms = src.get("rooms") or {}
+    if part is not None:
+        rooms = data.setdefault("rooms", {})
+        for rid in src_rooms if room_ids is None else room_ids:
+            rules = src_rooms.get(rid) or {}
+            own = rooms.setdefault(rid, {})
+            own[part] = rules.get(part) or []
+            own["off"] = [flag for flag in own.get("off") or [] if flag != part]
+            if part in (rules.get("off") or []):
+                own["off"].append(part)
+        data["updated_at"] = time.time()
+        return LightProfile.from_dict(data)
     if room_ids is None:
         data["rooms"] = dict(src_rooms)
         if include_defaults:

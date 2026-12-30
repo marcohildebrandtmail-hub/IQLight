@@ -1086,6 +1086,140 @@ class BaseLight:
         )
 
 
+DEVICE_TRIGGER_KINDS = ("contact", "state", "power")
+DEVICE_LIGHT_AFTER = ("room", "before")
+DEVICE_LIGHT_KELVIN = 6500  # white working light
+
+
+@dataclass
+class DeviceTrigger:
+    """How a device tells that it needs its light."""
+
+    entity_id: str
+    # "contact": its door is open, "state": it reports one of `state` (several separated
+    # by commas), "power": it uses at least `on_watt`, until it falls below `off_watt`.
+    kind: str = "contact"
+    state: str = "on"
+    on_watt: float = 15.0
+    off_watt: float = 10.0
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "kind": self.kind,
+            "entity_id": self.entity_id,
+            "state": self.state,
+            "on_watt": self.on_watt,
+            "off_watt": self.off_watt,
+        }
+
+    @classmethod
+    def from_dict(cls, raw: Any) -> DeviceTrigger | None:
+        if not isinstance(raw, dict):
+            return None
+        kind = _choice(raw.get("kind"), DEVICE_TRIGGER_KINDS, "contact")
+        eid = str(raw.get("entity_id") or "").strip()
+        wrong_kind = {
+            "contact": _domain(eid) not in WINDOW_DOMAINS,
+            "power": _domain(eid) != "sensor",
+        }
+        if "." not in eid or wrong_kind.get(kind):
+            return None
+        on_watt = _float(raw.get("on_watt"), cls.on_watt, 0.1, 100_000.0)
+        return cls(
+            entity_id=eid,
+            kind=kind,
+            state=str(raw.get("state") or "").strip() or "on",
+            on_watt=on_watt,
+            # Above the limit for "on" the light would go on and off all the time.
+            off_watt=min(on_watt, _float(raw.get("off_watt"), cls.off_watt, 0.0, 100_000.0)),
+        )
+
+
+@dataclass
+class DeviceLight:
+    """Gerätelicht: lamps that are bright while a device is running or its door is open.
+
+    It goes before the Grundlicht, motion and wall switches, but only for its own lamps.
+    """
+
+    id: str
+    name: str = ""
+    enabled: bool = True
+    triggers: list[DeviceTrigger] = field(default_factory=list)  # one of them is enough
+    lights: list[str] = field(default_factory=list)
+    brightness_pct: int = 100
+    kelvin: int | None = DEVICE_LIGHT_KELVIN  # None: the lamps keep their colour
+    # The light stays on this long after the device. A short impulse is enough to see it.
+    follow_seconds: float = 2.0
+    max_minutes: float | None = None
+    # What comes next: "room" = what the lamps would show without the device by now,
+    # "before" = what they showed when it began.
+    after: str = "room"
+    time_from: str | None = None
+    time_to: str | None = None
+
+    @property
+    def usable(self) -> bool:
+        return bool(self.enabled and self.triggers and self.lights)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "id": self.id,
+            "name": self.name,
+            "enabled": self.enabled,
+            "triggers": [t.to_dict() for t in self.triggers],
+            "lights": list(self.lights),
+            "brightness_pct": self.brightness_pct,
+            "kelvin": self.kelvin,
+            "follow_seconds": self.follow_seconds,
+            "max_minutes": self.max_minutes,
+            "after": self.after,
+            "time_from": self.time_from,
+            "time_to": self.time_to,
+        }
+
+    @classmethod
+    def from_dict(cls, raw: Any, fallback_id: str = "geraet") -> DeviceLight | None:
+        if not isinstance(raw, dict):
+            return None
+        triggers = raw.get("triggers")
+        found = [DeviceTrigger.from_dict(t) for t in triggers] if isinstance(triggers, list) else []
+        time_from = _optional_hhmm(raw.get("time_from"))
+        time_to = _optional_hhmm(raw.get("time_to"))
+        if not (time_from and time_to) or time_from == time_to:
+            time_from = time_to = None
+        return cls(
+            id=_slug(str(raw.get("id") or ""), fallback_id),
+            name=str(raw.get("name") or "").strip()[:60],
+            enabled=bool(raw.get("enabled", True)),
+            triggers=[t for t in found if t][:10],
+            lights=_entity_list(raw.get("lights"), CONTROL_DOMAINS),
+            brightness_pct=_optional_int(raw.get("brightness_pct"), 1, 100) or 100,
+            kelvin=(
+                _optional_int(raw["kelvin"], 1500, 10000)
+                if "kelvin" in raw
+                else DEVICE_LIGHT_KELVIN
+            ),
+            follow_seconds=_float(raw.get("follow_seconds"), cls.follow_seconds, 0.0, 3600.0),
+            max_minutes=_optional_float(raw.get("max_minutes"), 0.5, 1440.0),
+            after=_choice(raw.get("after"), DEVICE_LIGHT_AFTER, "room"),
+            time_from=time_from,
+            time_to=time_to,
+        )
+
+
+def _device_lights(raw: Any) -> list[DeviceLight]:
+    out: dict[str, DeviceLight] = {}
+    for number, value in enumerate(raw if isinstance(raw, list) else [], start=1):
+        rule = DeviceLight.from_dict(value, f"geraet_{number}")
+        if rule is None:
+            continue
+        while rule.id in out:
+            rule.id += "_2"
+        out[rule.id] = rule
+    return list(out.values())[:30]
+
+
 @dataclass
 class ModeRoomSettings:
     """How one room behaves while one mode is active."""
@@ -1137,6 +1271,8 @@ class ModeRoomSettings:
     # Grundlicht: dimmed light without motion. The room's own one, it stays stored while the
     # room follows the mode (`use_global_base_light`).
     base_light: BaseLight = field(default_factory=BaseLight)
+    # Gerätelicht, one entry for each device. Always the room's own, there is no global one.
+    device_lights: list[DeviceLight] = field(default_factory=list)
 
     @property
     def has_base_light(self) -> bool:
@@ -1184,6 +1320,8 @@ class ModeRoomSettings:
         base.lights = _replace_ids(base.lights, old, new) or base.lights
         _replace_keys(base.own, old, new)
         _replace_keys(self.motion_light_overrides, old, new)
+        for device in self.device_lights:
+            device.lights = _replace_ids(device.lights, old, new)
         parked = self.parked.get("use_global_motion", {}).get("motion_light_overrides")
         if isinstance(parked, dict):
             _replace_keys(parked, old, new)
@@ -1223,6 +1361,7 @@ class ModeRoomSettings:
             "motion_targets": _dump_targets(self.motion_targets),
             "switch_targets": _dump_targets(self.switch_targets),
             "base_light": self.base_light.to_dict(),
+            "device_lights": [d.to_dict() for d in self.device_lights],
         }
 
     @classmethod
@@ -1323,6 +1462,7 @@ class ModeRoomSettings:
             motion_targets=_mode_targets(raw.get("motion_targets"), MOTION_DOMAINS),
             switch_targets=_mode_targets(raw.get("switch_targets"), SWITCH_DOMAINS),
             base_light=BaseLight.from_dict(raw.get("base_light")),
+            device_lights=_device_lights(raw.get("device_lights")),
             # A category on "Eigene" uses its live values; a parked copy is stale then.
             parked=_parked(raw.get("parked"), use_global),
         )
@@ -1422,7 +1562,9 @@ PARKED_KEYS = (
     "use_global_window",
     "use_global_activate",
 )
-CATEGORIES = (*PARKED_KEYS, "use_global_base_light")
+# Not a flag like the others: the Gerätelicht has no global rule, it can only be „Aus“.
+DEVICE_LIGHTS = "device_lights"
+CATEGORIES = (*PARKED_KEYS, "use_global_base_light", DEVICE_LIGHTS)
 # What „Aus“ means for the rules of a room, see `ModeRoomSettings.off`.
 OFF_BEHAVIOR: dict[str, dict[str, Any]] = {
     "use_global_motion": {"motion_enabled": False},

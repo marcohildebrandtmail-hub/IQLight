@@ -12,6 +12,7 @@ const SOURCE = {
   window: { label: "Fenster / Tür", icon: "mdi:window-open-variant" },
   mode: { label: "Modus", icon: "mdi:palette-outline" },
   base: { label: "Grundlicht", icon: "mdi:weather-night" },
+  device: { label: "Gerätelicht", icon: "mdi:stove" },
   daylight: { label: "Tagesverlauf", icon: "mdi:weather-sunset" },
   power: { label: "Vorschalt-Strom", icon: "mdi:power-plug-outline" },
   manual: { label: "Von Hand im Panel", icon: "mdi:gesture-tap" },

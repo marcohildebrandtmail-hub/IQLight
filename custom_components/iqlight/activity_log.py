@@ -35,8 +35,8 @@ SWITCH_TIMEOUT_SECONDS = 10
 MAX_ENTRIES = 30000
 
 SOURCES = (
-    "motion", "switch", "window", "mode", "base", "daylight", "power", "manual", "system",
-    "external",
+    "motion", "switch", "window", "device", "mode", "base", "daylight", "power", "manual",
+    "system", "external",
 )
 
 _current: ContextVar[Action | None] = ContextVar("iqlight_action", default=None)
@@ -152,8 +152,33 @@ async def async_switch(
     """Call a Home Assistant service that switches something, and log it.
 
     The Soll-Ist-Abgleich (target_check.py) learns here what the lamps should show now.
-    It passes its own `context` when it repeats a command itself.
+    It passes its own `context` when it repeats a command itself. Commands of the rooms
+    leave out lamps that a device needs right now (device_light.py).
     """
+    route = None
+    if (devices := getattr(hass, "device_lights", None)) is not None:
+        try:
+            route = devices.route(domain, service, data)
+        except Exception:  # better the wrong light than none
+            _LOGGER.exception("IQLight Gerätelicht nicht möglich")
+    if route is None:
+        await _async_send(hass, domain, service, data, context)
+        return
+    if route.kept and (action := current_action()) is not None:
+        action.note(f"Gerätelicht bleibt an ({devices.names(route.kept)})")
+    results = await asyncio.gather(
+        *(_async_send(hass, *call) for call in route.calls), return_exceptions=True
+    )
+    if route.again:
+        await devices.async_show_again(route.again)
+    for result in results:
+        if isinstance(result, BaseException):
+            raise result
+
+
+async def _async_send(
+    hass: HomeAssistant, domain: str, service: str, data: dict[str, Any], context: Any = None
+) -> None:
     items: list[dict[str, Any]] = []
     ids = data.get("entity_id") or []
     ids = [ids] if isinstance(ids, str) else ids

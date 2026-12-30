@@ -39,6 +39,13 @@ import {
   renderMotionLamps,
   usesGlobalBase,
 } from "./iqlight-base.js?v=0.52.0";
+import {
+  DEVICE_LIGHTS,
+  activeDevices,
+  bindDeviceLights,
+  renderDeviceLights,
+  renderDeviceStatus,
+} from "./iqlight-device.js?v=0.52.0";
 
 export const SWITCH_ACTIONS = [
   ["ignore", "Nichts tun (Schalter gesperrt)"],
@@ -737,6 +744,7 @@ export function emptyRoomSettings(defaults) {
     motion_targets: {},
     switch_targets: {},
     base_light: clone(EMPTY_BASE_LIGHT),
+    device_lights: [],
   };
 }
 
@@ -882,7 +890,7 @@ export function behaviorSummary(behavior) {
 
 export function findEntry(catalog, eid) {
   const cat = catalog || {};
-  for (const key of ["lights", "wled_devices", "presets", "switches", "buttons", "motion", "windows", "lux", "scenes"]) {
+  for (const key of ["lights", "wled_devices", "presets", "switches", "buttons", "motion", "windows", "lux", "scenes", "condition_entities", "device_states", "power_sensors"]) {
     const hit = (cat[key] || []).find((e) => e.entity_id === eid);
     if (hit) return hit;
   }
@@ -1404,6 +1412,7 @@ export function renderRoomsTab(panel) {
                 }
               ${s.partially_paused ? '<span class="badge badge-lock">Teilweise pausiert</span>' : ""}
               ${renderBaseStatus(s)}
+              ${renderDeviceStatus(s)}
               ${renderPowerStatus(room, s, cat)}
               ${room.automation_room ? "" : roomKindSummaryBadges(room, cat)}
             </div>
@@ -2208,6 +2217,7 @@ export function buildCopyRulesMsg(copy, sourceId, roomId) {
     target_ids: targets,
     room_ids: all ? null : [roomId],
     include_defaults: all,
+    ...(copy?.scope === "devices" ? { part: DEVICE_LIGHTS } : {}),
   };
 }
 
@@ -2215,7 +2225,7 @@ function renderCopyRulesBox(copy, draft, room, profiles, dirty) {
   const others = profiles.filter((p) => p.id !== draft.id);
   const targets = new Set(copy.targets || []);
   const allSelected = others.length > 0 && others.every((p) => targets.has(p.id));
-  const scope = copy.scope === "all" ? "all" : "room";
+  const scope = ["all", "devices"].includes(copy.scope) ? copy.scope : "room";
   return `
     <div class="sub-panel" id="rr-copy-box" style="margin-top:12px;padding:12px;border:1px dashed var(--divider-color,#ccc);border-radius:12px;">
       <div style="font-weight:600;margin-bottom:6px;"><ha-icon icon="mdi:content-copy" style="--mdc-icon-size:18px;"></ha-icon> Einstellungen von „${escapeHtml(draft.name)}“ kopieren nach …</div>
@@ -2231,6 +2241,7 @@ function renderCopyRulesBox(copy, draft, room, profiles, dirty) {
       <div style="margin-top:10px;display:flex;flex-direction:column;gap:6px;">
         <label style="display:flex;gap:8px;align-items:center;"><input type="radio" name="rr-copy-scope" value="room" ${scope === "room" ? "checked" : ""} /> Nur „${escapeHtml(room.name)}“</label>
         <label style="display:flex;gap:8px;align-items:center;"><input type="radio" name="rr-copy-scope" value="all" ${scope === "all" ? "checked" : ""} /> Alle Räume + Globale Vorgaben</label>
+        <label style="display:flex;gap:8px;align-items:center;"><input type="radio" name="rr-copy-scope" value="devices" ${scope === "devices" ? "checked" : ""} /> Nur das Gerätelicht von „${escapeHtml(room.name)}“</label>
       </div>
       <div class="item-meta" style="margin-top:8px;">Die Regeln im Ziel-Modus werden überschrieben. Szenen und Lichter des Modus selbst bleiben unverändert.${dirty ? " Ungespeicherte Änderungen werden vorher für diesen Modus gespeichert." : ""}</div>
       <div style="display:flex;gap:8px;margin-top:10px;flex-wrap:wrap;">
@@ -2276,7 +2287,7 @@ function renderRoomRulesDrawer(panel) {
       </div>
       ${panel._rrCopy ? renderCopyRulesBox(panel._rrCopy, draft, room, profiles, dirty) : ""}
       <div style="margin-top:12px;">
-        ${renderSingleRoomModeBody(draft, room, cat, panel._openSubPanels, panel._baseQuery, panel._state.room_status?.[room.id]?.learned)}
+        ${renderSingleRoomModeBody(draft, room, cat, panel._openSubPanels, panel._baseQuery, panel._state.room_status?.[room.id]?.learned, liveDevices(panel, draft, room, true))}
       </div>
       <div class="drawer-footer">
         <button type="button" class="btn btn-primary" data-rr-save="1"><ha-icon icon="mdi:content-save"></ha-icon> Für Modus speichern</button>
@@ -2744,7 +2755,9 @@ export function bindRoomsTab(panel) {
       const names = (panel._state.profiles || [])
         .filter((p) => msg.target_ids.includes(p.id))
         .map((p) => p.name);
-      const what = msg.room_ids ? "die Regeln dieses Raums" : "die Regeln aller Räume und die Globalen Vorgaben";
+      const what = msg.part
+        ? "das Gerätelicht dieses Raums"
+        : msg.room_ids ? "die Regeln dieses Raums" : "die Regeln aller Räume und die Globalen Vorgaben";
       if (!window.confirm(`${what} aus „${draft.name}“ nach ${names.map((n) => `„${n}“`).join(", ")} kopieren? Bestehende Regeln dort werden überschrieben.`)) return;
       if (panel._roomRulesDirty) {
         const saved = await call(saveMsg());
@@ -3425,8 +3438,15 @@ function buildMotionFlowHtml(flowOn, offTime, flowOff) {
     <span>Keine Bewegung${minText}: <b>${escapeHtml(flowOff)}</b></span>`;
 }
 
+/** For the card „Gerätelicht“: what the devices do right now, as far as this mode is active. */
+const liveDevices = (panel, profile, room, canCopy = false) => ({
+  hass: panel._hass,
+  devices: profile.id === panel._state.active_profile_id ? panel._state.room_status?.[room.id]?.devices : [],
+  canCopy,
+});
+
 /** `learned`: what „Automatisch“ knows about this room, from the live status. */
-export function renderSingleRoomModeBody(profile, room, cat, openSubPanels = null, queries = {}, learned = []) {
+export function renderSingleRoomModeBody(profile, room, cat, openSubPanels = null, queries = {}, learned = [], live = {}) {
   const relayRoom = roomOnlyRelays(room, cat);
   const defaults = relayRoom
     ? relayDefaults(profile.room_defaults)
@@ -3880,6 +3900,7 @@ export function renderSingleRoomModeBody(profile, room, cat, openSubPanels = nul
       }`
     )}
     ${renderBaseLight(room, rs, profile, cat, openSubPanels, { sun: DAYLIGHT.status, queries })}
+    ${renderDeviceLights(room, rs, cat, openSubPanels, { queries, live })}
 
     ${
       motionSensors.length === 0
@@ -4232,6 +4253,7 @@ export function renderModeRooms(panel) {
           const hasOwn =
             rs.off.length ||
             motionExceptions(room, rs).length ||
+            rs.device_lights.length ||
             !categoryFlag(rs, "use_global_motion") ||
             !categoryFlag(rs, "use_global_brightness") ||
             !categoryFlag(rs, "use_global_switch") ||
@@ -4252,12 +4274,13 @@ export function renderModeRooms(panel) {
                 <span class="badge ${b.switch_action === "ignore" ? "badge-lock" : "badge-info"}">${escapeHtml(switchActionShort(b.switch_action))}</span>
                 ${b.window_action !== "normal" ? `<span class="badge badge-lock">${escapeHtml(windowActionLabel(b.window_action))}</span>` : ""}
                 ${activeBaseLight(p, rs, roomOnlyRelays(room, cat)) ? `<span class="badge badge-info">Grundlicht</span>` : ""}
+                ${activeDevices(rs).length ? `<span class="badge badge-info">Gerätelicht</span>` : ""}
                 ${hasOwn ? `<span class="badge badge-info">eigene Regeln</span>` : ""}
               </span>
               <span class="item-meta" style="width:100%;">Start: ${escapeHtml(activateSummary(start.action, roomOnlyRelays(room, cat) ? null : start) + startScene)} · ${escapeHtml(behaviorSummary(b))}</span>
             </summary>
             <div class="room-box-body">
-              ${renderSingleRoomModeBody(p, room, cat, panel._openSubPanels, panel._baseQuery, panel._state.room_status?.[room.id]?.learned)}
+              ${renderSingleRoomModeBody(p, room, cat, panel._openSubPanels, panel._baseQuery, panel._state.room_status?.[room.id]?.learned, liveDevices(panel, p, room))}
             </div>
           </details>`;
         })
@@ -4411,7 +4434,7 @@ function bindKelvinPresets(root) {
       const parts = btn.dataset.kelvinSet.split("|");
       const k = parts.pop();
       const range = [...root.querySelectorAll('input[type="range"].kelvin-range')].find(
-        (el) => (el.dataset.rb ?? el.dataset.bl) === parts.join("|")
+        (el) => (el.dataset.rb ?? el.dataset.bl ?? el.dataset.dv) === parts.join("|")
       );
       if (!range) return;
       range.value = k;
@@ -4475,6 +4498,7 @@ export function renderKelvinSlider(scope, field, kelvin, attr = "data-rb") {
                <button type="button" class="btn btn-sm" data-kelvin-set="${key}|2700">Warm 2700 K</button>
                <button type="button" class="btn btn-sm" data-kelvin-set="${key}|${KELVIN_NORMAL}">Normal ${KELVIN_NORMAL} K</button>
                <button type="button" class="btn btn-sm" data-kelvin-set="${key}|6000">Kalt 6000 K</button>
+               ${attr === "data-dv" ? `<button type="button" class="btn btn-sm" data-kelvin-set="${key}|6500">Tageslicht 6500 K</button>` : ""}
              </div>`;
 }
 
@@ -4616,6 +4640,7 @@ export function chooseRuleSource(profile, rs, field, value, { room = null, cat =
     rs.off.push(field);
     return;
   }
+  if (field === DEVICE_LIGHTS) return; // only „An“ and „Aus“, there is no global one
   const useGlobal = value === "1";
   if (field === "use_global_base_light") {
     // The room's own Grundlicht is a set of its own and simply stays stored.
@@ -4740,6 +4765,7 @@ function bindSingleRoomModeEvents(panel, p, { onDirty = null, root = null } = {}
     markDirty,
     profile: p,
   });
+  bindDeviceLights(r, panel, { settingsFor, markDirty });
   bindAdoptLux(r.querySelector("#global-defaults"));
   bindAutoRooms(r.querySelector("#global-defaults"), p, () => {
     markDirty();
