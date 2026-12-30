@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { renderAppSwitch } from "../../custom_components/iqlight/frontend/iqlight-navigation.js";
@@ -47,4 +48,12 @@ test("only installed companions are shown and a custom path wins", (t) => {
   assert.deepEqual(visits, ["/licht"]);
   renderAppSwitch(box, "iqhome", { iqhome: {} }, {}, go);
   assert.deepEqual(box.children, []);
+});
+
+// Regression: with top: 0 the bar slid under the phone's status bar on scroll.
+test("the bar stays below the phone's status bar while scrolling", () => {
+  const css = readFileSync(new URL("../../custom_components/iqlight/frontend/iqlight-panel.js", import.meta.url), "utf8");
+  const rule = (selector) => css.split(`\n${selector} {`)[1].split("}")[0];
+  assert.match(rule("#iq-nav"), /\btop: var\(--safe-area-inset-top, 0px\)/);
+  assert.match(rule("#iq-nav::before"), /\bheight: var\(--safe-area-inset-top, 0px\)/);
 });
