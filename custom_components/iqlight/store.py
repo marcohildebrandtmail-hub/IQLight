@@ -12,6 +12,7 @@ from .models import Configuration, UndoSnapshot
 
 LOG_STORAGE_VERSION = 1
 BASE_STORAGE_VERSION = 1
+LEARNED_STORAGE_VERSION = 1
 BACKUP_KEY = f"{DOMAIN}.configuration_backup"
 
 
@@ -26,6 +27,11 @@ def make_base_store(hass: HomeAssistant) -> Store[dict[str, Any]]:
     Kept apart from the configuration: it changes in the middle of a mode switch.
     """
     return Store(hass, BASE_STORAGE_VERSION, f"{DOMAIN}.base_light", private=True)
+
+
+def make_learned_store(hass: HomeAssistant) -> Store[dict[str, Any]]:
+    """What „Automatisch“ learned: how long it was quiet between motion, no times of day."""
+    return Store(hass, LEARNED_STORAGE_VERSION, f"{DOMAIN}.learned_motion", private=True)
 
 
 class IQLightStore:

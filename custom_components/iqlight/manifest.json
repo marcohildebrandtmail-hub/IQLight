@@ -1,6 +1,9 @@
 {
   "domain": "iqlight",
   "name": "IQLight",
+  "after_dependencies": [
+    "recorder"
+  ],
   "codeowners": [
     "@marcohildebrandtmail-hub"
   ],
@@ -17,5 +20,5 @@
   "issue_tracker": "https://github.com/marcohildebrandtmail-hub/IQLight/issues",
   "requirements": [],
   "single_config_entry": true,
-  "version": "0.49.1"
+  "version": "0.50.0"
 }

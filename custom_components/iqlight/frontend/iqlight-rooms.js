@@ -1,4 +1,4 @@
-/* IQLight 0.49.1 · rooms tab and per-mode room rules · zero dependencies */
+/* IQLight 0.50.0 · rooms tab and per-mode room rules · zero dependencies */
 import {
   LIGHT_KIND_META,
   brightnessToPercent,
@@ -13,7 +13,7 @@ import {
   openDraft,
   percentToBrightness,
   roomKindMeta,
-} from "./iqlight-utils.js?v=0.49.1";
+} from "./iqlight-utils.js?v=0.50.0";
 import {
   bindLampMatch,
   dropLampMatch,
@@ -21,8 +21,8 @@ import {
   renderLampLevel,
   renderLampMatch,
   saveLampMatch,
-} from "./iqlight-match.js?v=0.49.1";
-import { bindCardDrag } from "./iqlight-sort.js?v=0.49.1";
+} from "./iqlight-match.js?v=0.50.0";
+import { bindCardDrag } from "./iqlight-sort.js?v=0.50.0";
 import {
   EMPTY_BASE_LIGHT,
   activeBaseLight,
@@ -37,7 +37,7 @@ import {
   renderGlobalBaseLight,
   renderMotionLamps,
   usesGlobalBase,
-} from "./iqlight-base.js?v=0.49.1";
+} from "./iqlight-base.js?v=0.50.0";
 
 export const SWITCH_ACTIONS = [
   ["ignore", "Nichts tun (Schalter gesperrt)"],
@@ -116,6 +116,9 @@ export function windowActionHint(action, b) {
   }
   if (action === "light_on") {
     const min = Number(b.motion_off_minutes || 0);
+    if (b.motion_off_auto && b.motion_off_action !== "keep") {
+      return "Wie eine kurze Bewegung: Das Licht geht automatisch wieder aus, auch wenn noch offen ist.";
+    }
     return min > 0 && b.motion_off_action !== "keep"
       ? `Wie eine kurze Bewegung: Das Licht geht nach ${String(min).replace(".", ",")} Min. aus, auch wenn noch offen ist.`
       : "Wie eine kurze Bewegung: Es gelten die Regeln für Bewegungsmelder.";
@@ -240,6 +243,7 @@ export const ROOM_SLOTS = [
 export const DEFAULT_BEHAVIOR = {
   motion_enabled: true,
   motion_off_minutes: 5,
+  motion_off_auto: false,
   motion_off_action: "off",
   motion_lux_sensor: null,
   motion_max_lux: null,
@@ -294,6 +298,7 @@ const CATEGORY_FIELDS = {
   use_global_motion: [
     "motion_enabled",
     "motion_off_minutes",
+    "motion_off_auto",
     "motion_off_action",
     "motion_time_from",
     "motion_time_to",
@@ -377,6 +382,16 @@ export function roomsWithOwnActivate(profile, rooms) {
   });
 }
 
+/** Rooms that do not learn their off time, because they have a fixed one of their own. */
+export function roomsWithFixedTime(profile, rooms) {
+  return (rooms || []).filter((room) => {
+    const rs = (profile?.rooms || {})[room.id];
+    if (!rs || !room.motion_sensors?.length || categoryFlag(rs, "use_global_motion")) return false;
+    const b = effectiveRoomBehavior(profile.room_defaults, rs);
+    return b.motion_enabled && !b.motion_off_auto && !staysOn(b);
+  });
+}
+
 /** What the mode's global default does to the lights, for the mode card; "" = nothing.
  *  Counts the rooms it really reaches: rooms with their own start light may differ, and with
  *  the master switch off only rooms with their room switch on take part. */
@@ -409,6 +424,7 @@ export function effectiveRoomBehavior(defaults, rs) {
   return {
     motion_enabled: gMotion ? d.motion_enabled : b.motion_enabled,
     motion_off_minutes: gMotion ? d.motion_off_minutes : b.motion_off_minutes,
+    motion_off_auto: Boolean(gMotion ? d.motion_off_auto : b.motion_off_auto),
     motion_off_action: gMotion ? d.motion_off_action : b.motion_off_action,
     motion_lux_sensor: gBright ? d.motion_lux_sensor : b.motion_lux_sensor,
     motion_max_lux: gBright ? d.motion_max_lux : b.motion_max_lux,
@@ -794,18 +810,29 @@ function renderRoomDaylight(room, rs, cat, openSubPanels) {
     </div>`;
 }
 
+/** Light that motion switched on is never switched off again. */
+function staysOn(b) {
+  return (b.motion_off_action || "off") === "keep" || (!b.motion_off_auto && !(b.motion_off_minutes > 0));
+}
+
+/** "3 min" or "automatisch", "" if the light stays on. */
+function offTimeText(b) {
+  if (staysOn(b)) return "";
+  return b.motion_off_auto ? "automatisch" : `${b.motion_off_minutes} min`;
+}
+
 /** Short German sentence describing what a mode does in a room. */
 export function behaviorSummary(behavior) {
   const b = { ...DEFAULT_BEHAVIOR, ...(behavior || {}) };
   const parts = [];
   if (b.motion_enabled) {
     const offAction = b.motion_off_action || "off";
+    const after = b.motion_off_auto ? "automatischer Zeit" : `${b.motion_off_minutes} min`;
     let offLabel;
-    if (offAction === "keep") offLabel = "bleibt an";
-    else if (b.motion_off_minutes <= 0) offLabel = "bleibt an";
-    else if (offAction === "scene") offLabel = `Szene nach ${b.motion_off_minutes} min`;
-    else if (offAction === "restore") offLabel = `Modus-Licht nach ${b.motion_off_minutes} min`;
-    else offLabel = `aus nach ${b.motion_off_minutes} min${b.motion_dim_before_off ? " (vorher abdunkeln)" : ""}`;
+    if (staysOn(b)) offLabel = "bleibt an";
+    else if (offAction === "scene") offLabel = `Szene nach ${after}`;
+    else if (offAction === "restore") offLabel = `Modus-Licht nach ${after}`;
+    else offLabel = `aus nach ${after}${b.motion_dim_before_off ? " (vorher abdunkeln)" : ""}`;
     const extras = [offLabel];
     if (b.motion_only_when_dark) extras.push("nur dunkel");
     if (b.motion_time_from && b.motion_time_to) {
@@ -1139,7 +1166,7 @@ function renderRoomsGlobalCard(panel) {
               <button type="button" class="btn" id="btn-rg-close">Schließen</button>
             </div>
             <div id="rg-form" style="margin-top:8px;">
-              ${renderGlobalDefaultsForm(defaults, cat, st.rooms || [], GLOBAL_TAB, roomsWithOwnActivate(prof, st.rooms), globalBaseCard(panel, panel._roomsGlobalDraft))}
+              ${renderGlobalDefaultsForm(defaults, cat, st.rooms || [], GLOBAL_TAB, roomsWithOwnActivate(prof, st.rooms), globalBaseCard(panel, panel._roomsGlobalDraft), roomsWithFixedTime(panel._roomsGlobalDraft, st.rooms))}
             </div>
             <div class="drawer-footer">
               <button type="button" class="btn btn-primary" data-rg-save="1"><ha-icon icon="mdi:content-save"></ha-icon> Globale Vorgaben speichern</button>
@@ -2164,7 +2191,7 @@ function renderRoomRulesDrawer(panel) {
       </div>
       ${panel._rrCopy ? renderCopyRulesBox(panel._rrCopy, draft, room, profiles, dirty) : ""}
       <div style="margin-top:12px;">
-        ${renderSingleRoomModeBody(draft, room, cat, panel._openSubPanels, panel._baseQuery)}
+        ${renderSingleRoomModeBody(draft, room, cat, panel._openSubPanels, panel._baseQuery, panel._state.room_status?.[room.id]?.learned)}
       </div>
       <div class="drawer-footer">
         <button type="button" class="btn btn-primary" data-rr-save="1"><ha-icon icon="mdi:content-save"></ha-icon> Für Modus speichern</button>
@@ -2448,6 +2475,7 @@ export function bindRoomsTab(panel) {
     const merged = clone(base);
     merged.room_defaults = { ...DEFAULT_BEHAVIOR, ...(draft.room_defaults || {}) };
     merged.base_light = draft.base_light;
+    merged.rooms = draft.rooms; // see bindAutoRooms
     const res = await call(
       { type: "iqlight/profile/save", profile: merged, base },
       `Globale Vorgaben für „${merged.name}“ gespeichert`
@@ -2471,6 +2499,10 @@ export function bindRoomsTab(panel) {
   );
 
   bindAdoptLux(r.getElementById("rg-form"));
+  bindAutoRooms(r.getElementById("rg-form"), panel._roomsGlobalDraft, () => {
+    panel._roomsGlobalDirty = true;
+    panel._render();
+  });
   bindKelvinPresets(r.getElementById("rg-form"));
   const rgForm = r.getElementById("rg-form");
   rgForm?.querySelectorAll("[data-gd-tab]").forEach((el) =>
@@ -2485,6 +2517,7 @@ export function bindRoomsTab(panel) {
       "motion_enabled",
       "motion_daylight",
       "motion_off_action",
+      "motion_off_auto",
       "motion_dim_before_off",
       "switch_action",
       "motion_only_when_dark",
@@ -3063,16 +3096,50 @@ function globalBaseCard(panel, profile) {
   });
 }
 
-/** `baseCard`: HTML of the global Grundlicht, it only dims lamps and is not shown for relays. */
-export function renderGlobalDefaultsForm(d, cat, rooms = [], tab = GLOBAL_TAB, ownActivateRooms = [], baseCard = "") {
+/** `baseCard`: HTML of the global Grundlicht, it only dims lamps and is not shown for relays.
+ *  `fixedRooms`: see roomsWithFixedTime(). */
+export function renderGlobalDefaultsForm(d, cat, rooms = [], tab = GLOBAL_TAB, ownActivateRooms = [], baseCard = "", fixedRooms = []) {
   const tabs = `<div class="seg-toggle" role="tablist" style="margin:14px 0 10px;display:inline-flex;">
       <button type="button" class="seg-btn ${tab === "relays" ? "" : "active"}" role="tab" aria-selected="${tab !== "relays"}" data-gd-tab="lights"><ha-icon icon="mdi:lightbulb-outline" style="--mdc-icon-size:16px;"></ha-icon> Lichter</button>
       <button type="button" class="seg-btn ${tab === "relays" ? "active" : ""}" role="tab" aria-selected="${tab === "relays"}" data-gd-tab="relays"><ha-icon icon="mdi:electric-switch" style="--mdc-icon-size:16px;"></ha-icon> Relais / Schalter</button>
     </div>`;
-  return renderGlobalActivateCard(d, ownActivateRooms) + tabs + (tab === "relays" ? renderRelayDefaultsForm(d) : baseCard + renderLightDefaultsForm(d, cat, rooms));
+  return renderGlobalActivateCard(d, ownActivateRooms) + tabs + (tab === "relays" ? renderRelayDefaultsForm(d, fixedRooms) : baseCard + renderLightDefaultsForm(d, cat, rooms, fixedRooms));
 }
 
-function renderRelayDefaultsForm(d) {
+/** „Automatisch“ or a fixed time until the light goes off. For lamps, relays and own rules. */
+function renderOffTime(scope, b, { field = "motion_off_minutes", label, fixedRooms = [] }) {
+  const s = escapeHtml(scope);
+  const hint = `<div class="item-meta">Geht jemand nur kurz durch, ist das Licht bald wieder aus, frühestens nach 1 min. Bleibt jemand da, bleibt es länger an, höchstens 15 min. Jeder Raum lernt das aus seinen Bewegungen, mehrere Melder im Raum zählen wie einer.</div>`;
+  const fixed = fixedRooms.length
+    ? `<div class="notice auto-rooms" style="margin-top:8px;margin-bottom:0;">Noch mit eigener fester Zeit: ${fixedRooms.map((r) => escapeHtml(r.name)).join(", ")}
+        <div style="margin-top:6px;"><button type="button" class="btn btn-sm btn-primary" data-auto-rooms="${escapeHtml(fixedRooms.map((r) => r.id).join(","))}">Hier auch einschalten</button></div></div>`
+    : "";
+  return `<div class="off-time" style="grid-column:1/-1;">
+      <label class="check-row"><input type="checkbox" data-rb="${s}|motion_off_auto" ${b.motion_off_auto ? "checked" : ""} /> Automatisch: IQLight lernt, wie lange das Licht an bleibt</label>
+      ${b.motion_off_auto ? hint + fixed : ""}
+    </div>
+    ${
+      b.motion_off_auto
+        ? ""
+        : `<label class="field">${label}
+            <input type="number" min="0" max="720" step="0.5" value="${b[field]}" data-rb="${s}|${field}" ${scope === "default" ? "" : `data-motion-flow-input="${s}"`} />
+          </label>`
+    }`;
+}
+
+const LEARNED_LEVELS = ["kurz durch", "zweimal", "mehrmals", "bleibt da"];
+
+/** What a room has learned: one line for each group of motion sensors. */
+export function renderLearned(learned, cat) {
+  const lines = (learned || []).map((entry) => {
+    const where = learned.length > 1 ? `${entry.sensors.map((eid) => nameOf(cat, eid)).join(", ")}: ` : "";
+    const times = entry.minutes.map((min, i) => `${LEARNED_LEVELS[i]} ${min.toLocaleString("de-DE")} min`);
+    return `<div>${escapeHtml(where)}${times.join(" · ")}${entry.seen < 30 ? " (Startwerte, lernt noch)" : ""}</div>`;
+  });
+  return lines.length ? `<div class="item-meta learned"><b>Gelernt, so lange bleibt das Licht an:</b>${lines.join("")}</div>` : "";
+}
+
+function renderRelayDefaultsForm(d, fixedRooms) {
   const r = { ...DEFAULT_BEHAVIOR, ...(d || {}) };
   return `
     <div class="item-meta" style="margin-bottom:8px;">Für Räume, in denen nur Relais bzw. reine An/Aus-Leuchten hängen. Mehr als an und aus geht dort nicht, darum gibt es hier keinen Tagesverlauf, keine Helligkeit und kein Abdunkeln. Zeitfenster, Helligkeitssensor und Fenster gelten wie bei den Lichtern.</div>
@@ -3086,9 +3153,7 @@ function renderRelayDefaultsForm(d) {
       ${
         r.relay_motion_enabled
           ? `<div class="form-grid compact" style="margin-top:8px;">
-              <label class="field">Aus nach … Minuten ohne Bewegung (0 = bleibt an)
-                <input type="number" min="0" max="720" step="0.5" value="${r.relay_motion_off_minutes}" data-rb="default|relay_motion_off_minutes" />
-              </label>
+              ${renderOffTime("default", r, { field: "relay_motion_off_minutes", label: "Aus nach … Minuten ohne Bewegung (0 = bleibt an)", fixedRooms })}
             </div>`
           : ""
       }
@@ -3106,7 +3171,7 @@ function renderRelayDefaultsForm(d) {
     </div>`;
 }
 
-function renderLightDefaultsForm(d, cat, rooms = []) {
+function renderLightDefaultsForm(d, cat, rooms, fixedRooms) {
   const offAction = d.motion_off_action || "off";
   const luxOpts = slotOptions(cat, "lux_sensor", null);
   return `
@@ -3128,13 +3193,7 @@ function renderLightDefaultsForm(d, cat, rooms = []) {
               <label class="field">Bei keiner Bewegung
                 <select data-rb="default|motion_off_action">${options(MOTION_OFF_ACTIONS, offAction)}</select>
               </label>
-              ${
-                offAction !== "keep"
-                  ? `<label class="field">${offMinutesFieldLabel(offAction)}
-                      <input type="number" min="0" max="720" step="0.5" value="${d.motion_off_minutes}" data-rb="default|motion_off_minutes" />
-                    </label>`
-                  : ""
-              }
+              ${offAction !== "keep" ? renderOffTime("default", d, { label: offMinutesFieldLabel(offAction), fixedRooms }) : ""}
               ${renderDimBeforeOff("default", { ...d, motion_off_action: offAction })}
               <label class="field">Zeitfenster von (optional)
                 <input type="time" value="${escapeHtml(d.motion_time_from || "")}" data-rb="default|motion_time_from" />
@@ -3236,14 +3295,15 @@ function renderLightDefaultsForm(d, cat, rooms = []) {
     </div>`;
 }
 
-function buildMotionFlowHtml(flowOn, effOffAction, motionOffMinutes, flowOff) {
-  const minText = effOffAction !== "keep" && motionOffMinutes > 0 ? ` (${motionOffMinutes} min)` : "";
+function buildMotionFlowHtml(flowOn, offTime, flowOff) {
+  const minText = offTime ? ` (${escapeHtml(offTime)})` : "";
   return `<span>Bewegung: <b>${escapeHtml(flowOn)}</b></span>
     <span class="arrow">→</span>
     <span>Keine Bewegung${minText}: <b>${escapeHtml(flowOff)}</b></span>`;
 }
 
-export function renderSingleRoomModeBody(profile, room, cat, openSubPanels = null, queries = {}) {
+/** `learned`: what „Automatisch“ knows about this room, from the live status. */
+export function renderSingleRoomModeBody(profile, room, cat, openSubPanels = null, queries = {}, learned = []) {
   const relayRoom = roomOnlyRelays(room, cat);
   const defaults = relayRoom
     ? relayDefaults(profile.room_defaults)
@@ -3288,9 +3348,7 @@ export function renderSingleRoomModeBody(profile, room, cat, openSubPanels = nul
   const globalMotionParts = [defaults.motion_enabled ? "Aktiv" : "Aus"];
   if (defaults.motion_enabled) {
     globalMotionParts.push(
-      defaults.motion_off_action === "keep" || defaults.motion_off_minutes <= 0
-        ? "bleibt an"
-        : `${offActionLabel(defaults.motion_off_action)} (${defaults.motion_off_minutes} min)`
+      staysOn(defaults) ? "bleibt an" : `${offActionLabel(defaults.motion_off_action)} (${offTimeText(defaults)})`
     );
     if (defaults.motion_time_from && defaults.motion_time_to) {
       globalMotionParts.push(`${defaults.motion_time_from}–${defaults.motion_time_to}`);
@@ -3713,9 +3771,10 @@ export function renderSingleRoomModeBody(profile, room, cat, openSubPanels = nul
             }
             ${
               b.motion_enabled
-                ? `<div class="motion-flow" data-motion-flow-for="${escapeHtml(room.id)}" data-flow-on="${escapeHtml(flowOn)}" data-flow-off="${escapeHtml(flowOff)}" data-flow-off-action="${escapeHtml(effOffAction)}">
-                    ${buildMotionFlowHtml(flowOn, effOffAction, b.motion_off_minutes, flowOff)}
+                ? `<div class="motion-flow" data-motion-flow-for="${escapeHtml(room.id)}" data-flow-on="${escapeHtml(flowOn)}" data-flow-off="${escapeHtml(flowOff)}">
+                    ${buildMotionFlowHtml(flowOn, offTimeText(b), flowOff)}
                   </div>
+                  ${b.motion_off_auto && !staysOn(b) ? renderLearned(learned, cat) : ""}
                   ${relay ? RELAY_HINT : ""}
                   ${
                     !gMotion && !relay && !baseMotion
@@ -3749,13 +3808,7 @@ export function renderSingleRoomModeBody(profile, room, cat, openSubPanels = nul
                     }
                     ${
                       !gMotion
-                        ? `${
-                            effOffAction !== "keep"
-                              ? `<label class="field">${offMinutesFieldLabel(effOffAction)}
-                                  <input type="number" min="0" max="720" step="0.5" value="${b.motion_off_minutes}" data-rb="${escapeHtml(room.id)}|motion_off_minutes" data-motion-flow-input="${escapeHtml(room.id)}" />
-                                </label>`
-                              : ""
-                          }
+                        ? `${effOffAction !== "keep" ? renderOffTime(room.id, b, { label: offMinutesFieldLabel(effOffAction) }) : ""}
                           ${relay ? "" : renderDimBeforeOff(room.id, { ...b, motion_off_action: effOffAction })}
 `
                         : ""
@@ -3992,7 +4045,7 @@ export function renderModeRooms(panel) {
     <div class="section" id="global-defaults">
       <h2>Globale Vorgaben für „${escapeHtml(p.name)}“</h2>
       <div class="item-meta" style="margin-bottom:10px;">Gelten für alle Räume, bei denen die jeweilige Kategorie auf „Global“ steht.</div>
-      ${renderGlobalDefaultsForm(defaults, cat, rooms, GLOBAL_TAB, roomsWithOwnActivate(p, rooms), globalBaseCard(panel, p))}
+      ${renderGlobalDefaultsForm(defaults, cat, rooms, GLOBAL_TAB, roomsWithOwnActivate(p, rooms), globalBaseCard(panel, p), roomsWithFixedTime(p, rooms))}
     </div>
     <div class="section">
       <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-bottom:12px;">
@@ -4032,7 +4085,7 @@ export function renderModeRooms(panel) {
               <span class="item-meta" style="width:100%;">Start: ${escapeHtml(activateSummary(start.action, roomOnlyRelays(room, cat) ? null : start) + startScene)} · ${escapeHtml(behaviorSummary(b))}</span>
             </summary>
             <div class="room-box-body">
-              ${renderSingleRoomModeBody(p, room, cat, panel._openSubPanels, panel._baseQuery)}
+              ${renderSingleRoomModeBody(p, room, cat, panel._openSubPanels, panel._baseQuery, panel._state.room_status?.[room.id]?.learned)}
             </div>
           </details>`;
         })
@@ -4211,6 +4264,17 @@ function bindAdoptLux(root) {
   );
 }
 
+/** „Hier auch einschalten“: rooms with own rules keep them, only their fixed time ends. */
+function bindAutoRooms(root, profile, onChange) {
+  root?.querySelector("[data-auto-rooms]")?.addEventListener("click", (event) => {
+    for (const id of event.currentTarget.dataset.autoRooms.split(",")) {
+      const rs = profile.rooms[id];
+      rs.behavior = { ...rs.behavior, motion_off_auto: true };
+    }
+    onChange();
+  });
+}
+
 export const KELVIN_MIN = 2200;
 export const KELVIN_MAX = 6500;
 export const KELVIN_NORMAL = 4000;
@@ -4287,7 +4351,7 @@ export function renderSwitchKelvinOverride(roomId, eid, kelvin, roomKelvin) {
 
 /** Hue-like warning: dim first, then off (only for "Licht aus" with a delay). */
 export function renderDimBeforeOff(scope, b) {
-  if ((b.motion_off_action || "off") !== "off" || !(b.motion_off_minutes > 0)) return "";
+  if ((b.motion_off_action || "off") !== "off" || staysOn(b)) return "";
   const sc = escapeHtml(scope);
   return `<div class="dim-before-off" style="grid-column:1/-1;">
     <label class="check-row"><input type="checkbox" data-rb="${sc}|motion_dim_before_off" ${b.motion_dim_before_off ? "checked" : ""} />
@@ -4315,6 +4379,7 @@ function parseBehaviorValue(field, el) {
     field === "motion_only_when_dark" ||
     field === "motion_daylight" ||
     field === "motion_dim_before_off" ||
+    field === "motion_off_auto" ||
     field === "relay_motion_enabled"
   ) {
     return el.checked;
@@ -4404,6 +4469,7 @@ function bindSingleRoomModeEvents(panel, p, { onDirty = null, root = null } = {}
     "relay_motion_enabled",
     "motion_daylight",
     "motion_off_action",
+    "motion_off_auto",
     "motion_dim_before_off",
     "window_action",
     "switch_action",
@@ -4432,8 +4498,7 @@ function bindSingleRoomModeEvents(panel, p, { onDirty = null, root = null } = {}
     if (!flowEl) return;
     const flowOn = flowEl.dataset.flowOn || "Lichter an";
     const flowOff = flowEl.dataset.flowOff || "Lichter aus";
-    const offAction = flowEl.dataset.flowOffAction || "off";
-    flowEl.innerHTML = buildMotionFlowHtml(flowOn, offAction, Number(value || 0), flowOff);
+    flowEl.innerHTML = buildMotionFlowHtml(flowOn, value > 0 ? `${value} min` : "", flowOff);
   };
 
   bindBaseLight(r, panel, {
@@ -4442,6 +4507,10 @@ function bindSingleRoomModeEvents(panel, p, { onDirty = null, root = null } = {}
     profile: p,
   });
   bindAdoptLux(r.querySelector("#global-defaults"));
+  bindAutoRooms(r.querySelector("#global-defaults"), p, () => {
+    markDirty();
+    panel._render();
+  });
   r.querySelectorAll("[data-gd-tab]").forEach((el) =>
     el.addEventListener("click", () => {
       GLOBAL_TAB = el.dataset.gdTab === "relays" ? "relays" : "lights";
