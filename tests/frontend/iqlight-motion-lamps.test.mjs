@@ -57,7 +57,7 @@ test("Ausnahme: under Global and Eigene alike, the rest keeps following", () => 
     assert.match(html, />1 Ausnahme</);
     assert.match(html, /value="40" data-bl="kueche\|motion_own\|light\.regal\|brightness_pct"/);
     assert.match(html, /data-kelvin-set="kueche\|motion_own\|light\.regal\|kelvin\|2700"/);
-    assert.match(html, /data-bl-exc-rm="kueche\|light\.regal"/);
+    assert.match(html, /data-bl-exc-rm="kueche\|motion\|light\.regal"/);
     assert.match(html, /data-bl-test="kueche\|motion"/);
     assert.doesNotMatch(html, /motion_own\|light\.decke/);
     assert.doesNotMatch(html, /Regal <1>/); // escaped
@@ -81,9 +81,10 @@ test("Ausnahme: the header says how many, folded too", () => {
 test("Ausnahme: choose the lamp, only those without one are offered", () => {
   const rs = { ...emptyRoomSettings(), motion_light_overrides: { "light.regal": look(40) } };
   const html = card(rs, ROOM, OPEN);
-  const select = html.match(/<select data-bl-exc-add="kueche">.*?<\/select>/s)[0];
-  assert.deepEqual([...select.matchAll(/value="(light[^"]+)"/g)].map((m) => m[1]), ["light.decke", "light.spot", "light.relais"]);
-  assert.doesNotMatch(html, /data-subpanel="exception:kueche"/); // the select has taken its place
+  const offered = [...html.matchAll(/data-bl-exc-add="kueche\|motion\|([^"]+)"/g)].map((m) => m[1]);
+  assert.deepEqual(offered, ["light.decke", "light.spot", "light.relais"]);
+  assert.doesNotMatch(html, /Ausnahme für eine Leuchte/); // the lamps have taken its place
+  assert.match(html, /data-subpanel="exception:kueche"[^>]*>Abbrechen/);
 });
 
 test("Ausnahme: light, scene or off, as far as the lamp can do it", () => {
@@ -206,14 +207,14 @@ test("the controls of an exception change the room and draw it again", () => {
     handlers[type]();
     assert.equal(drawn, 1, attr);
   };
-  fire("data-bl-exc-add", "kueche", "change", { value: "light.regal" });
+  fire("data-bl-exc-add", "kueche|motion|light.regal", "click");
   assert.deepEqual(rs.motion_light_overrides, { "light.regal": look(30) }); // what motion gives now
-  fire("data-bl-exc-add", "kueche", "change", { value: "light.relais" });
+  fire("data-bl-exc-add", "kueche|motion|light.relais", "click");
   assert.equal(rs.motion_light_overrides["light.relais"].mode, "off");
   fire("data-bl", "kueche|motion_own|light.regal|mode", "change", { value: "scene" });
   fire("data-bl", "kueche|motion_own|light.regal|scene", "change", { value: "scene.glut" });
   assert.deepEqual(rs.motion_light_overrides["light.regal"], look(30, { mode: "scene", scenes: ["scene.glut"] }));
-  fire("data-bl-exc-rm", "kueche|light.relais", "click");
+  fire("data-bl-exc-rm", "kueche|motion|light.relais", "click");
   assert.deepEqual(Object.keys(rs.motion_light_overrides), ["light.regal"]);
   assert.equal(rs.use_global_motion, true);
 });

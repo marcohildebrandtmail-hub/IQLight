@@ -3,8 +3,10 @@ import test from "node:test";
 import {
   EMPTY_BASE_LIGHT,
   activeBaseLight,
+  baseExceptions,
   baseLight,
   baseMotionLight,
+  bindBaseLight,
   basePickerOptions,
   baseSummary,
   choiceSummary,
@@ -136,6 +138,108 @@ test("card on Global: shows the value of the mode, nothing to edit", () => {
   assert.match(relays, /Inaktiv/);
   assert.match(relays, /Relais bleiben aus/);
   assert.doesNotMatch(relays, /data-bl-test/);
+});
+
+// „Ausnahme für eine Leuchte“: the room follows the mode, except for single lamps.
+const OPEN = new Set(["card:vorne:use_global_base_light:open", "exception-base:vorne:open"]);
+const lampOf = (mode, more) => ({ mode, brightness_pct: 5, kelvin: null, rgb: null, scenes: [], ...more });
+const except = (base_light_overrides, more) => ({ ...emptyRoomSettings(), base_light_overrides, ...more });
+const MIXED = { ...ROOM, lights: [...ROOM.lights, "light.relais"] };
+const onGlobal = (rs, { open = null, room = MIXED, profile = EVENING, cat = catalog } = {}) =>
+  renderBaseLight(room, rs, profile, cat, open);
+
+test("exception: two taps for a lamp without Grundlicht, relays never have one", () => {
+  const closed = onGlobal(except({}));
+  assert.match(closed, /data-subpanel="exception-base:vorne"[^>]*>.*Ausnahme für eine Leuchte/);
+  assert.match(closed, /data-bl-test="vorne\|light"/);
+  assert.doesNotMatch(closed, /data-bl-exc-add|1 Ausnahme/);
+  const open = onGlobal(except({ "light.wand": lampOf("off") }), { open: OPEN });
+  assert.deepEqual([...open.matchAll(/data-bl-exc-add="([^"]+)"/g)].map((m) => m[1]), ["vorne|base|light.tuer"]);
+  assert.match(open, />1 Ausnahme</);
+  assert.match(open, /<b>Wand<\/b>/);
+  assert.match(open, /value="off" selected>Kein Grundlicht</);
+  assert.match(open, /Zeit und alles andere kommen weiter aus „Global“/);
+});
+
+test("exception: another light or scene, as far as the lamp can do it", () => {
+  const html = onGlobal(except({ "light.wand": lampOf("light", { brightness_pct: 12 }) }));
+  assert.match(html, /value="12" data-bl="vorne\|base_own\|light\.wand\|brightness_pct"/);
+  assert.match(html, /Wie die anderen Lampen/);
+  assert.doesNotMatch(html, /Eigene Szene</); // it has none
+  const cat = { ...catalog, scenes: [{ entity_id: "scene.nacht", name: "Nacht", members: ["light.wand"] }] };
+  const scene = onGlobal(except({ "light.wand": lampOf("scene", { scenes: ["scene.nacht"] }) }), { cat });
+  assert.match(scene, /value="scene\.nacht" selected>Nacht</);
+});
+
+test("exception: only where the Grundlicht of the mode counts", () => {
+  const rs = except({ "light.wand": lampOf("off"), "light.relais": lampOf("off"), "light.weg": lampOf("off") });
+  const of = (more, profile = EVENING) => baseExceptions(profile, MIXED, { ...rs, ...more }, catalog);
+  assert.deepEqual(of(), ["light.wand"]);
+  assert.deepEqual(of({ use_global_base_light: false, base_light: { enabled: true } }), []);
+  assert.deepEqual(of({ off: ["use_global_base_light"] }), []);
+  assert.deepEqual(of({}, { base_light: { enabled: false } }), []);
+  assert.doesNotMatch(onGlobal(rs, { profile: {} }), /Ausnahme/);
+  assert.deepEqual(baseExceptions(EVENING, MIXED, undefined, catalog), []);
+});
+
+test("exception: lamps with the same name can be told apart", () => {
+  const cat = { ...catalog, lights: [
+    { entity_id: "light.tuer", name: "Tresen", integration: "Philips Hue", supported_color_modes: ["color_temp"] },
+    { entity_id: "light.wand", name: "Tresen", integration: "WLED", supported_color_modes: ["rgb"] },
+    { entity_id: "light.relais", name: "Lampe", supported_color_modes: ["color_temp"] },
+  ] };
+  const names = [...onGlobal(except({}), { cat, open: OPEN }).matchAll(/data-bl-exc-add[^>]*>.*?<\/ha-icon> ([^<]+)</g)].map((m) => m[1]);
+  assert.deepEqual(names, ["Tresen (Philips Hue)", "Tresen (WLED)", "Lampe"]);
+  cat.lights[1].integration = "Philips Hue";
+  assert.match(onGlobal(except({}), { cat, open: OPEN }), /Tresen \(light\.wand\)/);
+});
+
+test("exception: Eigene takes them along, the test button too", async () => {
+  const rs = except({ "light.tuer": lampOf("off"), "light.wand": lampOf("light", { brightness_pct: 12 }) });
+  const own = ownBaseLight(EVENING, rs, ROOM, catalog);
+  assert.deepEqual([own.enabled, own.lights], [true, ["light.wand"]]);
+  assert.deepEqual(own.own, { "light.wand": lampOf("light", { brightness_pct: 12, kelvin: 2200 }) });
+  const none = except({ "light.tuer": lampOf("off"), "light.wand": lampOf("off") });
+  assert.equal(ownBaseLight(EVENING, none, ROOM, catalog).enabled, false);
+
+  let click = null;
+  let sent = null;
+  const button = { getAttribute: () => "vorne|light", addEventListener: (_t, fn) => (click = fn) };
+  const root = { querySelectorAll: (sel) => (sel === "[data-bl-test]" ? [button] : []) };
+  const panel = {
+    _catalog: catalog, _state: { rooms: [MIXED] }, _showToast() {},
+    _hass: { callWS: async (msg) => ((sent = msg), { result: { applied: 1 } }) },
+  };
+  bindBaseLight(root, panel, { settingsFor: () => rs, markDirty() {}, profile: EVENING });
+  await click();
+  assert.equal(sent.settings.use_global_base_light, false);
+  assert.deepEqual(sent.settings.base_light.lights, ["light.tuer", "light.wand"]);
+  assert.equal(sent.settings.base_light.own["light.tuer"].mode, "off");
+  assert.equal(sent.settings.base_light.own["light.wand"].kelvin, 2200);
+  assert.equal(rs.use_global_base_light, true); // only the test
+});
+
+test("exception: the controls change the room and draw it again", () => {
+  const rs = emptyRoomSettings();
+  const fire = (attr, value, type, extra = {}) => {
+    const handlers = {};
+    const el = { tagName: "SELECT", getAttribute: () => value, dataset: { bl: value }, addEventListener: (t, fn) => (handlers[t] = fn), ...extra };
+    let drawn = 0;
+    const panel = { _catalog: catalog, _state: {}, _render: () => (drawn += 1), _openSubPanels: new Set(OPEN) };
+    const root = { querySelectorAll: (sel) => (sel === `[${attr}]` ? [el] : []), querySelector: () => null };
+    bindBaseLight(root, panel, { settingsFor: () => rs, markDirty() {}, profile: EVENING });
+    handlers[type]();
+    assert.equal(drawn, 1, attr);
+    return panel;
+  };
+  const panel = fire("data-bl-exc-add", "vorne|base|light.wand", "click");
+  assert.ok(!panel._openSubPanels.has("exception-base:vorne:open"));
+  assert.deepEqual(rs.base_light_overrides, { "light.wand": lampOf("off") });
+  fire("data-bl", "vorne|base_own|light.wand|mode", "change", { value: "light" });
+  assert.deepEqual(rs.base_light_overrides, { "light.wand": lampOf("light") }); // as bright as the others
+  fire("data-bl-exc-rm", "vorne|base|light.wand", "click");
+  assert.deepEqual([rs.base_light_overrides, rs.use_global_base_light], [{}, true]);
+  assert.deepEqual(rs.motion_light_overrides, {});
 });
 
 test("Global or Eigene: older data, rooms that do not follow", () => {

@@ -950,8 +950,8 @@ test("Raumkarte: auch was neben Global gilt, und kein „sonst“ ohne Rest", ()
   const room = {
     id: "r", lights: ["light.a", "light.b"], motion_sensors: ["binary_sensor.m"], switches: ["event.t"], windows: [],
   };
-  const line = (rs) =>
-    renderRoomRuleSources({ id: "n", name: "N", room_defaults: { motion_enabled: true }, rooms: { r: { ...emptyRoomSettings(), ...rs } } }, room, {})
+  const line = (rs, mode) =>
+    renderRoomRuleSources({ id: "n", name: "N", ...mode, room_defaults: { motion_enabled: true }, rooms: { r: { ...emptyRoomSettings(), ...rs } } }, room, {})
       .replace(/<div[^>]*>|<\/div>/g, "")
       .replaceAll("\u00a0", " "); // keeps the "|" at the end of a line
   assert.equal(line({ variants: [{ name: "Im Bett" }] }), "<b>Bewegungsmelder: Global, 1 Variante</b> | sonst Global");
@@ -965,6 +965,12 @@ test("Raumkarte: auch was neben Global gilt, und kein „sonst“ ohne Rest", ()
   const exception = { motion_light_overrides: { "light.a": { mode: "off" } } };
   assert.equal(line(exception), "<b>Bewegungsmelder: Global, 1 Ausnahme</b> | sonst Global");
   assert.equal(line({ ...exception, motion_scene: "scene.x" }), "Alles Global");
+  const base = { base_light_overrides: { "light.a": { mode: "off" } } };
+  assert.equal(line(base), "Alles Global"); // the mode has no Grundlicht
+  assert.equal(
+    line(base, { base_light: { enabled: true } }),
+    "<b>Grundlicht: Global, 1 Ausnahme</b> | sonst Global"
+  );
   const all = ["use_global_activate", "use_global_base_light", "use_global_motion", "use_global_switch"];
   assert.doesNotMatch(line({ off: all }), /Global/);
 });

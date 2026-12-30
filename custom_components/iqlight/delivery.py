@@ -321,7 +321,7 @@ class SmartDelivery:
         # A pending scene cannot be replayed for just the remaining lights.
         sc.pending_scenes.clear()
         sc.scene_checks.clear()
-        entities = [*entities, *(m for eid in entities for m in self._members(eid))]
+        entities = [*entities, *(m for eid in entities for m in self.members(eid))]
         for eid in entities:
             sc.pending_items.pop(eid, None)
             sc.verify_items.pop(eid, None)
@@ -405,7 +405,7 @@ class SmartDelivery:
             self._cut_at.pop(power_switch, None)
             return f"switch.turn_off: {err}"
 
-    def _members(self, light: str) -> list[str]:
+    def members(self, light: str) -> list[str]:
         """Single lamps of a light group (empty for a lamp)."""
         attrs = getattr(self.hass.states.get(light), "attributes", None) or {}
         members = attrs.get("entity_id")
@@ -427,7 +427,7 @@ class SmartDelivery:
         A light group is reachable as soon as one lamp is and skips the others, so each
         lamp is followed up on its own. `targeted` lamps have their own command.
         """
-        members = self._members(item.entity_id) if item.state == "on" else []
+        members = self.members(item.entity_id) if item.state == "on" else []
         if not members:
             return [], [item]
         items = [replace(item, entity_id=eid) for eid in members if eid not in targeted]
@@ -666,7 +666,7 @@ class SmartDelivery:
         # Collect candidate entities that belong to this scene/room.
         lamps = [eid for eid in watch_candidates or [] if eid not in relays]
         if power_switched_on:
-            lamps += [member for eid in lamps for member in self._members(eid)]
+            lamps += [member for eid in lamps for member in self.members(eid)]
         candidates = list(dict.fromkeys(
             lamps + [eid for eid in members if isinstance(eid, str)]
         ))

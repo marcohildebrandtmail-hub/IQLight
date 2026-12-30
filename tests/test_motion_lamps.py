@@ -102,10 +102,10 @@ class ModelTests(unittest.TestCase):
         self.assertEqual(settings.motion_light_overrides[SHELF].scenes, ["scene.a"])
         self.assertEqual(self._read(settings.to_dict()), settings)
 
-    def test_the_lamps_of_the_grundlicht_only_have_a_light(self) -> None:
+    def test_the_lamps_of_the_grundlicht_have_the_same_choice(self) -> None:
         own = {SHELF: {"mode": "off"}, FLOOR: {"mode": "scene"}}
         own = self._read({"base_light": {"enabled": True, "own": own}}).base_light.own
-        self.assertEqual({look.mode for look in own.values()}, {"light"})
+        self.assertEqual([own[lamp].mode for lamp in (SHELF, FLOOR)], ["off", "scene"])
 
     def test_a_room_on_global_stays_there(self) -> None:
         settings = self._read({"use_global_motion": True, "motion_light_overrides": OWN})
@@ -460,6 +460,58 @@ class ExceptionTests(unittest.IsolatedAsyncioTestCase):
         h.mode.room_defaults.relay_motion_enabled = True
         await h.change(MOTION, "on")
         self.assertEqual([h.is_on(lamp) for lamp in relays], [False, True])
+
+
+class LightGroupTests(unittest.IsolatedAsyncioTestCase):
+    """A Hue room among the lamps: it also switches the lamp that has an exception."""
+
+    SPOTS = "light.kueche"
+    SPOT = "light.spot_1"
+
+    def _kitchen(self, own: dict, **settings) -> Kitchen:
+        h = Kitchen(own, room={"lights": [self.SPOTS, SHELF]}, **settings)
+        attrs = {"supported_color_modes": ["color_temp"]}
+        h.hass.states.set(self.SPOT, "off", **attrs)
+        members = [self.SPOT, SHELF]
+        h.hass.states.set(self.SPOTS, "off", entity_id=members, is_hue_group=True, **attrs)
+        return h
+
+    async def test_no_group_command_for_the_lamp_that_stays_off(self) -> None:
+        for daylight in (False, True):
+            h = self._kitchen({SHELF: {"mode": "off"}}, behavior={"motion_daylight": daylight})
+            h.phase = _phase("tag")
+            await h.change(MOTION, "on")
+            self.assertEqual((h.sent(self.SPOTS), h.sent(SHELF)), ((), ()))
+            pct = (100, 4600, None) if daylight else (None, None, None)
+            self.assertEqual(h.sent(self.SPOT), pct)
+
+    async def test_the_lamp_with_its_own_light(self) -> None:
+        h = self._kitchen({SHELF: OWN[SHELF]}, behavior={"motion_daylight": True})
+        h.phase = _phase("tag")
+        await h.change(MOTION, "on")
+        self.assertEqual(h.sent(self.SPOTS), ())
+        self.assertEqual(h.sent(self.SPOT), (100, 4600, None))
+        self.assertEqual(h.sent(SHELF), (40, 2700, None))
+
+    async def test_new_values_for_the_other_lamps(self) -> None:
+        light = {"mode": "light", "brightness_pct": 60}
+        base = {"enabled": True, "always": True, "motion": light}
+        h = self._kitchen({SHELF: {"mode": "off"}}, base_light=base)
+        await h.change(MOTION, "on")
+        self.assertEqual(h.sent(self.SPOT)[0], 60)
+        h.hass.states.set(self.SPOTS, "on", **h.hass.states.get(self.SPOTS).attributes)
+        looks = h.engine.live.looks()
+        light["brightness_pct"] = 80
+        h.rules({SHELF: {"mode": "off"}}, base_light=base)
+        await h.engine.live.async_show(h.engine.live.changed(looks))
+        self.assertEqual(h.sent(self.SPOT)[0], 80)
+        self.assertEqual((h.sent(self.SPOTS), h.sent(SHELF)), ((), ()))
+
+    async def test_without_exception_the_group_gets_one_command(self) -> None:
+        h = self._kitchen({})
+        await h.change(MOTION, "on")
+        self.assertEqual(h.sent(self.SPOTS), (None, None, None))
+        self.assertEqual(h.sent(self.SPOT), ())
 
 
 class PreviewTests(unittest.IsolatedAsyncioTestCase):
