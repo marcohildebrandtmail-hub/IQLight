@@ -216,6 +216,7 @@ export function countConfiguredRooms(profile) {
       Object.keys(rs.switch_overrides || {}).length > 0 ||
       Object.keys(rs.window_overrides || {}).length > 0 ||
       Object.keys(rs.motion_light_overrides || {}).length > 0 ||
+      Object.keys(rs.base_light_overrides || {}).length > 0 ||
       Object.keys(rs.motion_targets || {}).length > 0 ||
       Object.keys(rs.switch_targets || {}).length > 0 ||
       (Array.isArray(rs.variants) && rs.variants.length > 0);

@@ -501,6 +501,27 @@ class PriorityTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(home.all(), [(3, 2200)] * 3)
                 self.assertFalse(home.status()["lights_on"])
 
+    async def test_lamp_without_base_light(self) -> None:
+        """Its exception holds before and after, the device lights it in between."""
+        base = {"enabled": True, "start": {"type": "time", "time": "17:02"}, "light": {
+            "brightness_pct": 1, "kelvin": 2200}, "own": {STOVE: {"mode": "off"}}}
+        for lights in self.setups():
+            for restart in (False, True):
+                with self.subTest(lights=lights, restart=restart):
+                    home = Kitchen(STOVE_RULE, lights=lights, base=base)
+                    await home.report(POWER, "1700")
+                    await home.minutes(3)
+                    self.assertEqual(home.all(), [BRIGHT, (3, 2200), (3, 2200)])
+                    if restart:
+                        await home.restart()
+                        await home.minutes(3)
+                        self.assertEqual(home.all(), [BRIGHT, (3, 2200), (3, 2200)])
+                    await home.report(POWER, "0")
+                    await home.seconds(2)
+                    self.assertEqual(home.all(), [None, (3, 2200), (3, 2200)])
+                    await home.minutes(3)
+                    self.assertEqual(home.all(), [None, (3, 2200), (3, 2200)])
+
     async def test_motion_switches_the_other_lamps(self) -> None:
         for lights in self.setups():
             with self.subTest(lights=lights):

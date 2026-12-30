@@ -33,6 +33,20 @@ Leuchten über Herd, Backofen oder Kaffeemaschine können jetzt **hell werden, s
 
 Schaltet schon eine Automatisierung in Home Assistant dieselbe Leuchte für dasselbe Gerät, schalte sie aus, bevor du das Gerät hier anlegst. Sonst arbeiten beide gegeneinander.
 
+## Ausnahme für eine Leuchte beim Grundlicht (v0.53.0)
+
+**Ein Raum folgt beim Grundlicht „Global“, und eine einzelne Leuchte ist ausgenommen.** Bisher ging das nur unter „Eigene“, und dort musste man alles neu einstellen. Im Kasten **Grundlicht** gibt es dafür jetzt denselben Knopf wie bei den Bewegungsmeldern:
+
+- **„Ausnahme für eine Leuchte“** antippen, dann die Leuchte. Sie bekommt damit **kein Grundlicht** mehr. Helligkeit, Zeit und Bedingungen kommen weiter aus „Global“, auch wenn du sie dort später änderst.
+- Statt „Kein Grundlicht“ kann die Leuchte auch **eine eigene Helligkeit und Farbe** oder **eine eigene Szene** haben.
+- Bewegung und Lichtschalter schalten die Leuchte wie immer. Kommt danach das Grundlicht zurück, bleibt sie aus.
+- Wechselst du zum ersten Mal zu „Eigene“, sind die Ausnahmen dort schon eingestellt.
+- Relais stehen nicht zur Auswahl, weil sie unter „Global“ nie Grundlicht bekommen.
+
+**Ausgenommene Leuchten in einer Lichtgruppe:** Steckt die Leuchte auch in einer Gruppe des Raums, zum Beispiel in der Hue-Gruppe „Küche“, schaltet IQLight die übrigen Leuchten der Gruppe einzeln. Vorher ging die ausgenommene Leuchte mit der Gruppe an. Das gilt auch für die Ausnahmen bei Bewegung.
+
+Die Leuchte wählst du in beiden Kästen jetzt direkt mit einem Tipp statt über eine Liste zum Aufklappen. Haben zwei Leuchten denselben Namen, steht dabei, woher sie kommen, zum Beispiel „Relais“.
+
 ## Raumkarte zeigt alle Abweichungen (v0.52.1)
 
 Auf der Raumkarte stand bisher eine Reihe wie „Global | Global | Global | Global“. Modus-Start und Grundlicht fehlten darin, und man sah nicht, welches Wort zu welchem Kasten gehört. Jetzt steht dort **mit Namen, was im aktiven Modus von „Global“ abweicht**:

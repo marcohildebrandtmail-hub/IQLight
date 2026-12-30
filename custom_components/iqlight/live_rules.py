@@ -302,13 +302,17 @@ class LiveRules:
             engine._note(
                 room, f"{source} → {' / '.join(f'{pct} %' for pct in levels) or 'angepasst'}"
             )
+            exceptions = mode.room_settings(room.id).motion_light_overrides
+            own = engine.own_looks(lit.lights, exceptions)
             for group in lit.groups:
                 mine = [looks.pop(e) for e in self._entities(group.lights) if e in looks]
                 if group is lit.groups[-1]:
                     mine += looks.values()  # WLED presets belong to no group
                 if mine:
                     await engine.delivery.deliver_items(
-                        engine._scope(group), mine, cancel_existing=False
+                        engine._scope(group),
+                        engine.split_groups(mine, own),
+                        cancel_existing=False,
                     )
             scope = engine._scope(lit.groups[0]) if len(lit.groups) == 1 else room.id
             await engine._own_scenes(room, scope, scenes, tokens)
