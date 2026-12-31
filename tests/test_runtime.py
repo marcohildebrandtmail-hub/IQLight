@@ -151,6 +151,45 @@ class RuntimeTests(RuntimeCase):
         self.assertEqual(updated.light_devices, saved.light_devices)
         self.assertEqual(updated.device_targets, saved.device_targets)
 
+    async def test_mode_editor_saves_assignments_and_behavior_without_editing_room(self) -> None:
+        power, sensor = "switch.strom", "binary_sensor.vorwaermen"
+        automation = "automation.licht"
+        self.hass.states.set(power, "on")
+        self.hass.states.set(sensor, "off")
+        self.hass.states.set(automation, "on")
+        room = await self.rt.save_room({
+            **self.room.to_dict(),
+            "motion_targets": {MOTION: [LIGHT]},
+            "power_switches": [power],
+            "power_rules": {power: {"off_minutes": 5}},
+            "automations": {automation: ["normal"]},
+        })
+        await self.rt.set_enabled(True)
+        previous_room = room.to_dict()
+        previous_timer = self.rt.rooms.room_status(room)["power"][0]["off_at"]
+        self.assertIsNotNone(previous_timer)
+        evening = self._add_mode("abend")
+        normal = self.cfg.profiles["normal"].to_dict()
+        normal["rooms"][room.id] = {
+            "motion_targets": {MOTION: []},
+            "power_rules": {power: {"off_minutes": 10, "warm_sensors": [sensor]}},
+            "automation_actions": {automation: "off"},
+        }
+
+        mode = await self.rt.save_profile(normal)
+        settings = mode.room_settings(room.id)
+        self.assertEqual(self.rt.get_room(room.id).to_dict(), previous_room)
+        self.assertEqual(room.with_mode_targets(settings).motion_targets, {MOTION: []})
+        self.assertEqual(room.with_mode_targets(evening.rooms.get(room.id)).motion_targets,
+                         {MOTION: [LIGHT]})
+        self.assertEqual(room.power_rules_for(settings)[power].off_minutes, 10)
+        self.assertEqual(room.power_rules_for(evening.rooms.get(room.id))[power].off_minutes, 5)
+        self.assertIn(sensor, self.rt.rooms.tracked_entities())
+        new_timer = self.rt.rooms.room_status(room)["power"][0]["off_at"]
+        self.assertGreater(new_timer, previous_timer + 299)
+        self.assertIn(("automation", "turn_off", {"entity_id": automation}),
+                      self.hass.services.calls)
+
     async def test_conflict_does_not_save_half_the_room(self) -> None:
         mode = self._add_mode("abend", {"motion_targets": {MOTION: [LIGHT]}})
         change = {"base": {}, "targets": {"motion_targets": {MOTION: []}}}

@@ -286,17 +286,12 @@ export function renderRoomDevices(room, cat, panel) {
   const rid = escapeHtml(room.id || "neu");
   const devices = room.light_devices || [];
   const ctx = { openSubPanels: panel._openSubPanels, queries: panel._baseQuery || {}, hass: panel._hass };
-  return `<section class="targets" id="room-devices">
-    <h3 class="device-heading"><ha-icon icon="mdi:stove"></ha-icon> Gerätelicht
-      <span class="device-count">${devices.length}</span>
-    </h3>
-    <p>Lege hier Kühlschrank, Backofen oder Kaffeemaschine mit ihren Sensoren an. Weise unten die Leuchten zu und aktiviere das Gerätelicht in den Modus-Regeln.</p>
+  return `<div class="room-device-list">
     ${devices.map((device, index) => {
       const ref = `${rid}|${index}`;
       const scope = `room-device:${rid}:${device.id}`;
       const open = isSubPanelOpen(ctx.openSubPanels, scope, false);
       const inputs = device.triggers.map((t) => triggerEntry(cat, t)?.name || t.entity_id);
-      const lamps = assignedLamps(room, device.id).map((eid) => nameOf(cat, eid));
       return `<div class="room-box dl-device">
         <button type="button" class="fold-toggle" data-subpanel="${escapeHtml(scope)}" data-default-open="0" aria-expanded="${open}">
           <span class="fold-title">${escapeHtml(device.name || "Neues Gerät")}</span>
@@ -307,19 +302,12 @@ export function renderRoomDevices(room, cat, panel) {
             <input type="text" maxlength="60" value="${escapeHtml(device.name)}" placeholder="z. B. Kühlschrank" data-dv="${ref}|name" />
           </label>
           <div class="dl-sensors">${renderTriggers(ref, scope, device, cat, ctx)}</div>
-          <div>
-            <div class="dl-assignment item-meta"><ha-icon icon="mdi:lightbulb-outline"></ha-icon> ${escapeHtml(lamps.join(", ") || "Keine Leuchte zugewiesen")}</div>
-            <div class="dl-actions">
-              <button type="button" class="btn btn-sm" data-dv-assign="${escapeHtml(device.id)}"><ha-icon icon="mdi:target"></ha-icon> Leuchten zuweisen</button>
-              <button type="button" class="btn btn-sm" data-dv-del="${ref}"><ha-icon icon="mdi:delete-outline"></ha-icon> Gerät löschen</button>
-            </div>
-          </div>
-        </div>`
-          : `<div class="item-meta">${escapeHtml(inputs.join(", ") || "Kein Sensor")} → ${escapeHtml(lamps.join(", ") || "Keine Leuchte")}</div>`}
+          <button type="button" class="btn btn-sm" data-dv-del="${ref}"><ha-icon icon="mdi:delete-outline"></ha-icon> Gerät entfernen</button>
+        </div>` : `<div class="item-meta">${escapeHtml(inputs.join(", ") || "Kein Sensor")}</div>`}
       </div>`;
     }).join("")}
     <button type="button" class="btn btn-sm" data-dv-new="${rid}"><ha-icon icon="mdi:plus"></ha-icon> Gerät anlegen</button>
-  </section>`;
+  </div>`;
 }
 
 /** Keep a group and its individual members mutually exclusive for the same device. */
@@ -341,34 +329,33 @@ export function toggleDeviceTarget(owner, id, target, cat) {
 }
 
 /** Parallel to motion sensors and switches, with access to single spots of a Hue group. */
-export function renderDeviceTargets(room, cat, rs, panel) {
+export function renderDeviceTargets(room, cat, rs, { openSubPanels, queries } = {}) {
   if (!room.light_devices?.length) return "";
   return `<h4><ha-icon icon="mdi:stove"></ha-icon> Gerätelicht</h4>
-    <p>Du kannst einzelne Spots einer Gruppe wählen und denselben Spot mehreren Geräten zuweisen. Ohne Zuordnung bleibt das Gerätelicht aus.</p>
     ${room.light_devices.map((device, index) => {
       const { id } = device;
       const source = escapeHtml(device.name || "Neues Gerät");
-      const inherit = rs && rs.device_targets?.[id] === undefined;
-      const selected = (rs || room).device_targets?.[id] ?? [];
+      const inherit = rs.device_targets?.[id] === undefined;
+      const selected = rs.device_targets?.[id] ?? [];
       const lights = assignedLamps(room, id, rs);
       const lamps = lampChoices(room, cat, [...assignedLamps(room, id), ...lights]);
       const summary = lights.map((eid) => nameOf(cat, eid)).join(", ") || "Keine Leuchte";
       const ref = `${escapeHtml(room.id || "neu")}|${index}`;
-      const key = `room-device:${room.id || "neu"}:${id}:lamp`;
-      const query = panel?._baseQuery?.[key] || "";
+      const key = `mode-device-target:${room.id}:${id}`;
+      const query = queries?.[key] || "";
       const option = (target, active, icon, name) => targetChoice(
-        `data-dv-target="${escapeHtml(id)}|${escapeHtml(target)}"`, target, active, icon, escapeHtml(name)
+        `data-dv-target="${escapeHtml(room.id)}|${escapeHtml(id)}|${escapeHtml(target)}"`, target, active, icon, escapeHtml(name)
       );
       return `<div class="target-row" role="group" id="device-target-${escapeHtml(id)}" aria-label="${source}">
-        <div class="target-source">${source}<span class="item-meta">${inherit ? "Wie im Raum: " : ""}${escapeHtml(summary)}</span></div>
+        <div class="target-source">${source}<span class="item-meta">${inherit ? "Standard: " : ""}${escapeHtml(summary)}</span></div>
         <div>
           <div class="chips">
-            ${rs ? option("", inherit, "home-outline", "Wie im Raum") : ""}
+            ${option("", inherit, "home-outline", "Standard")}
             ${option("-", !inherit && !selected.length, "lightbulb-off-outline", "Keine Leuchte")}
             ${targetLights(room).length ? option("*", selected === "all", "lightbulb-group-outline", "Alle im Raum") : ""}
-            ${lamps.map(({ id: eid, group, name }) => option(eid, selected.includes(eid), group ? "lightbulb-group-outline" : "", group ? `${name} (alle)` : name)).join("")}
+            ${lamps.map(({ id: eid, group, name }) => option(eid, Array.isArray(selected) && selected.includes(eid), group ? "lightbulb-group-outline" : "", group ? `${name} (alle)` : name)).join("")}
           </div>
-          ${isSubPanelOpen(panel?._openSubPanels, key, false)
+          ${isSubPanelOpen(openSubPanels, key, false)
             ? picker(ref, "lamp", "Leuchte", pickerOptions.lamp({ lights: lamps.map((l) => l.id) }, cat, query, "", room), query)
             : moreButton(key, "Andere Leuchte")}
         </div>
@@ -481,7 +468,7 @@ export function renderDeviceLights(room, rs, cat, openSubPanels = null, { live =
     ? `<div class="global-hint" style="flex-direction:column;align-items:flex-start;gap:2px;"><span>Das Gerätelicht ist in diesem Modus ausgeschaltet.</span><span>Deine Geräte bleiben gespeichert.</span></div>${edit}`
     : `<div class="item-meta">${rules.length
         ? "Lege fest, wann das Gerätelicht in diesem Modus angeht. Es hat Vorrang vor Grundlicht, Bewegung und Lichtschaltern."
-        : "Lege zuerst unter „Raum bearbeiten → Gerätelicht“ ein Gerät mit Sensor und Leuchte an."}</div>
+        : "Lege zuerst unter „Raum bearbeiten → Gerätelicht“ ein Gerät mit Sensor an und wähle unter „Leuchten zuweisen“ seine Leuchten."}</div>
       ${rules.map((rule, index) => renderDevice(room, rule, index, cat, ctx)).join("")}
       <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:10px;">
         ${edit}
@@ -533,8 +520,8 @@ function listen(root, attr, event, handler) {
 
 const findControl = (root, attr, key) => root.querySelector(`[${attr}="${CSS.escape(key)}"]`);
 
-/** Edit only the room draft and its assignment drafts. Changes take effect on room save. */
-export function bindRoomDevices(root, panel, room, targetOwner) {
+/** Edit the device and sensor inventory of the room. */
+export function bindRoomDevices(root, panel, room) {
   const on = (attr, event, handler) => listen(root, attr, event, handler);
   const byKey = (attr, key) => findControl(root, attr, key);
   const device = (index) => room.light_devices[Number(index)];
@@ -543,28 +530,16 @@ export function bindRoomDevices(root, panel, room, targetOwner) {
     panel._baseQuery = { ...(panel._baseQuery || {}), [key]: value };
   };
   const kindOf = (scope) => panel._baseQuery?.[`${scope}:trigger-kind`] || "contact";
-  const assign = (id, target) => {
-    const owner = targetOwner();
-    toggleDeviceTarget(owner, id, target, panel._catalog);
-    if (owner !== room) owner.changed = true;
-  };
-
   on("data-dv", "input", (el, [, index]) => {
     const entry = device(index);
     entry.name = el.value;
     const label = entry.name || "Neues Gerät";
     const title = el.closest?.(".dl-device")?.querySelector(".fold-title");
     if (title) title.textContent = label;
-    const row = root.querySelector(`#device-target-${CSS.escape(entry.id)}`);
-    if (row) {
-      row.setAttribute("aria-label", label);
-      row.querySelector(".target-source").firstChild.textContent = label;
-    }
   });
   on("data-dv-new", "click", (_el, [rid]) => {
     const id = `geraet_${Date.now().toString(36)}`;
     (room.light_devices ||= []).push({ id, name: "", triggers: [] });
-    panel._targetMode = null;
     setSubPanelOpen(panel, `room-device:${rid}:${id}`, true);
     panel._render();
   });
@@ -575,20 +550,10 @@ export function bindRoomDevices(root, panel, room, targetOwner) {
         !window.confirm(`„${deviceName(entry)}“ mit Zuordnungen und Regeln in allen Modi löschen?`)) return;
     room.light_devices.splice(Number(index), 1);
     delete room.device_targets?.[entry.id];
-    for (const draft of Object.values(panel._targetDrafts || {})) delete draft.device_targets?.[entry.id];
     panel._render();
   });
   on("data-dv-rm", "click", (_el, [, index, trigger]) => {
     device(index).triggers.splice(Number(trigger), 1);
-    panel._render();
-  });
-  on("data-dv-assign", "click", (_el, [id]) => {
-    panel._targetMode = null;
-    panel._scrollTo = { selector: `#device-target-${CSS.escape(id)}`, behavior: "smooth", force: true };
-    panel._render();
-  });
-  on("data-dv-target", "click", (_el, [id, target]) => {
-    assign(id, target);
     panel._render();
   });
   on("data-dv-kind", "change", (el, [rid, index]) => {
@@ -600,9 +565,7 @@ export function bindRoomDevices(root, panel, room, targetOwner) {
     const ref = `${rid}|${index}|${part}`;
     const entry = device(index);
     remember(`${scope}:${part}`, el.value);
-    const input = part === "lamp"
-      ? { lights: [...assignedLamps(room, entry.id), ...assignedLamps(room, entry.id, targetOwner())] } : entry;
-    byKey("data-dv-sel", ref).innerHTML = pickerOptions[part](input, panel._catalog || {}, el.value, kindOf(scope), room);
+    byKey("data-dv-sel", ref).innerHTML = pickerOptions.trigger(entry, panel._catalog || {}, el.value, kindOf(scope), room);
     byKey("data-dv-add", ref).disabled = true;
   });
   on("data-dv-sel", "change", (el, [rid, index, part]) => {
@@ -613,16 +576,51 @@ export function bindRoomDevices(root, panel, room, targetOwner) {
     if (!id) return;
     const scope = scopeOf(rid, index);
     const entry = device(index);
-    if (part === "lamp") assign(entry.id, id);
-    else {
-      const kind = kindOf(scope);
-      if (entry.triggers.some((t) => t.kind === kind && t.entity_id === id)) return;
-      entry.triggers.push({ kind, entity_id: id });
-      if (!entry.name.trim()) entry.name = (triggerEntry(panel._catalog || {}, { kind, entity_id: id })?.name || id).slice(0, 60);
-    }
+    const kind = kindOf(scope);
+    if (entry.triggers.some((t) => t.kind === kind && t.entity_id === id)) return;
+    entry.triggers.push({ kind, entity_id: id });
+    if (!entry.name.trim()) entry.name = (triggerEntry(panel._catalog || {}, { kind, entity_id: id })?.name || id).slice(0, 60);
     remember(`${scope}:${part}`, "");
     setSubPanelOpen(panel, `${scope}:${part}`, false);
     panel._render();
+  });
+}
+
+/** Change target lamps in this mode, including individual spots and external lamps. */
+export function bindDeviceTargets(root, panel, settingsFor, markDirty) {
+  const cat = panel._catalog || {};
+  const roomOf = (rid) => panel._state?.rooms?.find((r) => r.id === rid);
+  const assign = (rid, id, target) => {
+    toggleDeviceTarget(settingsFor(rid), id, target, cat);
+    markDirty();
+    panel._render();
+  };
+  listen(root, "data-dv-target", "click", (_el, [rid, id, target]) => assign(rid, id, target));
+  const controls = (attr, rid, index) => findControl(root, attr, `${rid}|${index}|lamp`);
+  listen(root, "data-dv-search", "input", (el, [rid, index, part]) => {
+    if (part !== "lamp") return;
+    const room = roomOf(rid);
+    const id = room?.light_devices?.[Number(index)]?.id;
+    if (!id) return;
+    const key = `mode-device-target:${rid}:${id}`;
+    (panel._baseQuery ||= {})[key] = el.value;
+    const lights = [...assignedLamps(room, id), ...assignedLamps(room, id, settingsFor(rid))];
+    const existing = lampChoices(room, cat, lights).map((choice) => choice.id);
+    controls("data-dv-sel", rid, index).innerHTML = pickerOptions.lamp({ lights: existing }, cat, el.value, "", room);
+    controls("data-dv-add", rid, index).disabled = true;
+  });
+  listen(root, "data-dv-sel", "change", (el, [rid, index, part]) => {
+    if (part === "lamp") controls("data-dv-add", rid, index).disabled = !el.value;
+  });
+  listen(root, "data-dv-add", "click", (_el, [rid, index, part]) => {
+    if (part !== "lamp") return;
+    const id = roomOf(rid)?.light_devices?.[Number(index)]?.id;
+    const target = controls("data-dv-sel", rid, index)?.value;
+    if (!id || !target) return;
+    const key = `mode-device-target:${rid}:${id}`;
+    (panel._baseQuery ||= {})[key] = "";
+    setSubPanelOpen(panel, key, false);
+    assign(rid, id, target);
   });
 }
 

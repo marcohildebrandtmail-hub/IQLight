@@ -23,10 +23,13 @@ import {
   bindModeRooms,
   bindRoomsTab,
   closeRoomEditor,
+  closeRoomCalibration,
   globalStartText,
+  powerRuleError,
   renderModeRooms,
   renderRoomsTab,
   roomEditorDirty,
+  roomCalibrationDirty,
   setDaylightContext,
 } from "./iqlight-rooms.js?v=0.56.1";
 import { bindCardDrag } from "./iqlight-sort.js?v=0.56.1";
@@ -1067,6 +1070,28 @@ details.room-box[open] > summary { margin-bottom: 10px; }
   text-align: left;
 }
 .subpanel-toggle:hover { background: rgba(128, 128, 128, 0.14); }
+.room-inventory-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
+.motion-sensors { display: grid; gap: 6px; }
+.motion-sensor {
+  min-width: 0;
+  border: 1px solid var(--divider-color, rgba(0, 0, 0, .12));
+  border-radius: 12px;
+}
+.motion-sensor-toggle.subpanel-toggle, .motion-shared.subpanel-toggle {
+  width: 100%;
+  justify-content: space-between;
+  min-height: 44px;
+}
+.motion-sensor-toggle.subpanel-toggle { border: 0; border-radius: 11px; flex-wrap: nowrap; font-size: 13px; }
+.motion-sensor-name { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.motion-sensor-settings { display: grid; gap: 10px; padding: 8px 10px 12px; }
+.motion-sensor-settings > .btn { justify-self: start; }
+.motion-shared.subpanel-toggle { margin-top: 8px; }
+.sensor-color { width: 10px; height: 10px; border-radius: 50%; background: var(--sensor-color); flex: none; }
+.sensor-badge { background: var(--secondary-background-color, #eee); color: var(--secondary-text-color); }
+.sensor-badge[data-sensor-status="Eigene"] { background: var(--iq-tint); color: var(--iq-link); }
+.sensor-badge[data-sensor-status="Aus"] { color: var(--error-color, #b42318); }
+
 .warn-hint {
   font-size: 12px;
   color: color-mix(in srgb, #f59e0b 45%, var(--iq-ink));
@@ -1482,7 +1507,7 @@ class IQLightPanel extends HTMLElement {
     const leavingRooms =
       this._tab === "rooms" &&
       targetTab !== "rooms" &&
-      (this._roomRulesDirty || this._roomsGlobalDirty || roomEditorDirty(this));
+      (this._roomRulesDirty || this._roomsGlobalDirty || roomEditorDirty(this) || roomCalibrationDirty(this));
     const leavingEditor =
       this._tab === "editor" && targetTab !== "editor" && this._editProfileDirty;
     if (targetTab === null) {
@@ -1490,7 +1515,8 @@ class IQLightPanel extends HTMLElement {
         !this._editProfileDirty &&
         !this._roomRulesDirty &&
         !this._roomsGlobalDirty &&
-        !roomEditorDirty(this)
+        !roomEditorDirty(this) &&
+        !roomCalibrationDirty(this)
       ) {
         return true;
       }
@@ -1499,6 +1525,7 @@ class IQLightPanel extends HTMLElement {
     if (!leavingRooms && !leavingEditor) return true;
     if (!window.confirm("Du hast ungespeicherte Änderungen. Wirklich verwerfen?")) return false;
     if (leavingRooms) {
+      closeRoomCalibration(this);
       this._roomRulesDirty = false;
       this._roomRulesDraft = null;
       this._roomRulesId = null;
@@ -1603,6 +1630,10 @@ class IQLightPanel extends HTMLElement {
 
   async _saveEditor() {
     if (!this._editProfile) return;
+    for (const room of this._state.rooms || []) {
+      const error = powerRuleError(room, this._catalog, this._editProfile.rooms?.[room.id]);
+      if (error) return this._showToast(error, true);
+    }
     try {
       const res = await callSave(this._hass, {
         type: "iqlight/profile/save",

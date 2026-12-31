@@ -5,6 +5,7 @@ import {
   activeDevices,
   bindDeviceLights,
   bindRoomDevices,
+  bindDeviceTargets,
   deviceLights,
   deviceSummary,
   lampChoices,
@@ -23,7 +24,7 @@ import {
   emptyRoomSettings,
   renderRoomRuleSources,
   renderSingleRoomModeBody,
-  renderTargets,
+  renderModeTargets,
 } from "../../custom_components/iqlight/frontend/iqlight-rooms.js";
 
 const cat = {
@@ -124,9 +125,9 @@ test("single spots of a Hue room can be chosen", () => {
     ["light.kueche", true], ["light.links", false], ["light.rechts", false], ["light.flur", false],
   ]);
   const room = { ...ROOM, light_devices: [{ id: "ofen", name: "Backofen", triggers: [DOOR] }], device_targets: { ofen: ["light.links"] } };
-  const html = renderTargets(room, cat);
-  assert.match(html, /data-dv-target="ofen\|light\.links" aria-pressed="true"/);
-  assert.match(html, /data-dv-target="ofen\|light\.rechts" aria-pressed="false"[^]*?Spot &lt;rechts&gt;/);
+  const html = renderModeTargets(room, { device_targets: { ofen: ["light.links"] } }, cat);
+  assert.match(html, /data-dv-target="kueche\|ofen\|light\.links" aria-pressed="true"/);
+  assert.match(html, /data-dv-target="kueche\|ofen\|light\.rechts" aria-pressed="false"[^]*?Spot &lt;rechts&gt;/);
   assert.match(html, /Küche \(alle\)/);
   assert.doesNotMatch(editor(device("ofen", "Backofen")), /data-dv-lamp|data-dv-target/);
 });
@@ -134,7 +135,6 @@ test("single spots of a Hue room can be chosen", () => {
 test("devices are room equipment even before the room has a lamp or a rule", () => {
   const room = { ...ROOM, lights: [], light_devices: [{ id: "ofen", name: "Ofen", triggers: [DOOR, POWER, COFFEE] }] };
   const html = renderRoomDevices(room, cat, { _openSubPanels: new Set(["room-device:kueche:ofen:open"]) });
-  assert.match(html, /Gerätelicht/);
   assert.match(html, /data-dv-new="kueche"/);
   assert.match(html, /value="Ofen".*data-dv="kueche\|0\|name"/);
   assert.match(html, /Backofentür/);
@@ -142,7 +142,7 @@ test("devices are room equipment even before the room has a lamp or a rule", () 
   assert.match(html, /Kaffeemaschine/);
   assert.match(html, /data-dv-rm/);
   assert.doesNotMatch(html, /data-dv-state|on_watt|brightness_pct|follow_seconds|data-dv-test|data-dv-target/);
-  assert.match(renderTargets(room, cat), /data-dv-target="ofen\|-" aria-pressed="true"/);
+  assert.match(renderModeTargets(room, {}, cat), /data-dv-target="kueche\|ofen\|" aria-pressed="true"/);
   assert.deepEqual(activeDevices({}, room), []);
 });
 
@@ -166,12 +166,10 @@ test("each mode gets the right conditions, separately from the lamps", () => {
   rs.device_targets.kochen = "all";
   assert.deepEqual(activeDevices(rs, room)[0].lights, ["light.kueche"]);
   assert.deepEqual(room.device_targets, { kochen: ["light.links"] });
-  const panel = { _targetMode: "normal", _state: { profiles: [{ id: "normal", name: "Natürlich", rooms: { kueche: rs } }] } };
-  const html = renderTargets(room, cat, panel);
-  assert.match(html, /data-dv-target="kochen\|\*" aria-pressed="true"/);
-  assert.match(html, /data-dv-target="ofen\|" aria-pressed="true"/);
-  assert.doesNotMatch(html, /data-dv-target="kochen\|light\.links" aria-pressed="true"/);
-  assert.match(html, /Natürlich <span class="badge badge-info">1<\/span>/);
+  const html = renderModeTargets(room, rs, cat);
+  assert.match(html, /data-dv-target="kueche\|kochen\|\*" aria-pressed="true"/);
+  assert.match(html, /data-dv-target="kueche\|ofen\|" aria-pressed="true"/);
+  assert.doesNotMatch(html, /data-dv-target="kueche\|kochen\|light\.links" aria-pressed="true"/);
 });
 
 test("group and spot exclude each other per device, sharing spots is allowed", () => {
@@ -302,8 +300,11 @@ test("room input, mode activation and test light use independent drafts", async 
   const panel = { _render() {}, _catalog: cat, _state: { rooms: [room] }, toasts: [], _showToast(text) { this.toasts.push(text); } };
   const run = (isRoom) => (attr, key, event, more, others = []) => {
     const root = page([[attr, key, more], ...others]);
-    if (isRoom) bindRoomDevices(root, panel, room, () => room);
-    else bindDeviceLights(root, panel, { settingsFor: () => rs, markDirty: () => (dirty += 1) });
+    if (isRoom) bindRoomDevices(root, panel, room);
+    else {
+      bindDeviceLights(root, panel, { settingsFor: () => rs, markDirty: () => (dirty += 1) });
+      bindDeviceTargets(root, panel, () => rs, () => (dirty += 1));
+    }
     return root.nodes[0].handlers[event]();
   };
   const equip = run(true), rule = run(false);
@@ -325,12 +326,12 @@ test("room input, mode activation and test light use independent drafts", async 
     { kind: "power", entity_id: "sensor.watt" },
   ]);
   equip("data-dv-rm", "kueche|0|0", "click");
-  equip("data-dv-target", `${entry.id}|light.links`, "click");
-  add("lamp", "light.flur");
-  assert.deepEqual(room.device_targets[entry.id], ["light.links", "light.flur"]);
-  equip("data-dv-target", `${entry.id}|light.links`, "click");
+  rule("data-dv-target", `kueche|${entry.id}|light.links`, "click");
+  rule("data-dv-add", "kueche|0|lamp", "click", {}, [["data-dv-sel", "kueche|0|lamp", { value: "light.flur" }]]);
+  assert.deepEqual(rs.device_targets[entry.id], ["light.links", "light.flur"]);
+  rule("data-dv-target", `kueche|${entry.id}|light.links`, "click");
   assert.deepEqual(rs.device_lights, []);
-  assert.equal(dirty, 0);
+  assert.equal(dirty, 3);
   assert.deepEqual(activeDevices(rs, room), []);
   rule("data-dv", "kueche|0|enabled", "change", { type: "checkbox", checked: true });
   rule("data-dv", "kueche|0|triggers|0|state", "input", { type: "text", value: "ready" });
@@ -349,7 +350,7 @@ test("room input, mode activation and test light use independent drafts", async 
   panel._state.rooms = [ROOM]; // brand-new appliance, no persisted rule to delete
   equip("data-dv-del", "kueche|0", "click");
   assert.deepEqual(room.light_devices, []);
-  assert.deepEqual(room.device_targets, {});
+  assert.deepEqual(room.device_targets || {}, {});
   assert.deepEqual(activeDevices(rs, room), []);
 });
 

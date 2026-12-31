@@ -10,6 +10,8 @@ import {
   filterSlotOptions,
   formatDeviceTriggerFallback,
   hasActiveSensorOverride,
+  chooseRuleSource,
+  bindModeRooms,
   hasActiveSwitchOverride,
   hasActiveWindowOverride,
   mergeRoomRules,
@@ -29,8 +31,6 @@ import {
   kelvinLabel,
   renderDimBeforeOff,
   renderModeTargets,
-  renderTargets,
-  renderRoomAutomations,
   renderRoomRuleSources,
   renderRoomsTab,
   roomRuleSources,
@@ -241,22 +241,15 @@ test("behaviorSummary formats motion_off_action variants", () => {
 });
 
 test("override detection helpers ignore empty defaults and detect active overrides", () => {
-  assert.equal(hasActiveSensorOverride(null, {}), false);
-  assert.equal(hasActiveSensorOverride({ enabled: true, scene: null }, {}), false);
-  assert.equal(
-    hasActiveSensorOverride({ enabled: true, scene: "scene.a" }, { motion_scene: "scene.a" }),
-    false
-  );
-  assert.equal(
-    hasActiveSensorOverride({ enabled: true, scene: "scene.b" }, { motion_scene: "scene.a" }),
-    true
-  );
-  assert.equal(hasActiveSensorOverride({ enabled: false }, {}), true);
-  assert.equal(hasActiveSensorOverride({ enabled: true, off_minutes: 2 }, {}), true);
-  assert.equal(hasActiveSensorOverride({ enabled: true, off_action: "keep" }, {}), true);
-  assert.equal(hasActiveSensorOverride({ enabled: true, off_scene: "scene.dim" }, {}), true);
-  assert.equal(hasActiveSensorOverride({ enabled: true, max_lux: 50 }, {}), true);
-  assert.equal(hasActiveSensorOverride({ enabled: true, only_when_dark: true }, {}), true);
+  assert.equal(hasActiveSensorOverride(null), false);
+  assert.equal(hasActiveSensorOverride({ enabled: true, scene: null }), false);
+  assert.equal(hasActiveSensorOverride({ enabled: true, scene: "scene.a" }), true);
+  assert.equal(hasActiveSensorOverride({ enabled: false }), true);
+  assert.equal(hasActiveSensorOverride({ enabled: true, off_minutes: 2 }), true);
+  assert.equal(hasActiveSensorOverride({ enabled: true, off_action: "keep" }), true);
+  assert.equal(hasActiveSensorOverride({ enabled: true, off_scene: "scene.dim" }), true);
+  assert.equal(hasActiveSensorOverride({ enabled: true, max_lux: 50 }), true);
+  assert.equal(hasActiveSensorOverride({ enabled: true, only_when_dark: true }), true);
 
   assert.equal(hasActiveSwitchOverride(null), false);
   assert.equal(hasActiveSwitchOverride({ enabled: true, action: null, scene: null }), false);
@@ -344,11 +337,62 @@ test("renderSingleRoomModeBody cleans up single sensor, global motion, single sw
   assert.doesNotMatch(html, /data-mr="kinderzimmer\|motion_off_action"/);
   assert.doesNotMatch(html, /data-mrsw="kinderzimmer\|event\.sw1\|enabled"/);
   assert.doesNotMatch(html, /data-mrw="kinderzimmer\|binary_sensor\.w1\|action"/);
-  assert.match(html, /Bewegungsmelder: <b>Melder Kinderzimmer<\/b>/);
+  assert.match(html, /class="motion-sensor-name">Melder Kinderzimmer<\/span>/);
   assert.match(html, /Schalter: <b>Taster Kinderzimmer<\/b>/);
   assert.match(html, /Kontakt: <b>Fenster Kinderzimmer<\/b>/);
   assert.match(html, /Kein Helligkeitssensor zugeordnet/);
   assert.doesNotMatch(html, /sun\.sun/);
+});
+
+test("global motion has one collapsed row per sensor, including cameras", () => {
+  const sensors = ["binary_sensor.m1", "binary_sensor.camera", "binary_sensor.m2", "binary_sensor.m3", "binary_sensor.m4"];
+  const room = { id: "r", name: "Raum", lights: ["light.a"], motion_sensors: sensors };
+  const cat = { motion: [{ entity_id: sensors[1], name: "Kamera Person" }] };
+  const rs = emptyRoomSettings();
+  const profile = { id: "n", rooms: { r: rs } };
+  const open = new Set(["card:r:use_global_motion:open"]);
+  const render = () => renderSingleRoomModeBody(profile, room, cat, open);
+  assert.equal([...render().matchAll(/data-sensor-status="Global"/g)].length, 5);
+  assert.doesNotMatch(render(), /data-mro=|data-mr-time=|Gelernt/);
+
+  rs.sensor_overrides[sensors[1]] = { rgb_color: [255, 0, 0], brightness_pct: 25 };
+  open.add(`motion-sensor:r:${sensors[1]}:open`);
+  const html = render();
+  assert.equal([...html.matchAll(/data-sensor-status="Global"/g)].length, 4);
+  assert.match(html, /Kamera Person[\s\S]*?data-sensor-status="Eigene"/);
+  assert.match(html, /value="#ff0000" data-mro="r\|binary_sensor\.camera\|rgb_color"/);
+  assert.doesNotMatch(html, /data-mro="r\|binary_sensor\.m1\|/);
+  profile.room_defaults = {};
+  chooseRuleSource(profile, rs, "use_global_motion", "0");
+  chooseRuleSource(profile, rs, "use_global_motion", "1");
+  assert.deepEqual(rs.sensor_overrides[sensors[1]].rgb_color, [255, 0, 0]);
+});
+
+test("changing and resetting a sensor rule leaves the room and other rules alone", () => {
+  const rs = emptyRoomSettings();
+  const other = { off_minutes: 4 };
+  rs.sensor_overrides["binary_sensor.other"] = other;
+  const fire = (selector, dataset, event, props = {}) => {
+    const actions = {};
+    const el = { dataset, addEventListener: (type, handler) => { actions[type] = handler; }, ...props };
+    const panel = {
+      _editProfile: { rooms: { r: rs } },
+      _state: { rooms: [] },
+      _render() {},
+      shadowRoot: {
+        querySelectorAll: (s) => s === selector ? [el] : [],
+        querySelector: () => null,
+        getElementById: () => null,
+      },
+    };
+    bindModeRooms(panel);
+    actions[event]();
+  };
+  fire("[data-mro]", { mro: "r|binary_sensor.camera|look" }, "change", { value: "color" });
+  assert.deepEqual(rs.sensor_overrides["binary_sensor.camera"].rgb_color, [255, 0, 0]);
+  assert.equal(rs.use_global_motion, true);
+  fire("[data-mro-reset]", { mroReset: "r|binary_sensor.camera" }, "click");
+  assert.deepEqual(rs.sensor_overrides, { "binary_sensor.other": other });
 });
 
 test("renderSingleRoomModeBody shows accurate badge and reset for single-switch override and collapses multi-switch ignore", () => {
@@ -468,7 +512,8 @@ test("room time window works with Global and overrides the global window", () =>
   const room = { id: "r", name: "R", lights: [], power_switches: [], switches: [], motion_sensors: ["binary_sensor.m"], windows: [] };
   const html = renderSingleRoomModeBody({ id: "normal", name: "N", room_defaults: defaults, rooms: { r: rs } }, room, {});
   assert.match(html, /data-mr-time="r\|motion_time_from"/);
-  assert.match(html, /nur von 20:00 bis 07:00/);
+  assert.match(html, /value="20:00" data-mr-time="r\|motion_time_from"/);
+  assert.match(html, /value="07:00" data-mr-time="r\|motion_time_to"/);
 });
 
 test("buildCopyRulesMsg builds room or all-rooms copy", () => {
@@ -595,27 +640,15 @@ test("Leuchtenzuordnung je Modus: Raum-Standard und eigene Auswahl", () => {
     motion_sensors: [],
     switch_targets: { "event.t1": ["light.a"] },
   };
-  const closed = renderModeTargets(room, {}, {});
-  assert.match(closed, /wie im Raum/);
-  assert.match(closed, /light\.a|→/);
-  const open = new Set(["targets:hwr:open"]);
-  const inherited = renderModeTargets(room, {}, {}, open, "normal");
-  assert.doesNotMatch(inherited, /data-mrt|data-rtm|data-target=/);
-  assert.match(inherited, /data-room-edit="hwr" data-edit-targets="normal"/);
-  const own = renderModeTargets(room, { switch_targets: { "event.t1": ["light.b"] } }, {}, open);
-  assert.match(own, /in diesem Modus angepasst/);
-  assert.match(own, /→ light\.b/);
-  const all = renderModeTargets(room, { switch_targets: { "event.t1": "all" } }, {}, open);
-  assert.match(all, /→ Alle im Raum/);
-  const none = renderModeTargets(room, { switch_targets: { "event.t1": [] } }, {}, open);
-  assert.match(none, /→ Keine Leuchte/);
-  const panel = { _targetMode: "normal", _state: { profiles: [{ id: "normal", name: "Normal", rooms: {} }] } };
-  const draft = () => renderTargets(room, {}, panel);
-  assert.match(draft(), /data-rtm="normal\|switch_targets\|event\.t1\|" aria-pressed="true"/);
-  panel._targetDrafts.normal.switch_targets["event.t1"] = "all";
-  assert.match(draft(), /data-rtm="normal\|switch_targets\|event\.t1\|\*" aria-pressed="true"/);
-  panel._targetDrafts.normal.switch_targets["event.t1"] = [];
-  assert.match(draft(), /data-rtm="normal\|switch_targets\|event\.t1\|-" aria-pressed="true"/);
+  const open = new Set(["card:hwr:targets:open"]);
+  assert.doesNotMatch(renderModeTargets(room, {}, {}, new Set()), /data-mrt=/);
+  const render = (choice) => renderModeTargets(room, { switch_targets: choice === undefined ? {} : { "event.t1": choice } }, {}, open);
+  assert.match(render(), /Standard: light\.a/);
+  assert.match(render(), /data-mrt="hwr\|switch_targets\|event\.t1\|" aria-pressed="true"/);
+  assert.match(render(["light.b"]), /data-mrt="hwr\|switch_targets\|event\.t1\|light\.b" aria-pressed="true"/);
+  assert.match(render("all"), /data-mrt="hwr\|switch_targets\|event\.t1\|\*" aria-pressed="true"/);
+  assert.match(render([]), /data-mrt="hwr\|switch_targets\|event\.t1\|-" aria-pressed="true"/);
+  assert.doesNotMatch(render(), /data-room-edit|data-target-mode/);
 });
 
 test("Wie Hue: Abdunkeln vor dem Ausschalten", () => {
@@ -635,27 +668,22 @@ test("Wie Hue: Abdunkeln vor dem Ausschalten", () => {
   assert.equal(eff.motion_dim_percent, 50);
 });
 
-test("Raum bearbeiten: Leuchten je Modus zuweisen", () => {
-  const room = {
-    id: "hwr", lights: ["light.a", "light.b"], switches: ["event.t1"], motion_sensors: [],
-    switch_targets: { "event.t1": ["light.a"] },
-  };
+test("Raum bearbeiten only shows equipment in collapsible categories", () => {
+  const room = { id: "hwr", name: "HWR", lights: ["light.a"], switches: ["event.t1"], power_switches: ["switch.power"] };
   const panel = {
-    _state: { profiles: [
-      { id: "normal", name: "Natürliches Licht", rooms: { hwr: { switch_targets: { "event.t1": ["light.b"] } } } },
-      { id: "party", name: "Party", rooms: {} },
-    ] },
-    _targetMode: null,
+    _state: { rooms: [room], profiles: [{ id: "normal", name: "Natürliches Licht" }] },
+    _editRoom: room, _catalog: {}, _openSubPanels: new Set(),
   };
-  const base = renderTargets(room, {}, panel);
-  assert.match(base, /data-target-mode=""/);
-  assert.match(base, /data-target-mode="party"/);
-  assert.match(base, /Natürliches Licht <span class="badge badge-info">1<\/span>/);
-  assert.match(base, /data-target-map="switch_targets"/);
-  panel._targetMode = "normal";
-  const mode = renderTargets(room, {}, panel);
-  assert.match(mode, /Nur für den Modus „Natürliches Licht“/);
-  assert.match(mode, /data-rtm="normal\|switch_targets\|event\.t1\|light\.b"\s+aria-pressed="true"/);
+  const editor = () => renderRoomsTab(panel).split('id="room-editor"')[1].split('id="rooms-list"')[0];
+  const closed = editor();
+  assert.match(closed, /data-inventory-fold="open"/);
+  assert.match(closed, /data-subpanel="card:hwr:inventory_lights"[^>]*aria-expanded="false"/);
+  assert.doesNotMatch(closed, /data-room-search="lights"/);
+  for (const part of ["lights", "switches", "power_switches", "devices"]) panel._openSubPanels.add(`card:hwr:inventory_${part}:open`);
+  const open = editor();
+  assert.match(open, /data-room-search="lights"/);
+  assert.match(open, /data-room-search="power_switches"/);
+  assert.doesNotMatch(open, /data-mrt=|data-pw=|data-mode-automation|Leuchten zuweisen/);
 });
 
 test("button rules recognize relay wrappers and offer dedicated on and off actions", () => {
@@ -725,19 +753,16 @@ test("WLED device has its own preset control alongside Hue and relay actions", (
 });
 
 test("Sonder-Automatisierungen je Raum und Modus", () => {
-  const panel = { _state: { profiles: [{ id: "normal", name: "Natürliches Licht" }, { id: "party", name: "Party" }] } };
   const cat = { automations: [
     { entity_id: "automation.wandregal", name: "Wandregal", state: "on" },
     { entity_id: "automation.treppe", name: "Treppe", state: "off" },
   ] };
-  const empty = renderRoomAutomations({ id: "flur" }, cat, panel);
-  assert.match(empty, /Noch keine Automatisierung/);
-  assert.match(empty, /<option value="automation.treppe">Treppe \(automation.treppe\)<\/option>/);
-  const html = renderRoomAutomations({ id: "flur", automations: { "automation.wandregal": ["party"] } }, cat, panel);
-  assert.match(html, /data-ra="automation.wandregal\|party"\s+aria-pressed="true"/);
-  assert.match(html, /data-ra="automation.wandregal\|normal"\s+aria-pressed="false"/);
-  assert.match(html, /an in: Party/);
-  assert.doesNotMatch(html, /<option value="automation.wandregal">/);
+  const room = { id: "flur", automations: { "automation.wandregal": ["party"] } };
+  const body = (id, rs = {}) => renderSingleRoomModeBody({ id, rooms: { flur: rs } }, room, cat);
+  assert.match(body("normal"), /data-mode-automation="flur\|automation.wandregal"[\s\S]*?value="off" selected/);
+  assert.match(body("party"), /data-mode-automation="flur\|automation.wandregal"[\s\S]*?value="on" selected/);
+  assert.match(body("normal", { automation_actions: { "automation.wandregal": "keep" } }), /value="keep" selected/);
+  assert.doesNotMatch(body("party"), /<option value="automation.wandregal">/);
 });
 
 test("Tür/Fenster auf → Licht an mit optionaler Szene", () => {
@@ -827,10 +852,10 @@ test("Sonder-Automatisierungen: Suchfeld + Auswahl + Plus", () => {
     { entity_id: "automation.wandregal", name: "Wandregal Flur", state: "on" },
     { entity_id: "automation.treppe", name: "Treppen-Lauflicht", state: "off" },
   ] };
-  const html = renderRoomAutomations({ id: "flur", automations: {} }, cat, { _state: { profiles: [] } });
-  assert.match(html, /id="room-auto-search"/);
-  assert.match(html, /id="room-auto-add"/);
-  assert.match(html, /disabled class="btn btn-primary" type="button" id="btn-room-auto-add"/);
+  const html = renderSingleRoomModeBody({ id: "n" }, { id: "flur" }, cat);
+  assert.match(html, /data-mode-auto-search/);
+  assert.match(html, /data-mode-auto-choice/);
+  assert.match(html, /data-mode-auto-add disabled/);
   const f = automationOptionsHtml(cat.automations, "trep");
   assert.match(f, /automation.treppe/);
   assert.doesNotMatch(f, /automation.wandregal/);
@@ -843,7 +868,6 @@ test("Raum nur mit Relais: keine Dimm-, Farb- und Tagesverlauf-Optionen", () => 
   assert.equal(roomOnlyRelays(room, cat), true);
   const profile = { id: "normal", name: "Natürliches Licht", room_defaults: { motion_daylight: true }, rooms: { lager: { use_global_motion: false, use_global_switch: false, variants: [{ name: "X", conditions: [], light_mode: "normal" }] } } };
   const body = renderSingleRoomModeBody(profile, room, cat, null);
-  assert.match(body, /Nur Relais \(an\/aus\)/);
   assert.doesNotMatch(body, /Tagesverlauf: Licht folgt/);
   assert.doesNotMatch(body, /Wie Hue: vor dem Ausschalten/);
   assert.doesNotMatch(body, /Erweitert: Szene statt Licht an/);
@@ -869,7 +893,7 @@ test("Globale Vorgaben: Kategorien Lichter und Relais", () => {
   assert.doesNotMatch(relays, /Helligkeit beim Einschalten/);
   const room = { id: "lager", name: "Lagerplatz", lights: ["switch.lager"], motion_sensors: ["binary_sensor.lager"], switches: ["event.t"] };
   const body = renderSingleRoomModeBody({ id: "normal", name: "N", room_defaults: { ...d, relay_motion_off_minutes: 3 }, rooms: {} }, room, {}, null);
-  assert.match(body, /Global · Relais/);
+  assert.match(body, /data-sensor-status="Global"/);
   assert.match(body, /3 min/);
   assert.doesNotMatch(body, /Tagesverlauf: Licht folgt|Bewegung: <b>Tagesverlauf/);
 });
@@ -877,9 +901,9 @@ test("Globale Vorgaben: Kategorien Lichter und Relais", () => {
 test("Automatisierungsraum: Schalter und Kartenübersicht", () => {
   const room = { id: "auto", name: "Automatisierungen", automation_room: true, automations: { "automation.treppe": ["normal"] } };
   const cat = { automations: [{ entity_id: "automation.treppe", name: "Treppen-Lauflicht", state: "on" }] };
-  const html = renderRoomAutomations(room, cat, { _state: { profiles: [{ id: "normal", name: "Natürliches Licht" }] } });
-  assert.match(html, /id="room-automation-room" checked/);
-  assert.match(html, /Automatisierungsraum/);
+  const html = renderSingleRoomModeBody({ id: "normal" }, room, cat);
+  assert.match(html, /data-mode-automation="auto\|automation.treppe"/);
+  assert.doesNotMatch(html, /Grundlicht|Bewegungsmelder/);
   const summary = automationRoomSummary(room, cat, [{ id: "normal", name: "Natürliches Licht" }]);
   assert.match(summary, /Treppen-Lauflicht/);
   assert.match(summary, /Natürliches Licht/);

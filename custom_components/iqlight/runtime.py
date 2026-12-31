@@ -1355,7 +1355,8 @@ class IQLightRuntime:
             raise ConflictError(f"{what} wurde inzwischen gelöscht.")
         merged, conflicts = merge_edited(
             base, edited, current,
-            nested=("rooms", "motion_targets", "switch_targets", "device_targets"),
+            nested=("rooms", "motion_targets", "switch_targets", "device_targets",
+                    "power_rules", "automation_actions"),
         )
         if conflicts and not overwrite:
             names = dict.fromkeys(self._field_name(path) for path in conflicts)
@@ -1430,11 +1431,36 @@ class IQLightRuntime:
         await self._save_config()
         self._refresh_auto_reset_listener()
         if profile.id == self.active_profile_id:
+            await self._refresh_active_room_rules(existing, profile)
             self.rooms.rules_changed()
             self._refresh_room_listener()
             self._show_new_rules(changed)
         self.publish()
         return profile
+
+    async def _refresh_active_room_rules(
+        self, before: LightProfile | None, after: LightProfile
+    ) -> None:
+        """Apply changes to targets, power timers and automations of the active mode."""
+        rooms = self.config.ordered_rooms()
+        changed_automations = False
+        for room in rooms:
+            old = before.rooms.get(room.id) if before else None
+            new = after.rooms.get(room.id)
+            old_targets, new_targets = room.with_mode_targets(old), room.with_mode_targets(new)
+            if (old_targets.motion_targets != new_targets.motion_targets
+                    or old_targets.switch_targets != new_targets.switch_targets):
+                owned = self.rooms.motion_owned(room.id)
+                self.rooms.reset_room(room.id)
+                if owned and self.rooms.is_enabled(room.id):
+                    self.rooms.adopt_leftover_light(room, after)
+            if room.power_rules_for(old) != room.power_rules_for(new):
+                self.rooms.restart_power(room)
+            changed_automations |= (
+                room.automation_states(after.id, old) != room.automation_states(after.id, new)
+            )
+        if changed_automations:
+            await self.rooms.async_sync_automations(after)
 
     async def reorder_profiles(self, profile_ids: list[str], expected: list[str]) -> None:
         """Save a complete mode ordering without overwriting concurrent changes."""
@@ -1495,11 +1521,13 @@ class IQLightRuntime:
             for t in targets
         ]
         looks = self.rooms.live.looks()
+        active_before = self.active_profile
         for prof in updated:
             self.config.profiles[prof.id] = prof
         changed = self.rooms.live.changed(looks)
         await self._save_config()
         if self.active_profile_id in targets:
+            await self._refresh_active_room_rules(active_before, self.active_profile)
             self.rooms.rules_changed()
             self._refresh_room_listener()
             self._show_new_rules(changed)
@@ -1639,6 +1667,10 @@ class IQLightRuntime:
                 profile.updated_at = time.time()
             if settings := profile.rooms.get(room.id):
                 room.bind_devices(settings)
+                settings.power_rules = {
+                    eid: rule for eid, rule in settings.power_rules.items()
+                    if eid in room.power_switches
+                }
                 if removed:
                     replace_targets(settings, removed)
         if self.rooms.is_enabled(room.id):
@@ -1708,8 +1740,13 @@ class IQLightRuntime:
         ]
         for profile in self.config.profiles.values():
             profile.rooms.pop(room_id, None)
-        for room in self.config.rooms.values():
-            for rule in room.power_rules.values():
+        power_rules = [room.power_rules for room in self.config.rooms.values()]
+        power_rules.extend(
+            settings.power_rules
+            for profile in self.config.profiles.values() for settings in profile.rooms.values()
+        )
+        for rules in power_rules:
+            for rule in rules.values():
                 rule.warm_rooms = [r for r in rule.warm_rooms if r != room_id]
         await self._save_config()
         self._refresh_room_listener()

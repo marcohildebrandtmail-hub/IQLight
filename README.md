@@ -10,11 +10,11 @@ Lokale Home-Assistant-Integration für **Licht nach Bewegung, Tageszeit und Modu
 
 Du legst ein Gerät einmal im Raum an. Pro Modus entscheidest du, wann es Licht braucht und wie hell es wird. Neue Geräte bleiben zunächst in allen Modi inaktiv.
 
-1. Öffne **Räume → ⋯ → Bearbeiten → Gerätelicht → Gerät anlegen**. Gib dem Gerät einen Namen und füge einen Türkontakt, einen Gerätestatus oder einen Leistungssensor hinzu. Ein Kühlschrankkontakt braucht keinen zusätzlichen Eintrag unter „Fenster / Türen“.
-2. Tippe auf **Leuchten zuweisen**. Für den Kühlschrank kannst du zum Beispiel den einzelnen Spot über der Tür aus der Hue-Gruppe der Küche wählen. Backofen und Kaffeemaschine dürfen sich einen Spot teilen. Wähle **Raum speichern**.
+1. Öffne **Räume → ⋯ → Bearbeiten → Geräte mit Sensoren → Gerät anlegen**. Gib dem Gerät einen Namen und füge einen Türkontakt, einen Gerätestatus oder einen Leistungssensor hinzu. Ein Kühlschrankkontakt braucht keinen zusätzlichen Eintrag unter „Fenster / Türen“.
+2. Speichere den Raum. Öffne den gewünschten Modus und dort **Leuchten zuweisen → Gerätelicht**. Für den Kühlschrank kannst du beispielsweise den einzelnen Spot über der Tür wählen. Backofen und Kaffeemaschine dürfen denselben Spot nutzen.
 3. Öffne **Modus-Regeln → Gerätelicht** unter „Grundlicht“. Klappe das Gerät auf, wähle **Aktiv in diesem Modus** und lege die Reaktion fest. Bestätige mit **Für Modus speichern**.
 
-Die **Grundeinstellung** der Zuordnung gilt für alle Modi. Im Raum kannst du für einen einzelnen Modus andere Leuchten wählen. **Wie im Raum** übernimmt die Grundeinstellung wieder. **Keine Leuchte** schaltet nichts. Nur **Alle im Raum** bezieht auch später hinzugefügte Raumleuchten ein. Die Modus-Regeln zeigen die wirksame Zuordnung an.
+**Standard** übernimmt eine früher gespeicherte Zuordnung. Ohne eine solche Zuordnung schaltet ein Gerät keine Leuchte. **Alle im Raum** bezieht auch später hinzugefügte Raumleuchten ein.
 
 Bereits in IQLight angelegte Geräte und abweichende Zuordnungen bleiben erhalten. Bei unterschiedlichen Leuchten dient die Auswahl aus „Natürliches Licht“ als Grundeinstellung, sofern es dort eine gibt. Das Löschen eines Geräts im Raum entfernt auch seine Regeln in allen Modi.
 
@@ -313,7 +313,7 @@ Außerhalb des eingestellten Bewegungszeitfensters übernimmt IQLight bereits ei
 
 ## Vorwärmen und „Strom aus“ für Vorschalt-Schalter (v0.32.0)
 
-Manche LED-Controller hängen hinter einer geschalteten Steckdose und brauchen nach dem Einschalten 6–11 Sekunden. Unter **Räume → ⋯ → Bearbeiten → Vorschalt-Schalter** hat jetzt jeder Schalter eigene Regeln:
+Manche LED-Controller hängen hinter einer geschalteten Steckdose und brauchen nach dem Einschalten 6–11 Sekunden. Ordne die Schalter unter **Raum bearbeiten → Vorschalt-Schalter** zu. Vorwärmen, Sperren und Abschaltzeit stellst du unter **Modus-Regeln → Vorschalt-Schalter** je Modus ein.
 
 - **Vorwärmen bei Bewegung in:** Bewegung in anderen Räumen oder an einzelnen Meldern schaltet nur den Strom ein, kein Licht. Wer dann den Raum betritt, hat sofort Licht. Controller, die mit Strom von selbst leuchten, schaltet IQLight dabei wieder aus.
 - **Nicht vorwärmen, wenn:** Bedingungen (Zustand einer Entität, z. B. Alarm `armed_night`) und ein Zeitfenster. Ist beides eingetragen, muss beides zutreffen. Bewegung oder ein Taster im Raum selbst schalten den Strom immer ein.
@@ -403,7 +403,7 @@ Am schnellsten geht es, das Raumsymbol auf der Karte anzufassen und an die neue 
 
 ## Leuchten pro Bewegungsmelder, Taste und Gerät zuweisen
 
-Öffne **Räume → ⋯ → Bearbeiten → Leuchten zuweisen**. Jeder Auslöser hat eine eigene Zeile. Wähle die **Grundeinstellung** oder einen bestimmten Modus, markiere die gewünschten Leuchten und tippe auf **Raum speichern**. IQLight speichert alle Zuordnungen gemeinsam. Unter **Modus-Regeln** siehst du die wirksame Auswahl und legst die jeweilige Aktion fest.
+Unter **Raum bearbeiten** ordnest du die Geräte und Sensoren dem Raum zu. Öffne danach **Modus-Regeln → Leuchten zuweisen**, wähle die Leuchten pro Auslöser und tippe auf **Für Modus speichern**. In der Ansicht **Modi** findest du dieselbe Einstellung beim jeweiligen Raum.
 
 Beispiel für einen Hauswirtschaftsraum mit drei Leuchten:
 

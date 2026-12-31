@@ -7,7 +7,6 @@ import {
   effectiveRoomBehavior,
   emptyRoomSettings,
   renderGlobalDefaultsForm,
-  renderLearned,
   renderSingleRoomModeBody,
   roomsWithFixedTime,
   setBehaviorField,
@@ -61,35 +60,17 @@ test("rooms with a fixed time of their own are named and can join with one tap",
   assert.deepEqual(roomsWithFixedTime({}, rooms), []);
 });
 
-test("the room follows Global or has its own switch, and shows what it learned", () => {
-  const learned = [{ sensors: ["binary_sensor.a"], minutes: [1, 1.5, 5, 8], seen: 200 }];
-  const body = (rs) => renderSingleRoomModeBody({ id: "n", name: "N", room_defaults: AUTO, rooms: { flur: rs } }, ROOM, {}, null, {}, learned);
+test("the room follows Global or has its own switch without showing learned values", () => {
+  const body = (rs) => renderSingleRoomModeBody({ id: "n", name: "N", room_defaults: AUTO, rooms: { flur: rs } }, ROOM, {});
   const global = body(emptyRoomSettings(AUTO));
-  assert.match(global, /class="global-hint">\s*<span><b>Global.*?\(automatisch\)/s);
   assert.match(global, /Keine Bewegung \(automatisch\)/);
-  assert.match(global, /kurz durch 1 min · zweimal 1,5 min · mehrmals 5 min · bleibt da 8 min</);
-  assert.doesNotMatch(global, /flur\|motion_off_auto/);
+  assert.doesNotMatch(global, /flur\|motion_off_auto|Gelernt/);
   const fixed = body(own({ motion_off_minutes: 10 }));
   assert.match(fixed, /Keine Bewegung \(10 min\)/);
   assert.match(fixed, /value="10" data-rb="flur\|motion_off_minutes" data-motion-flow-input="flur"/);
   assert.match(fixed, /data-rb-set="flur\|motion_off_auto\|1"/);
   assert.doesNotMatch(fixed, /Gelernt/);
   assert.equal(effectiveRoomBehavior(AUTO, own({})).motion_off_auto, false);
-});
-
-test("several light groups are named, new rooms say that they still learn", () => {
-  const cat = { motion: [{ entity_id: "binary_sensor.a", name: "Tür <1>" }] };
-  const html = renderLearned(
-    [
-      { sensors: ["binary_sensor.a"], minutes: [1, 2, 4, 6], seen: 3 },
-      { sensors: ["binary_sensor.b"], minutes: [1, 2, 4, 6], seen: 90 },
-    ],
-    cat
-  );
-  assert.match(html, /Tür &lt;1&gt;: kurz durch 1 min.*lernt noch/);
-  assert.equal(html.match(/lernt noch/g).length, 1);
-  assert.equal(renderLearned([], cat), "");
-  assert.equal(renderLearned(undefined, cat), "");
 });
 
 test("summaries and hints", () => {

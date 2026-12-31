@@ -19,7 +19,13 @@ const SOURCE = {
  * room's own linked automations that are enabled. Returns their entity ids.
  */
 export function automationsBehind(group, room, state, hass) {
-  const known = new Set((state?.rooms || []).flatMap((r) => Object.keys(r.automations || {})));
+  const profile = state?.profiles?.find((p) => p.id === state.active_profile_id);
+  const linked = (r) => {
+    const choices = profile?.rooms?.[r?.id]?.automation_actions || {};
+    const ids = new Set([...Object.keys(r?.automations || {}), ...Object.keys(choices)]);
+    return [...ids].filter((eid) => choices[eid] !== "keep");
+  };
+  const known = new Set((state?.rooms || []).flatMap(linked));
   if (!known.size) return [];
   const ctxIds = new Set();
   for (const id of group.lights_on || []) {
@@ -32,7 +38,7 @@ export function automationsBehind(group, room, state, hass) {
     return ctx?.id && ctxIds.has(ctx.id);
   });
   if (byContext.length) return byContext;
-  return Object.keys(room?.automations || {}).filter((eid) => hass?.states?.[eid]?.state === "on");
+  return linked(room).filter((eid) => hass?.states?.[eid]?.state === "on");
 }
 
 export function entityName(id, hass, catalog) {

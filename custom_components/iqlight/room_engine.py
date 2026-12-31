@@ -664,7 +664,7 @@ class RoomEngine:
                 for variant in settings.variants:
                     if variant.enabled and variant.apply_immediately:
                         out.update(c.entity_id for c in variant.conditions)
-            for rule in room.power_rules.values():
+            for rule in room.power_rules_for(settings).values():
                 out.update(self._warm_sensors(rule))
             if (base := self.base.config(room.id, mode)) is not None:
                 out.update(c.entity_id for c in (*base.conditions, *base.pause_conditions))
@@ -1222,6 +1222,9 @@ class RoomEngine:
         rooms = [r for r in self._get_config().ordered_rooms() if self.is_enabled(r.id)]
         before = {r.id: self.base.lit(r.id) for r in rooms}
         for room in rooms:
+            if any(settings.power_rules for profile in self._get_config().profiles.values()
+                   if (settings := profile.rooms.get(room.id)) is not None):
+                self.restart_power(room)
             self.reset_room(room.id)
             if apply_lights:
                 self.base.begin(self._eff(room, mode), mode)
@@ -1250,6 +1253,7 @@ class RoomEngine:
         # Devices that are running keep their light, but by the rules of the new mode.
         self.devices.mode_changed()
         await self.devices.async_update()
+        self.update_power()
         self._on_change()
         return total
 
@@ -1292,10 +1296,13 @@ class RoomEngine:
         enabled = [r for r in self._get_config().ordered_rooms() if self.is_enabled(r.id)]
         wanted: dict[str, bool] = {}
         for room in enabled:
-            for eid, on in room.automation_states(mode.id).items():
+            for eid, on in room.automation_states(mode.id, mode.rooms.get(room.id)).items():
                 wanted[eid] = wanted.get(eid, False) or on
         if rooms is not None:
-            touched = {eid for room in rooms for eid in room.automation_states(mode.id)}
+            touched = {
+                eid for room in rooms
+                for eid in room.automation_states(mode.id, mode.rooms.get(room.id))
+            }
             wanted = {eid: on for eid, on in wanted.items() if eid in touched}
         errors: list[str] = []
         text = f"Automatisierungen für Modus „{mode.name}“ umgeschaltet"
@@ -1462,7 +1469,9 @@ class RoomEngine:
                     room, groups, variant.scene, source, unrestricted=unrestricted
                 )
             elif variant.light_mode == "color":
-                await self._variant_color(room, groups, variant, source)
+                await self._motion_color(
+                    room, groups, variant.brightness_pct, variant.rgb_color, source
+                )
                 shown = True
             else:
                 shown = await self._normal_motion_light(
@@ -1571,21 +1580,11 @@ class RoomEngine:
         source: str,
         *,
         unrestricted: bool,
-        scene: str | None = None,
     ) -> ExecutionResult | None:
-        """The light the rules give for motion. None if they only say "Licht an".
-
-        `scene`: the own scene of a sensor, it replaces the one of the room.
-        """
+        """The light the room gives for motion. None if it only says "Licht an"."""
         settings = mode.room_settings(room.id)
         own = settings.motion_light_overrides
         if (light := settings.motion_light) is not None:
-            if scene and (
-                res := await self._input_scene(
-                    room, groups, scene, source, unrestricted=unrestricted
-                )
-            ):
-                return res
             lamps = [t for g in groups for t in g.lights]
             own = self.own_looks(lamps, own)
             return await self.apply_choice(
@@ -1600,7 +1599,7 @@ class RoomEngine:
             return await self._apply_daylight(
                 room, groups, phase, settings, unrestricted=unrestricted, source=source, own=own
             )
-        if scene := scene or settings.motion_scene:
+        if scene := settings.motion_scene:
             return await self._input_scene(
                 room, groups, scene, source, unrestricted=unrestricted
             )
@@ -1778,21 +1777,26 @@ class RoomEngine:
         if variant is not None and variant.light_mode == "scene" and variant.scene:
             door_scene = door_scene or variant.scene
         if variant is not None and variant.light_mode == "color" and not door_scene:
-            await self._variant_color(room, ready, variant, source)
+            await self._motion_color(room, ready, variant.brightness_pct, variant.rgb_color, source)
             return
         if door_scene and await self._input_scene(
             room, ready, door_scene, source, unrestricted=unrestricted
         ):
             return
         override = mode.room_settings(room.id).sensor_overrides.get(sensor)
-        if await self._normal_motion_light(
-            room,
-            ready,
-            mode,
-            source,
-            unrestricted=unrestricted,
-            scene=override.scene if override else None,
-        ):
+        if override is not None:
+            if override.rgb_color is not None:
+                await self._motion_color(
+                    room, ready, override.brightness_pct, override.rgb_color, source
+                )
+                return
+            if override.scene and await self._input_scene(
+                room, ready, override.scene, source, unrestricted=unrestricted
+            ):
+                for group in ready:
+                    self._control(group).daylight_sent = None
+                return
+        if await self._normal_motion_light(room, ready, mode, source, unrestricted=unrestricted):
             return
         self._note(room, f"{source} → Licht an")
         for group in ready:
@@ -1837,16 +1841,21 @@ class RoomEngine:
                 )
         return items
 
-    async def _variant_color(
-        self, room: Room, groups: list[Room], variant: RoomVariant, source: str
+    async def _motion_color(
+        self,
+        room: Room,
+        groups: list[Room],
+        brightness: int | None,
+        rgb: list[int] | None,
+        source: str,
     ) -> None:
-        """Zustandsvariante with fixed colour/brightness (e.g. red at 10 %)."""
-        label = f"{variant.brightness_pct} %" if variant.brightness_pct is not None else "an"
-        self._note(room, f"{source} → {'Farbe, ' if variant.rgb_color else ''}{label}")
+        label = f"{brightness} %" if brightness is not None else "an"
+        self._note(room, f"{source} → {'Farbe, ' if rgb else ''}{label}")
         for group in groups:
+            self._control(group).daylight_sent = None
             await self.delivery.deliver_items(
                 self._prepare_delivery(group, grouped=True),
-                self._uniform_items(group.lights, variant.brightness_pct, rgb=variant.rgb_color),
+                self._uniform_items(group.lights, brightness, rgb=rgb),
                 power_switches=room.power_switches,
                 transition=0.0,  # no own fade, like a plain "Licht an"
                 cancel_existing=False,
@@ -1891,14 +1900,19 @@ class RoomEngine:
             self._note(room, "Bewegung → Timer wieder normal")
         self._cancel_off(rs)
         if self.lights_on(room) and not self.base.showing(room.id, room.lights):
-            if rs.auto_on:
+            changes_look = (
+                override is not None
+                and (override.rgb_color is not None or override.scene)
+                and rs.lit_by != sensor
+            )
+            if rs.auto_on and not changes_look:
                 rs.off_rule = self._longer_rule(rs.off_rule, rule)
                 return False
             if rs.switch_on:
                 return False
-            if rule.action in ("scene", "restore"):
-                # Scene A -> Scene B / boost-and-restore must still fire even when
-                # the room's base light (e.g. Scene B) is already on.
+            if rs.auto_on or rule.action in ("scene", "restore"):
+                # A sensor with its own look can take over motion lighting. A
+                # scene or boost-and-restore can also start on an already lit group.
                 pass
             elif not rs.mode_on:
                 # Light was on without IQLight (app, voice, HA restart): from now on
@@ -3421,6 +3435,10 @@ class RoomEngine:
                     or self.group_paused(g)
                 ):
                     continue
+                if rs.scene_items is None and rs.daylight_sent is None:
+                    override = settings.sensor_overrides.get(rs.lit_by)
+                    if override is not None and (override.rgb_color is not None or override.scene):
+                        continue
                 sent = rs.daylight_sent
                 if sent is None or sent[2] != moment.phase.id:
                     new_phase.append(g)
@@ -3480,9 +3498,10 @@ class RoomEngine:
     # --------------------------------------------------------- Vorschalt-Schalter
     def _power_rules(self) -> Iterator[tuple[Room, str, PowerRule]]:
         """Rules of all rooms IQLight controls right now."""
+        mode = self._get_mode()
         for room in self._get_config().ordered_rooms():
             if self.is_enabled(room.id):
-                for eid, rule in room.power_rules.items():
+                for eid, rule in room.power_rules_for(mode.rooms.get(room.id)).items():
                     yield room, eid, rule
 
     def _warm_sensors(self, rule: PowerRule) -> set[str]:

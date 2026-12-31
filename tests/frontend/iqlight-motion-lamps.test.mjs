@@ -45,7 +45,7 @@ const look = (brightness_pct, more) => ({ mode: "light", brightness_pct, kelvin:
 const own = (more) => ({ ...emptyRoomSettings(), use_global_motion: false, use_defaults: false, ...more });
 const card = (rs, room = ROOM, open = null) =>
   renderSingleRoomModeBody({ id: "normal", name: "Normal", room_defaults: {}, rooms: { [room.id]: rs } }, room, catalog, open);
-const OPEN = new Set(["card:kueche:use_global_motion:open", "exception:kueche:open"]);
+const OPEN = new Set(["card:kueche:use_global_motion:open", "motion-default:kueche:open", "exception:kueche:open"]);
 
 test("Ausnahme: under Global and Eigene alike, the rest keeps following", () => {
   for (const rs of [emptyRoomSettings(), own()]) {
@@ -54,7 +54,7 @@ test("Ausnahme: under Global and Eigene alike, the rest keeps following", () => 
     assert.doesNotMatch(none, /motion_own|data-bl-exc-add|1 Ausnahme/);
 
     const html = card({ ...rs, motion_light_overrides: { "light.regal": look(40, { kelvin: 2700 }) } });
-    assert.match(html, />1 Ausnahme</);
+    assert.match(html, /data-bl-exc-rm/);
     assert.match(html, /value="40" data-bl="kueche\|motion_own\|light\.regal\|brightness_pct"/);
     assert.match(html, /data-kelvin-set="kueche\|motion_own\|light\.regal\|kelvin\|2700"/);
     assert.match(html, /data-bl-exc-rm="kueche\|motion\|light\.regal"/);

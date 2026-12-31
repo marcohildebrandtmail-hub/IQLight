@@ -33,7 +33,7 @@ test("Raum: jeder Kasten ist erst zugeklappt und zeigt nur die Kopfzeile", () =>
   const html = room(own({ behavior: { ...DEFAULTS } }), new Set());
   // Same name as the flag of Global/Eigene, so that „Eigene“ opens the right card.
   // The Gerätelicht is not on „Global“ or „Eigene“.
-  const all = [...FLAGS.slice(0, 2), "device_lights", ...FLAGS.slice(2)];
+  const all = ["targets", "automations", ...FLAGS.slice(0, 2), "device_lights", ...FLAGS.slice(2)];
   assert.deepEqual(keys(html), all.map((flag) => `card:terrasse:${flag}`));
   for (const flag of FLAGS) assert.match(html, new RegExp(`data-mrcat="terrasse\\|${flag}\\|0"`));
   assert.doesNotMatch(html, /aria-expanded="true"/);

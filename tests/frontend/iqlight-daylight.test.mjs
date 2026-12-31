@@ -55,7 +55,7 @@ test("room rules show Tagesverlauf instead of the motion scene", () => {
   assert.match(closed, /Tagesverlauf \(Abend\)/);
   assert.doesNotMatch(closed, /data-mr="hwr\|motion_scene"/);
   assert.match(closed, /Tagesverlauf für diesen Raum anpassen/);
-  const open = renderSingleRoomModeBody(profile, room, { scenes: [] }, new Set(["card:hwr:use_global_motion:open", "daylight:hwr:open"]));
+  const open = renderSingleRoomModeBody(profile, room, { scenes: [] }, new Set(["card:hwr:use_global_motion:open", "motion-default:hwr:open", "daylight:hwr:open"]));
   assert.match(open, /data-dl="hwr\|tag\|kelvin"/);
   assert.match(open, /100 % · 5000 K|80 % · 5000 K/);
   assert.match(open, /28 % · 2900 K/);
@@ -123,7 +123,7 @@ test("motion scene list is hidden behind Erweitert and only shows the room's sce
   const closed = renderSingleRoomModeBody(profile, room, cat);
   assert.doesNotMatch(closed, /data-mr="bad\|motion_scene"/);
   assert.match(closed, /Erweitert: Szene statt Licht an/);
-  const open = renderSingleRoomModeBody(profile, room, cat, new Set(["card:bad:use_global_motion:open", "mscene:bad:open"]));
+  const open = renderSingleRoomModeBody(profile, room, cat, new Set(["card:bad:use_global_motion:open", "motion-default:bad:open", "mscene:bad:open"]));
   assert.match(open, /Badezimmer Glanz/);
   assert.doesNotMatch(open, /Ankleide Hell/);
 });

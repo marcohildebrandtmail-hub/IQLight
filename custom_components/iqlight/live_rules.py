@@ -145,13 +145,18 @@ class LiveRules:
         if fits(scene):
             return by_scene(scene), None
 
+        sensor = settings.sensor_overrides.get(lit.source)
+        if sensor is not None:
+            if sensor.rgb_color is not None:
+                return values(engine._uniform_items(
+                    lit.lights, sensor.brightness_pct, rgb=sensor.rgb_color
+                )), None
+            if fits(sensor.scene):
+                return by_scene(sensor.scene), None
+
         exceptions = settings.motion_light_overrides
         own = engine.own_looks(lit.lights, exceptions)
-        sensor = settings.sensor_overrides.get(lit.source)
-        scene = sensor.scene if sensor is not None else None
         if (light := settings.motion_light) is not None:
-            if fits(scene):
-                return by_scene(scene), None
             if light.mode == "scene":
                 return dict.fromkeys(nothing, light), None
             return each(lambda t: own.get(t, light).coloured_like(light), lit.lights), None
@@ -174,7 +179,7 @@ class LiveRules:
             looks.update({eid: scene for eid in nothing if eid in covered})
             now = moment_light_values(moment, settings.daylight_phases, settings.daylight_scale)
             return looks, (*now, moment.phase.id)
-        if fits(scene := scene or settings.motion_scene):
+        if fits(scene := settings.motion_scene):
             return by_scene(scene), None
 
         # "Licht an": as the last time, see `RoomEngine._lights` for the two exceptions.

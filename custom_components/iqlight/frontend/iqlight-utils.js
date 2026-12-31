@@ -330,6 +330,9 @@ export function countConfiguredRooms(profile) {
       Object.keys(rs.base_light_overrides || {}).length > 0 ||
       Object.keys(rs.motion_targets || {}).length > 0 ||
       Object.keys(rs.switch_targets || {}).length > 0 ||
+      Object.keys(rs.device_targets || {}).length > 0 ||
+      Object.keys(rs.power_rules || {}).length > 0 ||
+      Object.keys(rs.automation_actions || {}).length > 0 ||
       (Array.isArray(rs.variants) && rs.variants.length > 0);
     if (hasAction || hasScene || hasItems || hasCustomBehavior || hasOverrides) {
       count += 1;

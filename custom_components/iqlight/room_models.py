@@ -214,9 +214,28 @@ class Room:
     light_devices: list[RoomDevice] = field(default_factory=list)
     device_targets: dict[str, list[str] | str] = field(default_factory=dict)
 
-    def automation_states(self, mode_id: str) -> dict[str, bool]:
-        """Wanted on/off state of every linked automation while `mode_id` is active."""
-        return {eid: mode_id in modes for eid, modes in self.automations.items()}
+    def automation_states(
+        self, mode_id: str, settings: ModeRoomSettings | None = None
+    ) -> dict[str, bool]:
+        """Resolve the mode's choices over existing room-wide automation assignments."""
+        states = {eid: mode_id in modes for eid, modes in self.automations.items()}
+        for eid, action in (settings.automation_actions if settings else {}).items():
+            if action == "keep":
+                states.pop(eid, None)
+            else:
+                states[eid] = action == "on"
+        return states
+
+    def power_rules_for(self, settings: ModeRoomSettings | None) -> dict[str, PowerRule]:
+        if settings is None or not settings.power_rules:
+            return self.power_rules
+        return {
+            **self.power_rules,
+            **{
+                eid: rule for eid, rule in settings.power_rules.items()
+                if eid in self.power_switches
+            },
+        }
 
     @property
     def has_targets(self) -> bool:
@@ -701,16 +720,8 @@ class SensorOverride:
     max_lux: float | None = None
     only_when_dark: bool | None = None
 
-    def is_active(self, room_scene: str | None = None) -> bool:
-        return bool(
-            not self.enabled
-            or (self.scene and self.scene != room_scene)
-            or self.off_minutes is not None
-            or self.off_action is not None
-            or self.off_scene is not None
-            or self.max_lux is not None
-            or self.only_when_dark is not None
-        )
+    rgb_color: list[int] | None = None
+    brightness_pct: int = 100
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -721,6 +732,8 @@ class SensorOverride:
             "off_scene": self.off_scene,
             "max_lux": self.max_lux,
             "only_when_dark": self.only_when_dark,
+            "rgb_color": self.rgb_color,
+            "brightness_pct": self.brightness_pct,
         }
 
     @classmethod
@@ -735,6 +748,8 @@ class SensorOverride:
             off_scene=_optional_entity(raw.get("off_scene"), ("scene",)),
             max_lux=_optional_float(raw.get("max_lux"), 0.0, 100000.0),
             only_when_dark=_optional_bool(raw.get("only_when_dark")),
+            rgb_color=_optional_rgb(raw.get("rgb_color")),
+            brightness_pct=_optional_int(raw.get("brightness_pct"), 1, 100) or 100,
         )
 
 
@@ -1440,6 +1455,8 @@ class ModeRoomSettings:
     # lights or ALL_TARGETS. Inputs not listed follow the room's assignment.
     motion_targets: dict[str, list[str] | str] = field(default_factory=dict)
     switch_targets: dict[str, list[str] | str] = field(default_factory=dict)
+    power_rules: dict[str, PowerRule] = field(default_factory=dict)
+    automation_actions: dict[str, str] = field(default_factory=dict)
     # Grundlicht: dimmed light without motion. The room's own one, it stays stored while the
     # room follows the mode (`use_global_base_light`).
     base_light: BaseLight = field(default_factory=BaseLight)
@@ -1530,6 +1547,8 @@ class ModeRoomSettings:
             },
             "parked": {k: dict(v) for k, v in self.parked.items()},
             "variants": [v.to_dict() for v in self.variants],
+            "power_rules": {eid: rule.to_dict() for eid, rule in self.power_rules.items()},
+            "automation_actions": dict(self.automation_actions),
             "motion_targets": _dump_targets(self.motion_targets),
             "switch_targets": _dump_targets(self.switch_targets),
             "base_light": self.base_light.to_dict(),
@@ -1568,13 +1587,9 @@ class ModeRoomSettings:
             for key in fields:
                 setattr(behavior, key, getattr(base, key))
 
-        # Rules of single sensors, switches and contacts only exist under "Eigene": older
-        # versions also allowed them in a category that is on "Global".
+        # Sensor rules can override the shared defaults without changing their source.
+        # Older switch and contact rules still move to a room-specific category.
         motion_scene = _optional_entity(raw.get("motion_scene"), ("scene",))
-        if use_global["use_global_motion"] and any(
-            o.is_active(motion_scene) for o in sensors.values()
-        ):
-            make_own("use_global_motion", MOTION_CATEGORY_FIELDS)
         if use_global["use_global_switch"] and any(o.is_active() for o in switches.values()):
             make_own("use_global_switch", SWITCH_CATEGORY_FIELDS)
         if use_global["use_global_window"] and any(
@@ -1633,6 +1648,13 @@ class ModeRoomSettings:
             daylight_scale=int(_optional_int(raw.get("daylight_scale"), 10, 200) or 100),
             daylight_phases=_room_phases(raw.get("daylight_phases")),
             variants=[v for v in variants if v is not None][:10],
+            power_rules=_overrides(raw.get("power_rules"), ("switch",), PowerRule.from_dict),
+            automation_actions={
+                eid: action for eid, action in _overrides(
+                    raw.get("automation_actions"), ("automation",),
+                    lambda action: _optional_choice(action, ("on", "off", "keep")),
+                ).items() if action is not None
+            },
             motion_targets=_mode_targets(raw.get("motion_targets"), MOTION_DOMAINS),
             switch_targets=_mode_targets(raw.get("switch_targets"), SWITCH_DOMAINS),
             base_light=BaseLight.from_dict(raw.get("base_light")),

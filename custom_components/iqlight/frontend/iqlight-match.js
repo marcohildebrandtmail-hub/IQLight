@@ -142,6 +142,7 @@ export function renderLampMatch(panel, room, cat) {
           <div class="item-meta" id="room-cal-note" role="status">${escapeHtml(panel._roomTest?.id === room.id ? panel._roomTest.note : "")}</div>
         </div>
         ${lamps.map((lamp) => renderLamp(panel, lamp, cat)).join("")}
+        <button type="button" class="btn btn-sm" id="btn-rcal-save-all">Lampenabgleich speichern</button>
         <div class="item-meta">Gilt in jedem Modus, wenn IQLight die Helligkeit vorgibt. Hue-Szenen und WLED-Presets bleiben, wie sie sind. Über 100 % hilft nur bei gedimmtem Licht, denn heller als voll kann keine Lampe.</div>
       </div>
     </details>`;
@@ -160,7 +161,7 @@ const saveMsg = (eid, cal) => ({
   ...calibrationOf(cal),
 });
 
-/** Save what was moved but not saved yet: „Speichern“ of the room covers its lamps too. */
+/** Save pending calibration edits independently of the mode. */
 export async function saveLampMatch(panel, room, call) {
   for (const { eid } of matchLamps(room, panel._catalog)) {
     if (isChanged(panel, eid) && !(await call(saveMsg(eid, draftOf(panel, eid))))) return false;
@@ -182,6 +183,9 @@ export function testNote(res) {
 export function bindLampMatch(panel, room, r, call) {
   const details = r.getElementById("room-cal-details");
   if (!details) return;
+  r.getElementById("btn-rcal-save-all")?.addEventListener("click", async () => {
+    if (await saveLampMatch(panel, room, call)) panel._showToast("Lampenabgleich gespeichert");
+  });
   const cat = panel._catalog;
   const lamps = matchLamps(room, cat);
   const lampBy = (eid) => lamps.find((lamp) => lamp.eid === eid);

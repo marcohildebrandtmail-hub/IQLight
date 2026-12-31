@@ -142,6 +142,14 @@ RULES: dict[str, dict] = {
         "motion_scene": "scene.essen",
         "sensor_overrides": {MOTION: {"scene": "scene.film"}},
     },
+    "colour of the sensor in daylight": {
+        **DAY,
+        "sensor_overrides": {MOTION: {"rgb_color": list(RED), "brightness_pct": 35}},
+    },
+    "scene of the sensor in daylight": {
+        **DAY,
+        "sensor_overrides": {MOTION: {"scene": "scene.film"}},
+    },
     "scene of the door": {
         "motion_scene": "scene.essen",
         "window_overrides": {WINDOW: {"scene": "scene.film"}},
@@ -187,6 +195,7 @@ RULES: dict[str, dict] = {
 ONLY_SCENE = {
     "scene",
     "scene of the sensor",
+    "scene of the sensor in daylight",
     "scene of the door",
     "variant with a scene",
 }
@@ -207,6 +216,30 @@ def _rules(name: str, trigger: str) -> dict:
 
 class LikeTheNextMotionTests(unittest.IsolatedAsyncioTestCase):
     """After saving the lamps show what the next motion would give, for every rule."""
+
+    async def test_one_sensor_can_change_the_colour_of_existing_motion_light(self) -> None:
+        k = LiveKitchen(
+            use_global_motion=True,
+            sensor_overrides={MOTION_2: {"rgb_color": list(RED), "brightness_pct": 25}},
+        )
+        mode = k.cfg.profiles["normal"]
+        mode.room_defaults.motion_daylight = True
+        settings = mode.room_settings(k.room.id)
+        self.assertTrue(settings.use_global_motion)
+        self.assertEqual(
+            settings.from_dict(settings.to_dict()).sensor_overrides, settings.sensor_overrides
+        )
+
+        await k.change(MOTION, "on")
+        self.assertNotEqual(k.hass.states.get(CEILING).attributes.get("rgb_color"), RED)
+        await k.change(MOTION_2, "on")
+        self.assertEqual(k.hass.states.get(CEILING).attributes.get("rgb_color"), RED)
+        self.assertEqual(k.hass.states.get(CEILING).attributes.get("brightness"), 64)
+
+        k.hass.services.calls.clear()
+        await k.engine.async_phase_changed()
+        self.assertEqual(k.hass.services.calls, [])
+        self.assertEqual(k.hass.states.get(CEILING).attributes.get("rgb_color"), RED)
 
     async def _compare(self, room: str, trigger: str) -> None:
         for before, after in itertools.permutations(RULES, 2):
