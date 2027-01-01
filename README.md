@@ -37,6 +37,10 @@ Bereits in IQLight angelegte Geräte und abweichende Zuordnungen bleiben erhalte
 
 IQLight übernimmt keine vorhandenen Home-Assistant-Automatisierungen für das Gerät. Falls eine Automatisierung bereits dieselbe Leuchte für dasselbe Gerät schaltet, deaktiviere sie vor dem Aktivieren der entsprechenden Regel, damit beide Steuerungen einander nicht stören.
 
+## RGB oder RGBW direkt bei den Lichtern des Raums (v0.61.1)
+
+Die Auswahl **Farbe weitergeben als RGB | RGBW** steht jetzt auch unter **Räume → ⋯ → Bearbeiten → Lichter, WLED & Presets**, direkt unter jeder Leuchte mit Weißkanal. Es ist dieselbe Einstellung wie bei den Farben im nächsten Abschnitt. Sie erscheint gleich nach dem Hinzufügen einer Leuchte und gilt sofort. Auf **Speichern** musst du nur tippen, wenn du sonst etwas am Raum geändert hast, zum Beispiel eine neue Leuchte.
+
 ## Farbe als RGB oder RGBW weitergeben (v0.61.0)
 
 **Bei Leuchten mit Weißkanal (RGBW) wählst du jetzt direkt unter R, G und B, wie die Farbe bei der Leuchte ankommt.**
@@ -44,7 +48,7 @@ IQLight übernimmt keine vorhandenen Home-Assistant-Automatisierungen für das G
 - **RGB:** Es kommen genau die drei eingetippten Werte an, der Weißkanal bleibt aus. Das ist richtig, wenn am Controller nur ein RGB-Streifen ohne Weiß angeschlossen ist.
 - **RGBW:** Home Assistant nimmt den Weißanteil aus der Farbe und gibt ihn an den Weißkanal. So war es bisher immer, und so bleibt es, bis du umstellst. Aus 255, 91, 20 wird dabei 255, 77, 0 und Weiß 22. Ohne weiße LEDs stimmt dann die Farbe nicht, und reines Weiß bleibt ganz dunkel.
 
-Die Wahl gehört zur Leuchte und gilt sofort und überall, wo IQLight sie schaltet: in jedem Modus, bei Bewegung, beim Grundlicht und auch für Weißtöne und den Tagesverlauf. Ist die Leuchte gerade an, siehst du den Unterschied gleich. Du findest die Auswahl auch unter **Räume → ⋯ → Bearbeiten → Helligkeit je Lampe angleichen**. Szenen und WLED-Presets bringen ihre eigenen Werte mit und ändern sich nicht.
+Die Wahl gehört zur Leuchte und gilt sofort und überall, wo IQLight sie schaltet: in jedem Modus, bei Bewegung, beim Grundlicht und auch für Weißtöne und den Tagesverlauf. Ist die Leuchte gerade an, siehst du den Unterschied gleich. Du findest die Auswahl auch unter **Räume → ⋯ → Bearbeiten → Lichter, WLED & Presets** und unter **Räume → Modus-Regeln → Helligkeit je Lampe angleichen**. Szenen und WLED-Presets bringen ihre eigenen Werte mit und ändern sich nicht.
 
 ## Farbe als Zahlen eingeben (v0.60.0)
 
@@ -219,7 +223,7 @@ Beim Grundlicht ging es schon, jetzt geht es auch bei Bewegung: Jede dimmbare La
 
 ## Helligkeit je Lampe mit zwei Punkten (v0.43.0)
 
-Ein Prozentwert bremst eine Lampe überall gleich stark. Manche Lampe ist aber nur im Dunkeln zu hell und darf bei vollem Licht ruhig voll leuchten. Dafür hat jetzt jede Lampe unter **Räume → ⋯ → Bearbeiten → Helligkeit je Lampe angleichen** einen Umschalter **Prozent | Zweipunkt**.
+Ein Prozentwert bremst eine Lampe überall gleich stark. Manche Lampe ist aber nur im Dunkeln zu hell und darf bei vollem Licht ruhig voll leuchten. Dafür hat jetzt jede Lampe unter **Räume → Modus-Regeln → Helligkeit je Lampe angleichen** einen Umschalter **Prozent | Zweipunkt**.
 
 - **Zweipunkt:** Du stellst ein, was die Lampe bekommt, wenn der Raum auf 10 % steht (1 bis 20 %), und was bei 100 % (25 bis 100 %). Dazwischen steigt sie gleichmäßig an, unter 10 % geht sie im selben Verhältnis mit herunter, aber nie unter 1 %.
 - **Beispiel:** Wandlampe bei 10 % auf 1 % und bei 100 % auf 100 %. Bei 40 % bekommt sie dann 34 %, bei 70 % sind es 67 %.
@@ -241,7 +245,7 @@ Nach jedem Schalten vergleicht IQLight, was die Lampen zeigen sollen, mit dem, w
 
 ## Helligkeit je Lampe angleichen (v0.41.0)
 
-Leuchten manche LED-Streifen bei gleicher Einstellung heller als andere, gleichst du sie jetzt direkt bei den Lampen des Raums an: **Räume → ⋯ → Bearbeiten → Lichter**. Neben jeder Lampe steht ihre Helligkeit, ein Tipp darauf öffnet die Regler.
+Leuchten manche LED-Streifen bei gleicher Einstellung heller als andere, gleichst du sie im Raum an: **Räume → Modus-Regeln → Helligkeit je Lampe angleichen**. Dort hat jede Lampe ihre eigenen Regler.
 
 - **Testlicht für den ganzen Raum:** Alle Lampen gehen auf dieselbe Helligkeit (10, 40 oder 80 %) und denselben Weißton. Schiebst du einen Regler, ohne dass es an ist, geht es von selbst an. Die Lampe ändert sich beim Schieben sofort mit.
 - Regle am besten die hellere Lampe herunter. Über 100 % hilft nur bei gedimmtem Licht.

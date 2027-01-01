@@ -49,6 +49,7 @@ import {
   windowActionHint,
   slotOptions,
 } from "../../custom_components/iqlight/frontend/iqlight-rooms.js";
+import { setLampContext } from "../../custom_components/iqlight/frontend/iqlight-match.js?v=0.61.1";
 
 const catalog = {
   areas: [{ area_id: "kueche", name: "Küche" }],
@@ -994,6 +995,29 @@ test("Automatisierungsraum: Schalter und Kartenübersicht", () => {
   assert.match(summary, /Treppen-Lauflicht/);
   assert.match(summary, /Natürliches Licht/);
   assert.ok(ROOM_ICONS.includes("mdi:robot"));
+});
+
+test("Raum bearbeiten: RGB oder RGBW steht unter der Leuchte mit Weißkanal", () => {
+  const room = { id: "garten", name: "Garten", lights: ["light.beet", "light.pergola"], power_switches: ["light.pergola"] };
+  const state = { rooms: [room], profiles: [], light_calibrations: { "light.pergola": { rgb_only: true } } };
+  const panel = {
+    _state: state, _editRoom: room,
+    _catalog: {
+      lights: [
+        { entity_id: "light.beet", name: "Beet", supported_color_modes: ["color_temp"] },
+        { entity_id: "light.pergola", name: "Pergola", supported_color_modes: ["rgbw"] },
+      ],
+    },
+    _openSubPanels: new Set(["card:garten:inventory_lights:open", "card:garten:inventory_power_switches:open"]),
+  };
+  setLampContext(state);
+  const editor = renderRoomsTab(panel).split('id="room-editor"')[1].split('id="rooms-list"')[0];
+  setLampContext(null);
+  assert.deepEqual(
+    [...editor.matchAll(/aria-pressed="(\w+)" data-color-way="([^"]+)"/g)].map((m) => [m[2], m[1]]),
+    [["light.pergola|RGB", "true"], ["light.pergola|RGBW", "false"]]
+  );
+  assert.match(editor, /data-room-rm="lights\|light\.pergola"[\s\S]*?<\/div><div class="device-entry-extra"><div class="color-way">/);
 });
 
 test("Automatisierungsraum-Karte ohne Bewegungsmelder-Status und Pause", () => {
