@@ -547,7 +547,21 @@ class DeviceLightControl:
             unknown = unknown or on is None
         return (None if unknown else False), None
 
+    def _sun_is_up(self) -> bool | None:
+        """Between today's sunrise and sunset; None while these are unknown."""
+        day = self.engine.base.get_day()
+        if day is None or day.sunrise is None or day.sunset is None:
+            return None
+        now = day.now.hour * 60 + day.now.minute
+        if day.sunrise <= day.sunset:
+            return day.sunrise <= now < day.sunset
+        return now >= day.sunrise or now < day.sunset  # the far north, sunset after midnight
+
     def _in_time(self, rule: DeviceLight) -> bool:
+        if rule.sun:
+            up = self._sun_is_up()
+            # Rather light too often than never when nobody knows where the sun is.
+            return up is None or up == (rule.sun == "up")
         return not rule.time_from or self.engine._in_time_window(rule.time_from, rule.time_to)
 
     async def async_update(self, entity_id: str | None = None, state: Any = None) -> None:
@@ -574,7 +588,8 @@ class DeviceLightControl:
             run, block = self.runs.get(key), _block_key(key[0], rule)
             if not self._in_time(rule):
                 if run is not None:
-                    ended.append((run, "Zeit vorbei"))
+                    why = {"down": "Sonne ist aufgegangen", "up": "Sonne ist untergegangen"}
+                    ended.append((run, why.get(rule.sun or "", "Zeit vorbei")))
             elif run is None:
                 if running and block not in self.blocked:
                     run = self.runs[key] = DeviceRun(key, deepcopy(rule), now, trigger)
