@@ -15,6 +15,7 @@ from homeassistant.setup import async_setup_component
 
 import custom_components.iqlight.activity_log as activity_log
 import custom_components.iqlight.delivery as delivery
+import custom_components.iqlight.target_check as target_check
 
 BACKUP = "iqlight.configuration_backup"
 
@@ -149,3 +150,38 @@ async def test_reload_waits_for_running_commands(hass: HomeAssistant, party) -> 
     assert not reload.done()
     lamps["a"].gate.set()
     assert await reload
+
+
+async def test_a_lamp_without_power_is_off_and_no_error(
+    hass: HomeAssistant, add_lights, add_iqlight, monkeypatch
+) -> None:
+    monkeypatch.setattr(activity_log, "SWITCH_TIMEOUT_SECONDS", 0.1)
+    monkeypatch.setattr(target_check, "SETTLE_SECONDS", 0.05)
+    monkeypatch.setattr(target_check, "ANSWER_SECONDS", 0.2)
+    lamps = await add_lights("a", "b")
+    rt = (await add_iqlight()).runtime_data
+    hass.states.async_set("switch.plug", "on")
+    await rt.save_room(
+        {"name": "Wohnzimmer", "lights": ["light.a", "light.b"], "power_switches": ["switch.plug"]}
+    )
+    await rt.rooms.async_switch_all(True)
+    lamps["a"].gate = asyncio.Event()  # never answers again
+    hass.states.async_set("switch.plug", "off")
+
+    result = await rt.rooms.async_switch_all(False)
+    await _until(lambda: len(lamps["a"].calls) == 3)
+    await asyncio.sleep(0.5)
+    assert [service for service, _ in lamps["a"].calls] == ["on", "off", "off"]
+    assert [service for service, _ in lamps["b"].calls] == ["on", "off"]
+    assert result.errors == []
+    entry = rt.log.query()["entries"][0]
+    assert {i["entity_id"]: (i.get("note"), i.get("error")) for i in entry["items"]} == {
+        "light.a": ("ohne Strom", None),
+        "light.b": (None, None),
+    }
+    assert hass.states.get("light.a").state == "on"  # Home Assistant knows nothing
+    assert not rt.snapshot()["room_status"]["wohnzimmer"]["lights_on"]
+
+    hass.states.async_set("switch.plug", "on")
+    await hass.async_block_till_done()
+    assert rt.snapshot()["room_status"]["wohnzimmer"]["lights_on"]

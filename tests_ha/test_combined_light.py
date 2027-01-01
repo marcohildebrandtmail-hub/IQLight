@@ -208,6 +208,26 @@ async def test_failing_off_is_reported(hass: HomeAssistant, lamps, add_iqlight) 
         await _switch(hass, "turn_off", eid)
 
 
+async def test_off_without_power_is_no_failure(hass: HomeAssistant, lamps, add_iqlight) -> None:
+    rt = (await add_iqlight()).runtime_data
+    hass.states.async_set("switch.plug", "on")
+    await rt.save_room(
+        {"name": "Küche", "lights": list(CHANNELS.values()), "power_switches": ["switch.plug"]}
+    )
+    _, eid, _ = await rt.save_combined_light({"name": "Tresen", **CHANNELS})
+    await hass.async_block_till_done()
+    await rt.switch_all_lights(True)
+    for lamp in lamps.values():
+        lamp.fail = HomeAssistantError("Funkstille")
+    hass.states.async_set("switch.plug", "off")
+    result = await rt.switch_all_lights(False)
+    assert not result.errors
+    (item,) = rt.log.query()["entries"][0]["items"]
+    assert (item["entity_id"], item.get("note"), item.get("error")) == (eid, "ohne Strom", None)
+    assert hass.states.get(eid).state == "on"
+    assert not rt.snapshot()["room_status"]["kueche"]["lights_on"]
+
+
 async def test_update_entity_asks_both_channels(hass: HomeAssistant, lamps, add_iqlight) -> None:
     rt = (await add_iqlight()).runtime_data
     _, eid, _ = await rt.save_combined_light({"name": "Tresen", **CHANNELS})

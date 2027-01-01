@@ -30,6 +30,7 @@ from .runtime import IQLightConfigEntry, IQLightRuntime
 
 _LOGGER = logging.getLogger(__name__)
 _UNAVAILABLE = ("unavailable", "unknown")
+OFF_ERROR = "Aus-Fehler"
 # Shelly dimmers only know whole percents and report a brightness up to 2 of 255 off.
 CHANNEL_ROUNDING = 2
 # The two channels follow a command one after the other. Until both are done, their mix
@@ -272,9 +273,13 @@ class IQLightCombinedLight(IQLightEntity, RestoreEntity, LightEntity):
         """Log every channel that did not follow and return the errors."""
         name = f"Kombi-Leuchte {cfg.name} ({what})"
         failed: list[Exception] = []
+        # Without power it is off anyway. Whoever sent the command notes that.
+        dark = what == OFF_ERROR and bool(self.runtime.rooms.power.cut_by(self.entity_id))
         for eid, res in zip((cfg.warm_entity_id, cfg.cold_entity_id), results, strict=True):
             if isinstance(res, Exception):
                 failed.append(res)
+                if dark:
+                    continue
                 record_failure(eid, str(res))
             log_outcome(self.hass, [eid], name, res if isinstance(res, Exception) else None)
         return failed
@@ -371,7 +376,7 @@ class IQLightCombinedLight(IQLightEntity, RestoreEntity, LightEntity):
             self._set_channel(cfg.cold_entity_id, 0, transition),
             return_exceptions=True,
         )
-        failed = self._report_failures(cfg, "Aus-Fehler", results)
+        failed = self._report_failures(cfg, OFF_ERROR, results)
         self.async_write_ha_state()
         if failed:
             raise HomeAssistantError(f"{cfg.name} geht nicht aus: {failed[0]}") from failed[0]

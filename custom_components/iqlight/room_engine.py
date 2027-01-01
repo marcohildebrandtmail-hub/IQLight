@@ -34,6 +34,7 @@ from .group_members import group_members
 from .light_test import LightTests
 from .live_rules import LiveRules
 from .models import Configuration, ExecutionResult, LightProfile, ProfileItem
+from .no_power import NoPower
 from .quiet_lock import QuietLocks
 from .room_models import (
     CONTROL_DOMAINS,
@@ -238,6 +239,9 @@ class RoomEngine:
         )
         self.delivery.add_note_listener(self.record_delivery_note)
         self.states: dict[str, RoomRuntimeState] = {}
+        self.power = NoPower(
+            hass, lambda: self._get_config().rooms.values(), self._dark_found, self.lamps_in
+        )
         # Contacts opened but still within their delay: (room id, entity) -> cancel.
         self._window_pending: dict[tuple[str, str], Callable[[], None]] = {}
         # Contacts set to "light_while_open" that switched the light on: closing them ends
@@ -554,7 +558,11 @@ class RoomEngine:
 
     def _is_on(self, entity_id: str) -> bool:
         entity_id = self._light_entity(entity_id)
-        return bool(entity_id and _state(self.hass.states.get(entity_id)) == "on")
+        return bool(
+            entity_id
+            and _state(self.hass.states.get(entity_id)) == "on"
+            and not self.power.lacks(entity_id)
+        )
 
     def lights_on(self, room: Room) -> bool:
         return any(self._is_on(eid) for eid in room.lights)
@@ -3532,11 +3540,16 @@ class RoomEngine:
             own=looks,
             priority=priority,
         )
+        power_switches = room.power_switches
+        if values_only:
+            # A nudge switches nothing on, so it does not give lamps their power back either.
+            power_switches = [eid for eid in power_switches if self._is_on(eid)]
+            items = [i for i in items if not self.power.lacks(i.entity_id)]
         if items:
             res = await self.delivery.deliver_items(
                 scope,
                 items,
-                power_switches=room.power_switches,
+                power_switches=power_switches,
                 transition=transition,
                 cancel_existing=False,
             )
@@ -3932,6 +3945,11 @@ class RoomEngine:
         for eid, wait in minutes.items():
             if eid not in self._power_off:
                 self._start_power_off(eid, wait)
+
+    def _dark_found(self) -> None:
+        """Lamps that Home Assistant still shows as "on" turned out to have no power."""
+        self.update_power()
+        self._on_change()
 
     def _needs_power(self, room: Room) -> bool:
         return self.lights_on(room) or self.devices.holds_any(room.lights)

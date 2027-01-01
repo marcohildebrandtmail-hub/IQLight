@@ -46,6 +46,15 @@ test("errors are visible and text is escaped", () => {
   assert.doesNotMatch(html, /<img/);
 });
 
+test("a lamp without power is off and no error", () => {
+  const html = renderLogList({ matches: 1, entries: [entry(1, {
+    items: [{ entity_id: "light.k", action: "off", note: "ohne Strom" }],
+  })] }, opts);
+  assert.match(html, /aus · ohne Strom/);
+  assert.match(html, /lightbulb-off-outline/);
+  assert.doesNotMatch(html, /Fehler|nicht geschaltet/);
+});
+
 test("many lights collapse and stay open after a refresh", () => {
   const items = Array.from({ length: 6 }, (_, i) => ({ entity_id: `light.${i}`, action: "off" }));
   const data = { matches: 1, entries: [entry(7, { items })] };

@@ -206,6 +206,7 @@ class IQLightRuntime:
             call_later=self._call_later,
             on_note=self.rooms.record_delivery_note,
             area_of=lambda eid: _resolve_area_id(eid, er.async_get(hass), dr.async_get(hass)),
+            power=self.rooms.power,
         )
         self._check_unsubs: list[CALLBACK_TYPE] = []
         self._base_store = make_base_store(hass)

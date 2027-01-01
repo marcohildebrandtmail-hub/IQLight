@@ -1,5 +1,5 @@
-/* IQLight 0.64.0 · Gerätelicht: lamps that are bright while a device is running or open */
-import { clone, escapeHtml } from "./iqlight-utils.js?v=0.64.0";
+/* IQLight 0.65.0 · Gerätelicht: lamps that are bright while a device is running or open */
+import { clone, escapeHtml } from "./iqlight-utils.js?v=0.65.0";
 import {
   automationOptionsHtml,
   findEntry,
@@ -14,7 +14,7 @@ import {
   setSubPanelOpen,
   targetChoice,
   targetLights,
-} from "./iqlight-rooms.js?v=0.64.0";
+} from "./iqlight-rooms.js?v=0.65.0";
 
 /** Not a flag like those of the other cards: there is no global Gerätelicht. */
 export const DEVICE_LIGHTS = "device_lights";

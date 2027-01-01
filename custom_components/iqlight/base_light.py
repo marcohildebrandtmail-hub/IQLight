@@ -206,7 +206,11 @@ class BaseLightControl:
     def _state(self, target: str) -> str | None:
         entity = self.engine._light_entity(target)
         state = self.engine.hass.states.get(entity) if entity else None
-        return None if state is None else str(state.state)
+        if state is None:
+            return None
+        if state.state == "on" and not self.engine._is_on(target):
+            return "off"  # without power, see no_power.py
+        return str(state.state)
 
     def _dark(self, run: BaseRun, lamps: Iterable[str]) -> bool:
         """Did someone switch these lamps off? One lamp still on or unreachable: no."""

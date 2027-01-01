@@ -21,6 +21,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 
 from .const import DOMAIN
+from .no_power import NO_POWER
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -188,13 +189,18 @@ async def _async_send(
             context = check.sending(domain, service, data, current_action())
         except Exception:  # the light matters more than its check
             _LOGGER.exception("IQLight Abgleich nicht möglich")
+    power = check.power if check is not None and service == "turn_off" else None
     if (action := current_action()) is not None:
         items = describe_call(service, data)
         for item in items:
             state = hass.states.get(item["entity_id"])
             if item["action"] != "scene" and getattr(state, "state", None) == "unavailable":
-                item["error"] = "nicht erreichbar"
+                if power is not None and power.lacks(item["entity_id"]):
+                    item["note"] = NO_POWER
+                else:
+                    item["error"] = "nicht erreichbar"
         action.add(items)
+    lit = {eid for eid in ids if getattr(hass.states.get(eid), "state", None) == "on"}
     try:
         extra = {} if context is None else {"context": context}
         try:
@@ -206,9 +212,24 @@ async def _async_send(
                 f"keine Antwort nach {SWITCH_TIMEOUT_SECONDS} Sekunden"
             ) from err
     except Exception as err:
+        failed, dark = list(ids), []
+        if power is not None:
+            # One silent lamp fails the whole command. The others are off, and if a
+            # Vorschalt-Schalter is off, the silent one is as well.
+            power.unanswered(ids)
+            followed = [
+                eid for eid in lit if getattr(hass.states.get(eid), "state", None) == "off"
+            ]
+            dark = [eid for eid in ids if eid not in followed and power.dark(eid)]
+            failed = [eid for eid in ids if eid not in followed and eid not in dark]
         for item in items:
-            item["error"] = str(err) or type(err).__name__
-        log_outcome(hass, ids, f"{domain}.{service}", err)
+            if item["entity_id"] in failed:
+                item["error"] = str(err) or type(err).__name__
+            elif item["entity_id"] in dark:
+                item["note"] = NO_POWER
+        if not failed:
+            return
+        log_outcome(hass, failed, f"{domain}.{service}", err)
         raise
     log_outcome(hass, ids, f"{domain}.{service}")
 
@@ -236,6 +257,16 @@ def log_outcome(
     }:
         _failing.difference_update(back)
         _LOGGER.info("Lässt sich wieder schalten: %s", ", ".join(sorted(back)))
+
+
+@contextmanager
+def unlogged() -> Iterator[None]:
+    """Nothing switched inside this block gets into the Protokoll."""
+    token = _current.set(None)
+    try:
+        yield
+    finally:
+        _current.reset(token)
 
 
 @contextmanager
