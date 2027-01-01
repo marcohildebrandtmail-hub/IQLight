@@ -37,6 +37,16 @@ Bereits in IQLight angelegte Geräte und abweichende Zuordnungen bleiben erhalte
 
 IQLight übernimmt keine vorhandenen Home-Assistant-Automatisierungen für das Gerät. Falls eine Automatisierung bereits dieselbe Leuchte für dasselbe Gerät schaltet, deaktiviere sie vor dem Aktivieren der entsprechenden Regel, damit beide Steuerungen einander nicht stören.
 
+## Leuchten einer Lichtgruppe einzeln einstellen (v0.63.0)
+
+**Steht im Raum eine Hue-Gruppe, kannst du jetzt auch eine einzelne Leuchte darin anders einstellen.** Das gilt für jeden Hue-Raum, jede Hue-Zone und jede Lichtgruppe aus Home Assistant. Du musst die Leuchten dafür nicht einzeln im Raum anlegen.
+
+- **Unter „Global“:** Bei **„Ausnahme für eine Leuchte“** öffnet ein Tipp auf die Gruppe ihre Leuchten. Dort wählst du eine davon oder **„Ganze Gruppe“**. In der Ausnahme steht dann, woher die Leuchte kommt, zum Beispiel: aus „Ankleide“. Das geht beim Grundlicht, bei den Bewegungsmeldern und bei einem einzelnen Melder.
+- **Unter „Eigene“:** Im Kasten der Gruppe steht **„Leuchten der Gruppe einzeln“**. Ohne eigene Einstellung macht eine Leuchte, was für die Gruppe gilt.
+- **Schalten:** Hat eine Leuchte der Gruppe eine Ausnahme, schaltet IQLight die anderen einzeln statt über die Gruppe. Bei großen Gruppen können sie dadurch etwas versetzt angehen. Ohne Ausnahme bekommt die Gruppe wie bisher einen einzigen Befehl.
+- Ein Abgleich der Helligkeit, den du für die Gruppe eingestellt hast, gilt auch für ihre Leuchten, solange sie keinen eigenen haben.
+- Eine Szene für den ganzen Raum bestimmt weiter alle ihre Leuchten.
+
 ## Automatisierungen wieder entfernen (v0.61.4)
 
 **In den Modus-Regeln eines Raums hat jede Automatisierung jetzt ein ✕.** Es nimmt sie nur in diesem Modus aus der Liste. Die Automatisierung selbst bleibt in Home Assistant erhalten, IQLight schaltet sie in diesem Modus nur nicht mehr ein oder aus. Die Auswahl „Unverändert lassen“ entfällt, weil ✕ dasselbe tut.
