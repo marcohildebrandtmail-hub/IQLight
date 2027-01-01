@@ -1,5 +1,5 @@
-/* IQLight 0.59.1 · Grundlicht: weak light instead of "off", per room and mode */
-import { escapeHtml } from "./iqlight-utils.js?v=0.59.1";
+/* IQLight 0.60.0 · Grundlicht: weak light instead of "off", per room and mode */
+import { escapeHtml } from "./iqlight-utils.js?v=0.60.0";
 import {
   CONDITION_STATES,
   automationOptionsHtml,
@@ -15,17 +15,17 @@ import {
   kelvinLabel,
   nameOf,
   options,
+  renderColorField,
   renderFoldCard,
   renderKelvinSlider,
   renderSegToggle,
-  rgbToHex,
   roomOnlyRelays,
   scenesOfLamp,
   setSubPanelOpen,
   slotOptionsScenes,
   switchedOffHint,
   targetLights,
-} from "./iqlight-rooms.js?v=0.59.1";
+} from "./iqlight-rooms.js?v=0.60.0";
 
 export const EMPTY_BASE_LIGHT = {
   enabled: false,
@@ -265,7 +265,7 @@ function renderLook(rid, path, look, colors = COLORS, attribute = "data-bl") {
     </label>`
         : ""
     }
-    ${color === "rgb" ? `<label class="field">Farbe wählen <input type="color" value="${rgbToHex(look.rgb)}" ${attr}|rgb" /></label>` : ""}
+    ${color === "rgb" ? renderColorField("Farbe wählen", look.rgb, `${attr}|rgb"`) : ""}
     ${color === "kelvin" ? `<div class="field kelvin-field" style="grid-column:1 / -1;">${renderKelvinSlider(rid, `${path}|kelvin`, look.kelvin, attribute)}</div>` : ""}`;
 }
 
