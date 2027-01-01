@@ -37,6 +37,10 @@ Bereits in IQLight angelegte Geräte und abweichende Zuordnungen bleiben erhalte
 
 IQLight übernimmt keine vorhandenen Home-Assistant-Automatisierungen für das Gerät. Falls eine Automatisierung bereits dieselbe Leuchte für dasselbe Gerät schaltet, deaktiviere sie vor dem Aktivieren der entsprechenden Regel, damit beide Steuerungen einander nicht stören.
 
+## Automatisierungen wieder entfernen (v0.61.4)
+
+**In den Modus-Regeln eines Raums hat jede Automatisierung jetzt ein ✕.** Es nimmt sie nur in diesem Modus aus der Liste. Die Automatisierung selbst bleibt in Home Assistant erhalten, IQLight schaltet sie in diesem Modus nur nicht mehr ein oder aus. Die Auswahl „Unverändert lassen“ entfällt, weil ✕ dasselbe tut.
+
 ## Testlicht endet von selbst (v0.61.3)
 
 **„Grundlicht testen“ und „Licht bei Bewegung testen“ halten das Testlicht höchstens 30 Sekunden.** Danach läuft der Raum normal weiter. Vorher blieb nach dem Test zum Beispiel 1 % stehen, auch wenn sich jemand bewegte.
