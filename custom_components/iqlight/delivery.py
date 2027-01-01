@@ -33,6 +33,7 @@ from .activity_log import (
 )
 from .combined_lights import LightCalibration, calibrate_profile_item
 from .engine import apply_item
+from .group_members import group_members
 from .models import ExecutionResult, ProfileItem
 
 _LOGGER = logging.getLogger(__name__)
@@ -427,16 +428,12 @@ class SmartDelivery:
 
     def members(self, light: str) -> list[str]:
         """Single lamps of a light group (empty for a lamp)."""
-        attrs = getattr(self.hass.states.get(light), "attributes", None) or {}
-        members = attrs.get("entity_id")
-        if not light.startswith("light.") or not isinstance(members, (list, tuple)):
+        if not light.startswith("light."):
             return []
         return [
             eid
-            for eid in members
-            if isinstance(eid, str)
-            and eid.startswith("light.")
-            and self.hass.states.get(eid) is not None
+            for eid in group_members(self.hass.states.get(light))
+            if eid.startswith("light.") and self.hass.states.get(eid) is not None
         ]
 
     def after_power_on(
@@ -656,9 +653,7 @@ class SmartDelivery:
             power_switched_on = did_turn_on
 
         scene_state = self.hass.states.get(scene_id)
-        scene_attrs = getattr(scene_state, "attributes", None) or {}
-        members = scene_attrs.get("entity_id")
-        members = members if isinstance(members, (list, tuple)) else ()
+        members = group_members(scene_state)
         relays = [eid for eid in accompanying_relays or [] if eid not in members]
         for eid in relays:
             item = ProfileItem(entity_id=eid, state="on")

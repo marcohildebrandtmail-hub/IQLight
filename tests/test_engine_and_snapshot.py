@@ -248,7 +248,11 @@ class TestEngineAndSnapshot(unittest.TestCase):
 
         hass = FakeHass(
             [
-                FakeState("light.hue_grp", "on", {"is_hue_group": True, "friendly_name": "Küche"}),
+                FakeState("light.hue_grp", "on", {
+                    "is_hue_group": True,
+                    "friendly_name": "Küche",
+                    "entity_id": {"light.hue_two", "light.hue_one"},  # Hue sends a set
+                }),
                 FakeState("light.hue_one", "on", {"friendly_name": "Spot"}),
                 FakeState("light.wled_strip", "on", {"effect_list": ["Solid", "Rainbow"]}),
                 FakeState("light.shelly_led", "on", {"friendly_name": "Shelly Strip"}),
@@ -322,7 +326,10 @@ class TestEngineAndSnapshot(unittest.TestCase):
         # What a group or scene consists of; Hue scenes do not say it.
         self.assertEqual(cat["scenes"][0]["members"], [])
         members = {x["entity_id"]: x["members"] for x in cat["lights"] if x["members"]}
-        self.assertEqual(members, {"light.ha_grp": ["light.a"]})
+        self.assertEqual(members, {
+            "light.ha_grp": ["light.a"],
+            "light.hue_grp": ["light.hue_one", "light.hue_two"],
+        })
         windows = {w["entity_id"]: w for w in cat["windows"]}
         self.assertEqual(windows["binary_sensor.fensterkontakt_alle"]["platform"], "zwave_js")
         # Without a loaded integration the platform is prettified as fallback.

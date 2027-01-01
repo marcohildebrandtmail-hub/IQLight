@@ -452,6 +452,32 @@ test("a sensor lists all its lamps on Eigene and only exceptions on Global", () 
   assert.equal(rs.use_global_motion, true);
 });
 
+test("a lamp keeps the scene of its own zone next to the group it belongs to", () => {
+  const sensor = "binary_sensor.m";
+  const [group, lamp] = ["light.room", "light.lamp"];
+  const room = { id: "r", motion_sensors: [sensor], lights: [group, lamp] };
+  const cat = {
+    lights: [
+      { entity_id: group, name: "Küche", kind: "hue_group", members: [lamp, "light.spot"] },
+      { entity_id: "light.zone", name: "Theke", kind: "hue_group", members: [lamp] },
+      { entity_id: lamp, name: "Lampe" },
+    ],
+    scenes: [
+      { entity_id: "scene.room", name: "Küche Rot", group_name: "Küche", members: [] },
+      { entity_id: "scene.zone", name: "Theke Rot", group_name: "Theke", members: [] },
+    ],
+  };
+  const rs = { ...emptyRoomSettings(), use_global_motion: false };
+  rs.sensor_overrides[sensor] = {
+    light_overrides: { [lamp]: { mode: "scene", scenes: ["scene.zone"], brightness_pct: 100 } },
+  };
+  const open = new Set(["card:r:use_global_motion:open", `motion-sensor:r:${sensor}:open`]);
+  const html = renderSingleRoomModeBody({ id: "n", rooms: { r: rs } }, room, cat, open);
+  const select = html.match(/<select data-sensor-lamp="[^"]*light\.lamp\|scene">[\s\S]*?<\/select>/)[0];
+  assert.match(select, /value="scene\.zone" selected>Theke Rot</);
+  assert.doesNotMatch(select, /scene\.room|passt nicht mehr/);
+});
+
 test("renderSingleRoomModeBody shows accurate badge and reset for single-switch override and collapses multi-switch ignore", () => {
   const cat = {
     buttons: [

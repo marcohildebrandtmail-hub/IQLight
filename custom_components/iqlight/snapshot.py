@@ -18,6 +18,7 @@ from .combined_lights import (
 )
 from .const import DOMAIN
 from .device_triggers import async_discover_device_triggers
+from .group_members import group_members
 from .models import ProfileItem, entity_domain
 from .wled_devices import WLED_DEVICE_PREFIX, device_light, device_preset
 
@@ -191,7 +192,7 @@ def capture_live_items(
             if dom == "light":
                 if skip_light_groups and (
                     st.attributes.get("is_hue_group")
-                    or isinstance(st.attributes.get("entity_id"), (list, tuple))
+                    or group_members(st)
                 ):
                     continue
                 if not include_off and st.state.lower() != "on":
@@ -239,12 +240,8 @@ def affected_entities(hass: HomeAssistant, items: list[ProfileItem]) -> list[str
 
     for item in items:
         if item.domain == "scene":
-            st = hass.states.get(item.entity_id)
-            members = st.attributes.get("entity_id") if st is not None else None
-            if isinstance(members, (list, tuple)):
-                for member in members:
-                    if isinstance(member, str):
-                        _add(member)
+            for member in group_members(hass.states.get(item.entity_id)):
+                _add(member)
         else:
             _add(item.entity_id)
     return result
@@ -304,7 +301,7 @@ def _detect_light_kind(
         return "iqlight_cct", "iqlight"
     if state.attributes.get("is_hue_group"):
         return "hue_group", platform or "hue"
-    if isinstance(state.attributes.get("entity_id"), (list, tuple)) or platform == "group":
+    if group_members(state) or platform == "group":
         return "group", platform or "group"
     if platform == "hue":
         return "hue", "hue"
@@ -416,7 +413,7 @@ def build_catalog(
                     "name": entry["name"],
                     "area_id": entry["area_id"],
                     "group_name": st.attributes.get("group_name"),
-                    "members": _members(st),
+                    "members": group_members(st),
                 }
             )
         elif dom in ("select", "input_select") and _is_preset_select(eid, st):
@@ -445,12 +442,6 @@ def build_catalog(
     return catalog
 
 
-def _members(st: State) -> list[str]:
-    """What a light group or a scene consists of; Hue scenes do not say it."""
-    members = st.attributes.get("entity_id")
-    return [m for m in members if isinstance(m, str)] if isinstance(members, (list, tuple)) else []
-
-
 def _light_entry(
     st: State, entry: dict[str, Any], ent_reg: er.EntityRegistry | None
 ) -> dict[str, Any]:
@@ -463,7 +454,7 @@ def _light_entry(
         "rgb_color": attrs.get("rgb_color"),
         "color_temp_kelvin": attrs.get("color_temp_kelvin"),
         "is_group": kind in ("hue_group", "group"),
-        "members": _members(st),
+        "members": group_members(st),
         "kind": kind,
         "platform": platform,
         "supported_color_modes": list(attrs.get("supported_color_modes") or []),

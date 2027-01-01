@@ -529,13 +529,16 @@ class LightGroupTests(unittest.IsolatedAsyncioTestCase):
 
     SPOTS = "light.kueche"
     SPOT = "light.spot_1"
+    MEMBERS: type = list
 
     def _kitchen(self, own: dict, **settings) -> Kitchen:
         h = Kitchen(own, room={"lights": [self.SPOTS, SHELF]}, **settings)
         attrs = {"supported_color_modes": ["color_temp"]}
         h.hass.states.set(self.SPOT, "off", **attrs)
-        members = [self.SPOT, SHELF]
-        h.hass.states.set(self.SPOTS, "off", entity_id=members, is_hue_group=True, **attrs)
+        h.hass.states.set(
+            self.SPOTS, "off", entity_id=self.MEMBERS([self.SPOT, SHELF]), is_hue_group=True,
+            friendly_name="Küche", **attrs,
+        )
         return h
 
     async def test_no_group_command_for_the_lamp_that_stays_off(self) -> None:
@@ -574,6 +577,47 @@ class LightGroupTests(unittest.IsolatedAsyncioTestCase):
         await h.change(MOTION, "on")
         self.assertEqual(h.sent(self.SPOTS), (None, None, None))
         self.assertEqual(h.sent(self.SPOT), ())
+
+    async def test_exception_of_one_sensor_inside_the_group(self) -> None:
+        h = self._kitchen({}, sensor_overrides={
+            MOTION: {"light_overrides": {SHELF: {"brightness_pct": 35, "rgb": RED}}},
+        })
+        await h.change(MOTION, "on")
+        self.assertEqual(h.sent(self.SPOTS), ())
+        self.assertEqual(h.sent(self.SPOT), (None, None, None))
+        self.assertEqual(h.sent(SHELF), (35, None, RED))
+
+    async def test_hue_scene_of_one_sensor_for_the_single_lamps_of_the_group(self) -> None:
+        scene = "scene.kueche_rot"
+        look = {"mode": "scene", "scenes": [scene]}
+        h = self._kitchen({}, sensor_overrides={
+            MOTION: {"light_overrides": {self.SPOT: look, SHELF: look}},
+        })
+        h.room.lights = [self.SPOT, SHELF, FLOOR]
+        h.hass.states.set(scene, "scening", group_name="Küche")
+        h.hass.states.async_all = lambda: list(h.hass.states._map.values())
+        await h.change(MOTION, "on")
+        self.assertEqual(h.scenes(), [scene])
+        self.assertEqual((h.sent(self.SPOT), h.sent(SHELF)), ((), ()))
+        self.assertEqual(h.sent(FLOOR), (None, None, None))
+
+    async def test_scene_of_the_group_comes_before_the_scene_of_a_lamp_inside(self) -> None:
+        looks = {
+            lamp: {"mode": "scene", "scenes": [scene]}
+            for lamp, scene in ((SHELF, "scene.theke"), (self.SPOTS, "scene.kueche"))
+        }
+        h = self._kitchen({}, sensor_overrides={MOTION: {"light_overrides": looks}})
+        h.room.lights = [SHELF, self.SPOTS]
+        h.add_scene("scene.theke", SHELF)
+        h.add_scene("scene.kueche", self.SPOT, SHELF)
+        await h.change(MOTION, "on")
+        self.assertEqual(h.scenes(), ["scene.kueche", "scene.theke"])
+
+
+class HueGroupTests(LightGroupTests):
+    """The Hue integration lists the members as a set (up to Home Assistant 2026.12)."""
+
+    MEMBERS = set
 
 
 class PreviewTests(unittest.IsolatedAsyncioTestCase):
