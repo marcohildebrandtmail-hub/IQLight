@@ -42,6 +42,7 @@ import {
   SWITCH_ACTIONS,
   guessRoomIcon,
   automationRoomSummary,
+  removeModeAutomation,
   roomOnlyRelays,
   automationOptionsHtml,
   renderVariants,
@@ -49,7 +50,7 @@ import {
   windowActionHint,
   slotOptions,
 } from "../../custom_components/iqlight/frontend/iqlight-rooms.js";
-import { setLampContext } from "../../custom_components/iqlight/frontend/iqlight-match.js?v=0.61.3";
+import { setLampContext } from "../../custom_components/iqlight/frontend/iqlight-match.js?v=0.61.4";
 
 const catalog = {
   areas: [{ area_id: "kueche", name: "Küche" }],
@@ -848,8 +849,26 @@ test("Sonder-Automatisierungen je Raum und Modus", () => {
   const body = (id, rs = {}) => renderSingleRoomModeBody({ id, rooms: { flur: rs } }, room, cat);
   assert.match(body("normal"), /data-mode-automation="flur\|automation.wandregal"[\s\S]*?value="off" selected/);
   assert.match(body("party"), /data-mode-automation="flur\|automation.wandregal"[\s\S]*?value="on" selected/);
-  assert.match(body("normal", { automation_actions: { "automation.wandregal": "keep" } }), /value="keep" selected/);
+  // Removed from this mode: no row any more, but it can be added again.
+  const removed = body("normal", { automation_actions: { "automation.wandregal": "keep" } });
+  assert.doesNotMatch(removed, /data-mode-automation=/);
+  assert.match(removed, /<option value="automation.wandregal">/);
   assert.doesNotMatch(body("party"), /<option value="automation.wandregal">/);
+});
+
+test("Automatisierung aus einem Modus entfernen", () => {
+  const room = { id: "flur", automations: { "automation.alt": ["party"] } };
+  const rs = { automation_actions: { "automation.neu": "on", "automation.alt": "on" } };
+  const cat = { automations: [] };
+  const profile = { id: "normal", name: "Normal", rooms: { flur: rs } };
+  assert.match(renderSingleRoomModeBody(profile, room, cat), /class="device-remove"[^>]*data-mode-auto-rm="automation.neu"/);
+  removeModeAutomation(room, rs, "automation.neu");
+  // The old room-wide assignment would switch it off here, so the mode must opt out.
+  removeModeAutomation(room, rs, "automation.alt");
+  assert.deepEqual(rs.automation_actions, { "automation.alt": "keep" });
+  assert.doesNotMatch(renderSingleRoomModeBody(profile, room, cat), /data-mode-auto-rm=/);
+  assert.match(automationRoomSummary(room, cat, [profile]), /Noch keine Automatisierung/);
+  assert.match(automationRoomSummary(room, cat, [profile, { id: "party", name: "Party" }]), /automation.alt[\s\S]*Party/);
 });
 
 test("Tür/Fenster auf → Licht an mit optionaler Szene", () => {
