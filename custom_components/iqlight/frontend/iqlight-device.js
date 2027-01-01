@@ -1,5 +1,5 @@
-/* IQLight 0.63.0 · Gerätelicht: lamps that are bright while a device is running or open */
-import { clone, escapeHtml } from "./iqlight-utils.js?v=0.63.0";
+/* IQLight 0.64.0 · Gerätelicht: lamps that are bright while a device is running or open */
+import { clone, escapeHtml } from "./iqlight-utils.js?v=0.64.0";
 import {
   automationOptionsHtml,
   findEntry,
@@ -14,7 +14,7 @@ import {
   setSubPanelOpen,
   targetChoice,
   targetLights,
-} from "./iqlight-rooms.js?v=0.63.0";
+} from "./iqlight-rooms.js?v=0.64.0";
 
 /** Not a flag like those of the other cards: there is no global Gerätelicht. */
 export const DEVICE_LIGHTS = "device_lights";
@@ -32,6 +32,7 @@ export const EMPTY_DEVICE_LIGHT = {
   after: "room",
   time_from: null,
   time_to: null,
+  sun: null,
 };
 
 const KINDS = [
@@ -43,6 +44,10 @@ const AFTER = [
   ["room", "Aktuelles Raumlicht"],
   ["before", "Vorheriger Zustand"],
 ];
+const SUN = [
+  ["down", "Sonne ist untergegangen"],
+  ["up", "Sonne ist aufgegangen"],
+];
 const COLORS = [
   ["kelvin", "Weißton"],
   ["", "Farbe unverändert"],
@@ -53,6 +58,10 @@ const STATES = {
   blocked: ["badge-lock", "gesperrt, bis das Gerät aus war"],
   outside: ["badge-info", "gerade nicht in der Uhrzeit"],
 };
+
+/** Why the device gets no light right now although it may be running. */
+const outsideText = (rule) =>
+  rule.sun ? `wartet auf ${rule.sun === "up" ? "Sonnenaufgang" : "Sonnenuntergang"}` : STATES.outside[1];
 
 /** A device without a selection is idle. Only an explicit "all" follows new room lamps. */
 function assignedLamps(room, id, rs) {
@@ -155,7 +164,9 @@ export function deviceSummary(rule, cat, hass = null) {
   if (missing) return missing;
   const relays = rule.lights.every((id) => isRelayTarget(cat, id));
   const color = rule.kelvin ? `, ${kelvinLabel(rule.kelvin)}` : "";
-  const time = rule.time_from && rule.time_to ? ` · ${rule.time_from} bis ${rule.time_to}` : "";
+  const time = rule.sun
+    ? ` · nur ${rule.sun === "up" ? "nach Sonnenaufgang" : "nach Sonnenuntergang"}`
+    : rule.time_from && rule.time_to ? ` · ${rule.time_from} bis ${rule.time_to}` : "";
   return `${rule.triggers.map((t) => triggerText(t, cat, hass)).join(" oder ")} → ${rule.lights
     .map((id) => nameOf(cat, id))
     .join(", ")} · ${relays ? "an" : `${rule.brightness_pct}\u00a0%${color}`}${time}`;
@@ -363,6 +374,36 @@ export function renderDeviceTargets(room, cat, rs, { openSubPanels, queries } = 
     }).join("")}`;
 }
 
+/** When the device may have light at all: a time window or the sun. */
+function renderWindow(ref, rule) {
+  const attr = `data-dv="${ref}`;
+  const choice = (value, label) => {
+    const chosen = Boolean(rule.sun) === Boolean(value);
+    return `<button type="button" class="seg-btn${chosen ? " active" : ""}" aria-pressed="${chosen}" data-dv-sun="${ref}|${value}">${label}</button>`;
+  };
+  return `<h4>Nur zu bestimmten Zeiten</h4>
+    <div class="seg-toggle" role="group" aria-label="Zeitraum oder Sonne">${choice("", "Zeitraum")}${choice("down", "Sonne")}</div>
+    ${
+      rule.sun
+        ? `<div class="form-grid compact" style="margin-top:8px;">
+            <label class="field">Nur wenn
+              <select ${attr}|sun">${options(SUN, rule.sun)}</select>
+            </label>
+          </div>
+          <div class="item-meta" style="margin-top:4px;">${
+            rule.sun === "up" ? "Von Sonnenaufgang bis Sonnenuntergang." : "Von Sonnenuntergang bis Sonnenaufgang."
+          }</div>`
+        : `<div class="form-grid compact" style="margin-top:8px;">
+            <label class="field">Nur von (leer = immer)
+              <input type="time" value="${escapeHtml(rule.time_from || "")}" ${attr}|time_from" />
+            </label>
+            <label class="field">bis
+              <input type="time" value="${escapeHtml(rule.time_to || "")}" ${attr}|time_to" />
+            </label>
+          </div>`
+    }`;
+}
+
 function renderEditor(ref, rule, cat, ctx) {
   const attr = `data-dv="${ref}`;
   const dimmable = !rule.lights.length || rule.lights.some((id) => !isRelayTarget(cat, id));
@@ -405,14 +446,7 @@ function renderEditor(ref, rule, cat, ctx) {
         ? "Die Leuchten zeigen danach wieder, was sie vor dem Gerät gezeigt haben."
         : "Die Leuchten zeigen danach, was im Raum inzwischen gilt, zum Beispiel Grundlicht, Licht durch Bewegung oder aus."
     }${power ? " Macht das Gerät zwischendurch Pausen, zum Beispiel ein Kochfeld, hilft eine Nachlaufzeit von 60 Sekunden." : ""}</div>
-    <div class="form-grid compact">
-      <label class="field">Nur von (leer = immer)
-        <input type="time" value="${escapeHtml(rule.time_from || "")}" ${attr}|time_from" />
-      </label>
-      <label class="field">bis
-        <input type="time" value="${escapeHtml(rule.time_to || "")}" ${attr}|time_to" />
-      </label>
-    </div>
+    ${renderWindow(ref, rule)}
     <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:12px;">
       <button type="button" class="btn btn-sm" data-dv-test="${ref}" ${rule.lights.length ? "" : "disabled"}><ha-icon icon="mdi:play"></ha-icon> Licht 10 Sekunden testen</button>
     </div>`;
@@ -423,7 +457,7 @@ function renderDevice(room, rule, index, cat, ctx) {
   const scope = `device:${room.id}:${rule.id}`;
   const open = isSubPanelOpen(ctx.openSubPanels, scope, false);
   const live = ctx.devices.find((device) => device.id === rule.id);
-  const [cls, text] = !rule.enabled ? ["badge-lock", "nicht aktiv"] : missingIn(rule) ? ["badge-lock", "unvollständig"] : STATES[live?.state] || [];
+  const [cls, text] = !rule.enabled ? ["badge-lock", "nicht aktiv"] : missingIn(rule) ? ["badge-lock", "unvollständig"] : live?.state === "outside" ? [STATES.outside[0], outsideText(rule)] : STATES[live?.state] || [];
   return `<div class="room-box dl-device">
       <button type="button" class="fold-toggle" data-subpanel="${escapeHtml(scope)}" data-default-open="0" aria-expanded="${open}">
         <span class="fold-title">${escapeHtml(rule.name || "Neues Gerät")}${text ? `<span class="badge ${cls}">${text}</span>` : ""}</span>
@@ -673,6 +707,14 @@ export function bindDeviceLights(root, panel, { settingsFor, markDirty }) {
     edit(rid, index, (rule) => {
       const own = rule.triggers[Number(trigger)];
       own.state = toggleState(own.state, state.join("|"));
+    });
+    panel._render();
+  });
+  on("data-dv-sun", "click", (_el, [rid, index, value]) => {
+    // A tap on what is already chosen must not turn "aufgegangen" into "untergegangen".
+    if (Boolean(read(rid, index).sun) === Boolean(value)) return;
+    edit(rid, index, (rule) => {
+      rule.sun = value || null;
     });
     panel._render();
   });

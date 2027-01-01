@@ -1232,6 +1232,7 @@ class BaseLight:
 
 DEVICE_TRIGGER_KINDS = ("contact", "state", "power")
 DEVICE_LIGHT_AFTER = ("room", "before")
+DEVICE_LIGHT_SUN = ("down", "up")
 DEVICE_LIGHT_KELVIN = 6500  # white working light
 
 
@@ -1337,6 +1338,8 @@ class DeviceLight:
     after: str = "room"
     time_from: str | None = None
     time_to: str | None = None
+    # Only while the sun is "down" or "up". The times above are kept, but do not count then.
+    sun: str | None = None
     # True for saved mode rules. Running lights and older versions carry their own targets.
     room_device: bool = False
 
@@ -1358,6 +1361,7 @@ class DeviceLight:
             "after": self.after,
             "time_from": self.time_from,
             "time_to": self.time_to,
+            "sun": self.sun,
         }
 
     @classmethod
@@ -1388,6 +1392,7 @@ class DeviceLight:
             room_device=raw.get("room_device") is True,
             time_from=time_from,
             time_to=time_to,
+            sun=_choice(raw.get("sun"), DEVICE_LIGHT_SUN, "") or None,
         )
 
 

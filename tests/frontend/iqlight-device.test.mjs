@@ -241,6 +241,31 @@ test("the fields of a device", () => {
   assert.match(editor(device("r", "R", { lights: [] })), /data-dv-test="kueche\|0" disabled/);
 });
 
+test("a time window or the sun", () => {
+  const times = { time_from: "20:00", time_to: "07:00" };
+  const html = editor(device("o", "Ofen", times));
+  assert.match(html, /aria-pressed="true" data-dv-sun="kueche\|0\|">Zeitraum</);
+  assert.match(html, /value="20:00" data-dv="kueche\|0\|time_from"/);
+  const sun = device("o", "Ofen", { ...times, sun: "up" });
+  assert.match(editor(sun), /aria-pressed="true" data-dv-sun="kueche\|0\|down">Sonne</);
+  assert.match(editor(sun), /<option value="up" selected>Sonne ist aufgegangen/);
+  assert.doesNotMatch(editor(sun), /type="time"/);
+  assert.match(deviceSummary(sun, cat), / · nur nach Sonnenaufgang$/);
+
+  const rs = rules(sun);
+  const panel = { _render() {}, _state: { rooms: [ROOM] } };
+  const root = page([["data-dv-sun", "kueche|0|"], ["data-dv-sun", "kueche|0|down"]]);
+  bindDeviceLights(root, panel, { settingsFor: () => rs, markDirty() {} });
+  const [time, sunny] = root.nodes.map((node) => node.handlers.click);
+  const now = () => [rs.device_lights[0].sun, rs.device_lights[0].time_from];
+  sunny();
+  assert.deepEqual(now(), ["up", "20:00"]);
+  time();
+  assert.deepEqual(now(), [null, "20:00"]);
+  sunny();
+  assert.deepEqual(now(), ["down", "20:00"]);
+});
+
 test("which entities can tell something about a device", () => {
   const ids = (kind) => triggerEntities(cat, kind).map((e) => e.entity_id);
   assert.deepEqual(ids("contact"), ["binary_sensor.tuer", "binary_sensor.kochfeld"]);

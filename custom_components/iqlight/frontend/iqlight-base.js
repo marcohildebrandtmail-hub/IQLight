@@ -1,5 +1,5 @@
-/* IQLight 0.63.0 · Grundlicht: weak light instead of "off", per room and mode */
-import { escapeHtml } from "./iqlight-utils.js?v=0.63.0";
+/* IQLight 0.64.0 · Grundlicht: weak light instead of "off", per room and mode */
+import { escapeHtml } from "./iqlight-utils.js?v=0.64.0";
 import {
   CONDITION_STATES,
   automationOptionsHtml,
@@ -25,8 +25,8 @@ import {
   slotOptionsScenes,
   switchedOffHint,
   targetLights,
-} from "./iqlight-rooms.js?v=0.63.0";
-import { renderColorWay } from "./iqlight-match.js?v=0.63.0";
+} from "./iqlight-rooms.js?v=0.64.0";
+import { renderColorWay } from "./iqlight-match.js?v=0.64.0";
 
 export const EMPTY_BASE_LIGHT = {
   enabled: false,
