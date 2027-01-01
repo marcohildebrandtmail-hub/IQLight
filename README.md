@@ -37,6 +37,18 @@ Bereits in IQLight angelegte Geräte und abweichende Zuordnungen bleiben erhalte
 
 IQLight übernimmt keine vorhandenen Home-Assistant-Automatisierungen für das Gerät. Falls eine Automatisierung bereits dieselbe Leuchte für dasselbe Gerät schaltet, deaktiviere sie vor dem Aktivieren der entsprechenden Regel, damit beide Steuerungen einander nicht stören.
 
+## Leuchten ohne Strom zählen als aus (v0.62.0)
+
+**Ist ein Vorschalt-Schalter aus, sind die Leuchten dahinter dunkel. IQLight versteht das jetzt, auch wenn Home Assistant sie noch als „an“ zeigt.** Vorher schickte IQLight das Ausschalten dann mehrmals und schrieb jedes Mal Fehler ins Protokoll.
+
+- Im Protokoll steht bei so einer Leuchte **aus · ohne Strom** statt eines Fehlers. Übersicht und Raumkarte zeigen sie als aus.
+- Ein Raum legt nicht fest, welche seiner Leuchten am Vorschalt-Schalter hängen. Als stromlos gilt deshalb nur eine Leuchte, die nicht erreichbar ist oder auf das Ausschalten nicht antwortet, während der Schalter aus ist. Zur Sicherheit sendet IQLight das Ausschalten noch ein einziges Mal. Alle anderen Leuchten im Raum schalten wie immer.
+- Sobald der Schalter wieder an ist oder sich die Leuchte von selbst meldet, zählt wieder, was Home Assistant zeigt.
+- Wer den Strom ausschaltet, hat Vorrang: Der Tagesverlauf passt nur noch die Leuchten mit Strom an und schaltet den Vorschalt-Schalter dafür nicht mehr ein. Bewegung, Lichtschalter, Modus und eine neue Tagesphase schalten ihn weiter ein.
+- Antwortet eine Leuchte nicht, obwohl ihr Strom an ist, bleibt das ein Fehler. Er steht jetzt nur noch bei dieser Leuchte und nicht mehr bei allen, die im selben Befehl waren.
+
+Dafür muss der Schalter unter **Räume → ⋯ → Bearbeiten → Vorschalt-Schalter** eingetragen sein.
+
 ## Testlicht endet von selbst (v0.61.3)
 
 **„Grundlicht testen“ und „Licht bei Bewegung testen“ halten das Testlicht höchstens 30 Sekunden.** Danach läuft der Raum normal weiter. Vorher blieb nach dem Test zum Beispiel 1 % stehen, auch wenn sich jemand bewegte.

@@ -1,6 +1,6 @@
-/* IQLight 0.61.3 · Protokoll tab: what IQLight switched in the last 7 days */
-import { escapeHtml, formatTimestamp } from "./iqlight-utils.js?v=0.61.3";
-import { entityName } from "./iqlight-overview.js?v=0.61.3";
+/* IQLight 0.62.0 · Protokoll tab: what IQLight switched in the last 7 days */
+import { escapeHtml, formatTimestamp } from "./iqlight-utils.js?v=0.62.0";
+import { entityName } from "./iqlight-overview.js?v=0.62.0";
 
 const PAGE = 100;
 const POLL_MS = 5000;
@@ -54,6 +54,7 @@ function itemHtml(item, nameOf) {
   if (item.brightness_pct != null) parts.push(`${Number(item.brightness_pct)} %`);
   if (item.kelvin != null) parts.push(`${Number(item.kelvin)} K`);
   if (item.option) parts.push(escapeHtml(item.option));
+  if (item.note) parts.push(escapeHtml(item.note));
   const icon = item.error ? "alert-circle-outline"
     : item.action === "off" ? "lightbulb-off-outline"
       : item.action === "scene" ? "palette" : "lightbulb-on";

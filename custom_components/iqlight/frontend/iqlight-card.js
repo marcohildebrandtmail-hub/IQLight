@@ -1,6 +1,6 @@
-/* IQLight 0.61.3 · custom Lovelace card · zero dependencies */
-import { escapeHtml, liveSubscription } from "./iqlight-utils.js?v=0.61.3";
-import { DESIGN_CSS, LOGO, masterSwitch } from "./iqlight-design.js?v=0.61.3";
+/* IQLight 0.62.0 · custom Lovelace card · zero dependencies */
+import { escapeHtml, liveSubscription } from "./iqlight-utils.js?v=0.62.0";
+import { DESIGN_CSS, LOGO, masterSwitch } from "./iqlight-design.js?v=0.62.0";
 
 const NOT_ALLOWED = "Dein Benutzerkonto hat dafür keine Berechtigung.";
 

@@ -16,6 +16,8 @@ later change only counts as "did not follow" when nobody else can have caused it
 - Lamps lose brightness and colour when they are switched on: they come on with the light
   they had when they were last on. Only this fall back gets the command again, and only
   once, because a lamp that is on follows. A lamp that was on before is left alone.
+- A lamp behind a Vorschalt-Schalter that is off is dark, whatever it shows. It gets an
+  "off" command only once more, see no_power.py.
 - Bridges notice this lamp by lamp. If a whole group goes back at once, or a lamp changes
   to anything else, on and off included, it was someone, e.g. in the Hue app.
 """
@@ -32,9 +34,17 @@ from typing import Any
 
 from homeassistant.core import HomeAssistant
 
-from .activity_log import Action, async_switch, follow_up, record_failure
+from .activity_log import (
+    SWITCH_TIMEOUT_SECONDS,
+    Action,
+    async_switch,
+    follow_up,
+    record_failure,
+    unlogged,
+)
 from .const import DOMAIN
-from .group_members import group_members
+from .group_members import group_members, single_lamps
+from .no_power import NO_POWER, NoPower
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -48,6 +58,8 @@ REPORT_SECONDS = 2.0
 # Hue bridges ask every lamp for its real state about every two to three minutes.
 WATCH_SECONDS = 240.0
 MAX_TRIES = 3
+# A lamp has answered a command by then, or it never will.
+ANSWER_SECONDS = SWITCH_TIMEOUT_SECONDS + 1.0
 # Commands sent again should not fade for minutes.
 RETRY_TRANSITION = 1.0
 
@@ -198,29 +210,6 @@ def _on_its_way(target: Target, shown: Look, diff: set[str]) -> bool:
     return "on" not in diff and not _went_back(shown, [*target.reported, *target.before], diff)
 
 
-def single_lamps(hass: HomeAssistant, entities: Iterable[str]) -> list[str]:
-    """The single lamps and relays behind these entities, groups resolved."""
-    out: dict[str, None] = {}
-    seen: set[str] = set()
-
-    def _add(eid: str) -> None:
-        if eid in seen or not eid.startswith(("light.", "switch.")):
-            return
-        seen.add(eid)
-        state = hass.states.get(eid)
-        if state is None:
-            return
-        if members := group_members(state):
-            for member in members:
-                _add(member)
-        else:
-            out[eid] = None
-
-    for eid in entities:
-        _add(eid)
-    return list(out)
-
-
 def scene_lamps(hass: HomeAssistant, scenes: Iterable[str]) -> list[str] | None:
     """Lamps of these scenes, None if one of them does not tell."""
     out: list[str] = []
@@ -277,6 +266,8 @@ class Target:
     seen: bool = False  # it has shown the wanted state since the command
     settled: bool = False  # and still did when it was compared
     tries: int = 0
+    sent_at: float = 0.0
+    quiet: bool = False  # sent again without an entry in the Protokoll, see `_compare`
     last_try: Look | None = None  # what it showed when the command was sent again
 
 
@@ -316,8 +307,10 @@ class TargetCheck:
         call_later: CallLater,
         on_note: Callable[[str, str], None] | None = None,
         area_of: Callable[[str], str | None] | None = None,
+        power: NoPower | None = None,
     ) -> None:
         self.hass = hass
+        self.power = power or NoPower(hass)
         self._new_context = new_context
         self._now = now
         self._call_later = call_later
@@ -376,7 +369,8 @@ class TargetCheck:
             before = [*before, *last.reported, *last.before]
             known = known and last.before_known
             fresh = fresh or last.fresh
-        return Target(entity_id, want, list(dict.fromkeys(before))[:MAX_BEFORE], known, fresh)
+        before = list(dict.fromkeys(before))[:MAX_BEFORE]
+        return Target(entity_id, want, before, known, fresh, sent_at=self._now())
 
     def _start(self, command: Command) -> None:
         for eid in command.targets:
@@ -488,7 +482,12 @@ class TargetCheck:
                 self.release()  # devices, floors and labels: better too many than too few
                 return
             lamps.update(eid for eid in self._commands if self._area_of(eid) in (None, *areas))
+        # Whoever switches the power on decides about the lamps behind it.
+        plugs = set() if service == "turn_off" else {e for e in ids if e.startswith("switch.")}
         for eid in list(self._commands):
+            if plugs and not plugs.isdisjoint(self.power.cut_by(eid)):
+                self._release(eid)
+                continue
             attrs = getattr(self.hass.states.get(eid), "attributes", None) or {}
             # The two white channels behind a Kombi-Leuchte belong to it.
             if eid in lamps or lamps & {attrs.get("warm_entity_id"), attrs.get("cold_entity_id")}:
@@ -503,7 +502,9 @@ class TargetCheck:
             return
         again: dict[str, tuple[Target, Look, set[str]]] = {}
         failed: dict[str, tuple[Target, Look, set[str]]] = {}
-        fading = False
+        quiet: list[str] = []
+        found: dict[str, str] = {}
+        due = [command.until]
         for eid, target in list(command.targets.items()):
             look = look_of(self.hass.states.get(eid))
             if look is None:
@@ -514,10 +515,27 @@ class TargetCheck:
             diff = differences(target.want, look)
             if not diff:
                 target.seen = target.settled = True
+                if target.quiet:
+                    target.quiet = False
+                    found[eid] = "ist erst nach erneutem Senden aus"
             elif self._now() < command.faded_at and _on_its_way(target, look, diff):
-                fading = True
+                due.append(command.faded_at)
             elif not self._missed(command, target, look, diff):
                 self._release(eid)
+            elif not target.want.on and self.power.cut_by(eid):
+                # Most likely it has no power and is dark. But perhaps it does not hang on
+                # the switch that is off, so it gets one more chance.
+                if self._now() < (answer_at := target.sent_at + ANSWER_SECONDS):
+                    due.append(answer_at)
+                elif not target.tries:
+                    target.tries, target.sent_at, target.quiet = 1, self._now(), True
+                    due.append(target.sent_at + ANSWER_SECONDS)
+                    quiet.append(eid)
+                else:
+                    target.quiet = False
+                    if not self.power.lacks(eid):
+                        self.power.unanswered([eid])
+                        found[eid] = f"antwortet nicht, Vorschalt-Schalter ist aus → {NO_POWER}"
             elif target.tries >= MAX_TRIES:
                 failed[eid] = (target, look, diff)
             else:
@@ -540,6 +558,7 @@ class TargetCheck:
             for target, look, _diff in again.values():
                 target.tries += 1
                 target.last_try = look
+                target.sent_at, target.quiet = self._now(), False
                 target.seen = target.settled = False
                 if look.on and look not in target.reported:
                     target.reported.append(look)
@@ -547,9 +566,16 @@ class TargetCheck:
                 command.data["transition"] = min(command.data["transition"], RETRY_TRANSITION)
             self._settle(command)
         else:
-            self._arm(command, (command.faded_at if fading else command.until) - self._now())
+            self._arm(command, min(due) - self._now())
+        if found:
+            self._report_dark(command, found)
         if again or failed:
             await self._report(command, again, failed)
+        if quiet:
+            with unlogged():
+                await self._retry(
+                    command.domain, command.service, {**command.data, "entity_id": quiet}
+                )
 
     def _learn(self, target: Target, look: Look) -> None:
         """A scene does not tell its values: they are what the lamps show afterwards."""
@@ -590,6 +616,20 @@ class TargetCheck:
             accepted.append((target.want, look))
             return False
         return True
+
+    def _report_dark(self, command: Command, found: dict[str, str]) -> None:
+        """Write into the Protokoll what became of lamps that may have no power."""
+        with follow_up(command.origin) as action:
+            for eid, result in found.items():
+                text = f"Abgleich: {self._name(eid)} {result}"
+                _LOGGER.info("IQLight %s", text)
+                if action is None:
+                    continue
+                action.note(text)
+                note = {"note": NO_POWER} if self.power.lacks(eid) else {}
+                action.add([{"entity_id": eid, "action": "off", **note}])
+                if action.room_id:
+                    self._on_note(action.room_id, text)
 
     async def _report(
         self,

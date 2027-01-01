@@ -49,7 +49,7 @@ import {
   windowActionHint,
   slotOptions,
 } from "../../custom_components/iqlight/frontend/iqlight-rooms.js";
-import { setLampContext } from "../../custom_components/iqlight/frontend/iqlight-match.js?v=0.61.3";
+import { setLampContext } from "../../custom_components/iqlight/frontend/iqlight-match.js?v=0.62.0";
 
 const catalog = {
   areas: [{ area_id: "kueche", name: "Küche" }],
