@@ -127,8 +127,12 @@ class LiveRules:
             return with_own(values(items))
 
         def with_own(looks: dict[str, Look]) -> dict[str, Look]:
-            """Lamps with their own scene, and those motion leaves off."""
+            """Lamps with their own scene or preset, and those motion leaves off."""
             for lamp, look in own.items():
+                if look.mode == "preset":
+                    for item in engine._choice_items(lamp, look):
+                        looks[item.entity_id] = item
+                    continue
                 if engine._stands_out(own, lamp) and (eid := engine._light_entity(lamp)):
                     off = ProfileItem(entity_id=eid, state="off")
                     looks[eid] = off if look.mode == "off" else OwnScene(look.scenes[0])
@@ -146,27 +150,56 @@ class LiveRules:
             return by_scene(scene), None
 
         sensor = settings.sensor_overrides.get(lit.source)
+        priority = engine.sensor_looks(lit.lights, sensor)
+        def custom_scene(scene: str | None) -> bool:
+            return bool(scene) and (
+                engine._scene_fits_except(lit.lights, scene, priority) if priority else fits(scene)
+            )
+
+        def with_scene(scene: str) -> dict[str, Look]:
+            if not priority:
+                return by_scene(scene)
+            return {**by_scene(scene), **{
+                k: v for k, v in each(priority.get, list(priority)).items()
+                if v is not None
+            }}
+
+        exceptions = settings.motion_light_overrides | priority
+        own = engine.own_looks(lit.lights, exceptions)
         if sensor is not None:
             if sensor.rgb_color is not None:
+                if priority:
+                    standard = LightChoice(
+                        brightness_pct=sensor.brightness_pct, rgb=sensor.rgb_color
+                    )
+                    own = priority
+                    return each(
+                        lambda t: own.get(t, standard).coloured_like(standard), lit.lights
+                    ), None
                 return values(engine._uniform_items(
                     lit.lights, sensor.brightness_pct, rgb=sensor.rgb_color
                 )), None
-            if fits(sensor.scene):
-                return by_scene(sensor.scene), None
+            if custom_scene(sensor.scene):
+                own = priority
+                return with_scene(sensor.scene), None
 
-        exceptions = settings.motion_light_overrides
-        own = engine.own_looks(lit.lights, exceptions)
         if (light := settings.motion_light) is not None:
             if light.mode == "scene":
+                if priority:
+                    own = priority
+                    for scene in light.scenes:
+                        if custom_scene(scene):
+                            return with_scene(scene), None
+                    return each(lambda t: own.get(t, light), lit.lights), None
                 return dict.fromkeys(nothing, light), None
             return each(lambda t: own.get(t, light).coloured_like(light), lit.lights), None
         if (moment := engine.daylight_phase(room, mode)) is not None:
             tweak = settings.daylight_phases.get(moment.phase.id)
-            scene = tweak.scene if tweak is not None and fits(tweak.scene) else None
+            scene = tweak.scene if tweak is not None and custom_scene(tweak.scene) else None
             covered = engine._scene_members(scene) if scene else set()
             own = engine.own_looks(
-                lit.lights, exceptions, covered | engine._fixed_lamps(tweak)
-            )
+                lit.lights, settings.motion_light_overrides, covered | engine._fixed_lamps(tweak)
+            ) | priority
             items = engine.daylight_items(
                 lit.lights,
                 moment,
@@ -174,13 +207,15 @@ class LiveRules:
                 exclude=covered,
                 allow_selects=lit.whole_room,
                 own=own,
+                priority=set(priority),
             )
             looks = with_own(values(items))
             looks.update({eid: scene for eid in nothing if eid in covered})
             now = moment_light_values(moment, settings.daylight_phases, settings.daylight_scale)
             return looks, (*now, moment.phase.id)
-        if fits(scene := settings.motion_scene):
-            return by_scene(scene), None
+        if custom_scene(scene := settings.motion_scene):
+            own = priority
+            return with_scene(scene), None
 
         # "Licht an": as the last time, see `RoomEngine._lights` for the two exceptions.
         dimmed = engine.base.leaves_traces(room)
@@ -307,10 +342,19 @@ class LiveRules:
             engine._note(
                 room, f"{source} → {' / '.join(f'{pct} %' for pct in levels) or 'angepasst'}"
             )
-            exceptions = mode.room_settings(room.id).motion_light_overrides
+            settings = mode.room_settings(room.id)
+            exceptions = settings.motion_light_overrides | engine.sensor_looks(
+                lit.lights, settings.sensor_overrides.get(lit.source)
+            )
             own = engine.own_looks(lit.lights, exceptions)
             for group in lit.groups:
-                mine = [looks.pop(e) for e in self._entities(group.lights) if e in looks]
+                entities = self._entities(group.lights)
+                entities.extend(
+                    item.entity_id for target in group.lights
+                    if (look := own.get(target)) is not None and look.mode == "preset"
+                    for item in engine._choice_items(target, look)
+                )
+                mine = [looks.pop(e) for e in entities if e in looks]
                 if group is lit.groups[-1]:
                     mine += looks.values()  # WLED presets belong to no group
                 if mine:

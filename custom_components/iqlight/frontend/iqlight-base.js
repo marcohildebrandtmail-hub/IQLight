@@ -1,5 +1,5 @@
-/* IQLight 0.58.0 · Grundlicht: weak light instead of "off", per room and mode */
-import { escapeHtml } from "./iqlight-utils.js?v=0.58.0";
+/* IQLight 0.59.0 · Grundlicht: weak light instead of "off", per room and mode */
+import { escapeHtml } from "./iqlight-utils.js?v=0.59.0";
 import {
   CONDITION_STATES,
   automationOptionsHtml,
@@ -25,7 +25,7 @@ import {
   slotOptionsScenes,
   switchedOffHint,
   targetLights,
-} from "./iqlight-rooms.js?v=0.58.0";
+} from "./iqlight-rooms.js?v=0.59.0";
 
 export const EMPTY_BASE_LIGHT = {
   enabled: false,
@@ -252,8 +252,8 @@ function lampColors(cat, id, look, colors) {
 }
 
 /** Brightness and colour of one light; `path` leads to it inside the base light. */
-function renderLook(rid, path, look, colors = COLORS) {
-  const attr = `data-bl="${escapeHtml(rid)}|${escapeHtml(path)}`;
+function renderLook(rid, path, look, colors = COLORS, attribute = "data-bl") {
+  const attr = `${attribute}="${escapeHtml(rid)}|${escapeHtml(path)}`;
   const color = look.rgb ? "rgb" : look.kelvin ? "kelvin" : "";
   return `<label class="field">Helligkeit (%)
       <input type="number" min="1" max="100" step="1" value="${look.brightness_pct}" ${attr}|brightness_pct" />
@@ -266,7 +266,7 @@ function renderLook(rid, path, look, colors = COLORS) {
         : ""
     }
     ${color === "rgb" ? `<label class="field">Farbe wählen <input type="color" value="${rgbToHex(look.rgb)}" ${attr}|rgb" /></label>` : ""}
-    ${color === "kelvin" ? `<div class="field kelvin-field" style="grid-column:1 / -1;">${renderKelvinSlider(rid, `${path}|kelvin`, look.kelvin, "data-bl")}</div>` : ""}`;
+    ${color === "kelvin" ? `<div class="field kelvin-field" style="grid-column:1 / -1;">${renderKelvinSlider(rid, `${path}|kelvin`, look.kelvin, attribute)}</div>` : ""}`;
 }
 
 /** One light: brightness and colour, or one scene per zone. */
@@ -354,24 +354,25 @@ function lampName(cat, id, lamps) {
 }
 
 /** The light, scene or preset for an individual lamp. */
-function renderLampLook(room, cat, id, look, { path, label, modes, colors }) {
-  const attr = `data-bl="${escapeHtml(room.id)}|${escapeHtml(path)}`;
+function renderLampLook(room, cat, id, look, {
+  path, label, modes, colors, attribute = "data-bl", scenes = scenesOfLamp(cat, id),
+}) {
+  const attr = `${attribute}="${escapeHtml(room.id)}|${escapeHtml(path)}`;
   const mode = look.mode || "light";
   const relay = isRelayTarget(cat, id);
   const wled = findWledPresetDevice(cat, id);
-  const scenes = scenesOfLamp(cat, id);
   const scene = look.scenes?.[0] || "";
   if (scene && !scenes.some((s) => s.entity_id === scene)) {
     scenes.push({ entity_id: scene, name: `${nameOf(cat, scene)} (passt nicht mehr)` });
   }
   const possible = modes.filter(([key]) => {
-    if (key === mode || key === "off") return true;
+    if (key === mode || key === "off" || key === "inherit") return true;
     if (key === "preset") return Boolean(wled);
     if (key === "scene") return !relay && scenes.length;
     return !relay;
   });
   const fields = {
-    light: () => renderLook(room.id, path, look, lampColors(cat, id, look, colors)),
+    light: () => renderLook(room.id, path, look, lampColors(cat, id, look, colors), attribute),
     scene: () => `<label class="field">Szene
         <select ${attr}|scene">${options([["", "Szene wählen…"], ...scenes.map((s) => [s.entity_id, s.name])], scene)}</select>
       </label>`,
@@ -383,6 +384,7 @@ function renderLampLook(room, cat, id, look, { path, label, modes, colors }) {
       </label>`;
     },
     off: () => "",
+    inherit: () => "",
   };
   return `<div class="form-grid compact">
         ${
@@ -394,6 +396,35 @@ function renderLampLook(room, cat, id, look, { path, label, modes, colors }) {
         }
         ${fields[mode]()}
       </div>`;
+}
+
+export function renderSensorLamps(room, cat, sensor, lamps, own, global, scenesForLamp) {
+  const ref = `${escapeHtml(room.id)}|${escapeHtml(sensor)}`;
+  const modes = [
+    ...(!global ? [["inherit", "Wie im Raum"]] : []),
+    ...BASE_OWN_LOOKS.filter(([key]) => key !== "scene"),
+    ["scene", "Szene"],
+    ["off", "Aus lassen"],
+  ];
+  const shown = global ? lamps.filter((id) => own[id]) : lamps;
+  const free = global ? lamps.filter((id) => !own[id]) : [];
+  if (!lamps.length) return "";
+  return `<div class="sensor-lamps">
+    ${shown.map((id) => `<div class="room-box" style="margin-top:8px;padding:10px 12px;">
+      <div class="exception-head"><b>${escapeHtml(lampName(cat, id, lamps))}</b>
+        ${global ? `<button type="button" class="device-remove" aria-label="Ausnahme entfernen" data-sensor-lamp-remove="${ref}|${escapeHtml(id)}"><ha-icon icon="mdi:close"></ha-icon></button>` : ""}
+      </div>
+      ${renderLampLook(room, cat, id, own[id] || { mode: "inherit" }, {
+        path: `${sensor}|${id}`, label: "Bei Bewegung", modes, colors: EXCEPTION_COLORS,
+        attribute: "data-sensor-lamp", scenes: scenesForLamp(id),
+      })}
+    </div>`).join("")}
+    ${free.length ? `<label class="field" style="margin-top:8px;">Ausnahme für eine Leuchte
+      <select data-sensor-lamp-add="${ref}">
+        ${options([["", "Welche Leuchte?"], ...free.map((id) => [id, lampName(cat, id, lamps)])], "")}
+      </select>
+    </label>` : ""}
+  </div>`;
 }
 
 /** The part „Ausnahme für eine Leuchte“ of a card, `part`: key of EXCEPTIONS. `lamps`: those the

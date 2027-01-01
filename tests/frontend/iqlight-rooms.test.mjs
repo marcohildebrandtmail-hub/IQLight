@@ -362,13 +362,19 @@ test("global motion has one collapsed row per sensor, including cameras", () => 
   assert.match(html, /Kamera Person[\s\S]*?data-sensor-status="Eigene"/);
   assert.match(html, /value="#ff0000" data-mro="r\|binary_sensor\.camera\|rgb_color"/);
   assert.doesNotMatch(html, /data-mro="r\|binary_sensor\.m1\|/);
+  assert.doesNotMatch(html, /data-mro-reset|Vorgaben übernehmen/);
+  rs.sensor_overrides[sensors[1]].enabled = false;
+  const disabled = render();
+  assert.match(disabled, /data-sensor-status="Aus"/);
+  assert.match(disabled, /data-mro="r\|binary_sensor\.camera\|enabled"/);
+  assert.doesNotMatch(disabled, /data-mro-reset|Vorgaben übernehmen/);
   profile.room_defaults = {};
   chooseRuleSource(profile, rs, "use_global_motion", "0");
   chooseRuleSource(profile, rs, "use_global_motion", "1");
   assert.deepEqual(rs.sensor_overrides[sensors[1]].rgb_color, [255, 0, 0]);
 });
 
-test("changing and resetting a sensor rule leaves the room and other rules alone", () => {
+test("changing a sensor rule leaves the room and other rules alone", () => {
   const rs = emptyRoomSettings();
   const other = { off_minutes: 4 };
   rs.sensor_overrides["binary_sensor.other"] = other;
@@ -391,8 +397,59 @@ test("changing and resetting a sensor rule leaves the room and other rules alone
   fire("[data-mro]", { mro: "r|binary_sensor.camera|look" }, "change", { value: "color" });
   assert.deepEqual(rs.sensor_overrides["binary_sensor.camera"].rgb_color, [255, 0, 0]);
   assert.equal(rs.use_global_motion, true);
-  fire("[data-mro-reset]", { mroReset: "r|binary_sensor.camera" }, "click");
-  assert.deepEqual(rs.sensor_overrides, { "binary_sensor.other": other });
+  assert.deepEqual(rs.sensor_overrides["binary_sensor.other"], other);
+});
+
+test("a sensor lists all its lamps on Eigene and only exceptions on Global", () => {
+  const [sensor, camera] = ["binary_sensor.m", "binary_sensor.camera"];
+  const [hue, spot, strip] = ["light.hue", "light.spot", "wled_device.strip"];
+  const room = {
+    id: "r", motion_sensors: [sensor, camera], lights: [hue, spot, strip],
+    motion_targets: { [camera]: [hue] },
+  };
+  const cat = {
+    lights: [{ entity_id: hue, name: "Decke" }, { entity_id: spot, name: "Spot" }],
+    wled_devices: [{ entity_id: strip, name: "Streifen", preset_entity_id: "select.strip", options: ["Rot"] }],
+    scenes: [{ entity_id: "scene.rot", name: "Hue Rot", members: [hue, spot] }],
+  };
+  const rs = emptyRoomSettings();
+  const profile = { id: "n", rooms: { r: rs } };
+  const open = new Set(["card:r:use_global_motion:open", `motion-sensor:r:${sensor}:open`]);
+  const render = () => renderSingleRoomModeBody(profile, room, cat, open);
+  assert.match(render(), /Welche Leuchte\?/);
+  assert.doesNotMatch(render(), /data-sensor-lamp="/);
+  rs.use_global_motion = false;
+  assert.equal((render().match(/data-sensor-lamp="[^"]+\|mode"/g) || []).length, 3);
+  assert.match(render(), /Wie im Raum/);
+  assert.match(render(), /WLED-Preset/);
+  assert.doesNotMatch(render(), /Welche Leuchte\?/);
+
+  const select = (dataset, value, attr = "[data-sensor-lamp]") => {
+    let change;
+    const el = { dataset, value, addEventListener: (event, fn) => { if (event === "change") change = fn; } };
+    const root = {
+      querySelectorAll: (selector) => selector === attr ? [el] : [],
+      querySelector: () => null, getElementById: () => null,
+    };
+    bindModeRooms({
+      _editProfile: profile, _state: { rooms: [room] }, _catalog: cat, shadowRoot: root, _render() {},
+    });
+    change();
+  };
+  select({ sensorLamp: `r|${sensor}|${hue}|mode` }, "scene");
+  assert.match(render(), /Hue Rot/);
+  select({ sensorLamp: `r|${sensor}|${hue}|scene` }, "scene.rot");
+  const looks = rs.sensor_overrides[sensor].light_overrides;
+  assert.deepEqual([looks[hue].scenes, looks[spot].scenes], [["scene.rot"], ["scene.rot"]]);
+  rs.use_global_motion = true;
+  assert.equal((render().match(/data-sensor-lamp="[^"]+\|mode"/g) || []).length, 2);
+  select({ sensorLampAdd: `r|${sensor}` }, strip, "[data-sensor-lamp-add]");
+  select({ sensorLamp: `r|${sensor}|${strip}|mode` }, "preset");
+  select({ sensorLamp: `r|${sensor}|${strip}|preset` }, "Rot");
+  assert.match(render(), /value="Rot" selected/);
+  assert.equal(looks[strip].preset, "Rot");
+  assert.equal(rs.sensor_overrides[camera], undefined);
+  assert.equal(rs.use_global_motion, true);
 });
 
 test("renderSingleRoomModeBody shows accurate badge and reset for single-switch override and collapses multi-switch ignore", () => {

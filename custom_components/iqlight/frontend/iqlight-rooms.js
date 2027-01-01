@@ -1,4 +1,4 @@
-/* IQLight 0.58.0 · rooms tab and per-mode room rules · zero dependencies */
+/* IQLight 0.59.0 · rooms tab and per-mode room rules · zero dependencies */
 import {
   LIGHT_KIND_META,
   bindIconPicker,
@@ -15,14 +15,14 @@ import {
   percentToBrightness,
   renderIconPicker,
   roomKindMeta,
-} from "./iqlight-utils.js?v=0.58.0";
+} from "./iqlight-utils.js?v=0.59.0";
 import {
   bindLampMatch,
   dropLampMatch,
   lampMatchChanged,
   renderLampMatch,
-} from "./iqlight-match.js?v=0.58.0";
-import { bindCardDrag } from "./iqlight-sort.js?v=0.58.0";
+} from "./iqlight-match.js?v=0.59.0";
+import { bindCardDrag } from "./iqlight-sort.js?v=0.59.0";
 import {
   EMPTY_BASE_LIGHT,
   activeBaseLight,
@@ -32,14 +32,17 @@ import {
   baseSummary,
   bindBaseLight,
   choiceSummary,
+  newMotionLook,
   ownBaseLight,
   renderBaseLight,
   renderBaseStatus,
   renderGlobalBaseLight,
   motionExceptions,
   renderMotionLamps,
+  renderSensorLamps,
+  setLookField,
   usesGlobalBase,
-} from "./iqlight-base.js?v=0.58.0";
+} from "./iqlight-base.js?v=0.59.0";
 import {
   DEVICE_LIGHTS,
   activeDevices,
@@ -50,7 +53,7 @@ import {
   renderDeviceStatus,
   renderDeviceTargets,
   renderRoomDevices,
-} from "./iqlight-device.js?v=0.58.0";
+} from "./iqlight-device.js?v=0.59.0";
 
 export const SWITCH_ACTIONS = [
   ["ignore", "Nichts tun (Schalter gesperrt)"],
@@ -1250,6 +1253,7 @@ export function hasActiveSensorOverride(ov) {
   if (!ov || typeof ov !== "object") return false;
   return Boolean(
     ov.enabled === false ||
+      Object.keys(ov.light_overrides || {}).length > 0 ||
       ov.rgb_color ||
       ov.scene ||
       ov.off_minutes != null ||
@@ -3546,7 +3550,23 @@ function updateSensorBadge(badge, ov) {
   badge.dataset.sensorStatus = status;
 }
 
-function renderMotionSensorRow(room, rs, eid, cat, openSubPanels, { relay, effOffAction, effLuxSensor, inherited }) {
+function sensorLamps(room, rs, sensor) {
+  const { selected } = modeTargetSelection(room, rs, "motion_targets", sensor);
+  return targetLights(room).filter((lamp) => !selected || selected.includes(lamp));
+}
+
+function sensorSceneTargets(cat, scene, lamps, scenesByLamp = new Map()) {
+  const scope = lamps.find((lamp) => (scenesByLamp.get(lamp) || scenesOfLamp(cat, lamp))
+    .some((entry) => entry.entity_id === scene.entity_id));
+  if (scope) return [scope];
+  const group = cat.lights?.find((lamp) =>
+    lamp.kind === "hue_group" && lamp.name?.trim().toLowerCase() === scene.group_name?.trim().toLowerCase()
+  );
+  const members = scene.members?.length ? scene.members : group?.members;
+  return members?.length && members.every((lamp) => lamps.includes(lamp)) ? members : [];
+}
+
+function renderMotionSensorRow(room, rs, eid, cat, openSubPanels, { effOffAction, effLuxSensor, inherited }) {
   const ov = rs.sensor_overrides?.[eid] || {};
   const name = escapeHtml(nameOf(cat, eid));
   const key = `motion-sensor:${room.id}:${eid}`;
@@ -3554,8 +3574,17 @@ function renderMotionSensorRow(room, rs, eid, cat, openSubPanels, { relay, effOf
   const open = isSubPanelOpen(openSubPanels, key);
   const status = sensorStatus(ov, inherited);
   const look = ov.rgb_color ? "color" : ov.scene != null ? "scene" : "";
-  const lookOptions = [["", "Wie vorgegeben"], ["scene", "Eigene Szene"]];
-  if (!relay || look === "color") lookOptions.push(["color", "Farbe und Helligkeit"]);
+  const lamps = sensorLamps(room, rs, eid);
+  const sceneOptions = () => {
+    const scenesByLamp = new Map(lamps.map((lamp) => [lamp, scenesOfLamp(cat, lamp)]));
+    return slotOptionsScenes(cat, room).map((scene) => [
+      scene, sensorSceneTargets(cat, scene, lamps, scenesByLamp),
+    ]);
+  };
+  const scenes = open && ov.enabled !== false ? sceneOptions() : [];
+  const looks = () => renderSensorLamps(room, cat, eid, lamps, ov.light_overrides || {}, inherited === "Global",
+    (lamp) => scenes.filter(([, targets]) => targets.includes(lamp)).map(([scene]) => scene)
+  );
   return `<div class="motion-sensor">
     <button type="button" class="subpanel-toggle motion-sensor-toggle" data-subpanel="${escapeHtml(key)}" data-default-open="0" aria-expanded="${open}">
       <span class="motion-sensor-name">${name}</span>
@@ -3565,10 +3594,10 @@ function renderMotionSensorRow(room, rs, eid, cat, openSubPanels, { relay, effOf
     </button>
     ${open ? `<div class="motion-sensor-settings">
       <label class="check-row"><input type="checkbox" data-mro="${ref}|enabled" ${ov.enabled !== false ? "checked" : ""} /> Auf Bewegung reagieren</label>
-      ${ov.enabled === false ? "" : `<div class="form-grid compact">
-        <label class="field">Bei Bewegung
-          <select data-mro="${ref}|look">${options(lookOptions, look)}</select>
-        </label>
+      ${ov.enabled === false ? "" : `${looks()}<div class="form-grid compact" style="margin-top:8px;">
+        ${look ? `<label class="field">Bisherige Einstellung für den Melder
+          <select data-mro="${ref}|look">${options([["", "Wie vorgegeben"], [look, look === "scene" ? "Eigene Szene" : "Farbe und Helligkeit"]], look)}</select>
+        </label>` : ""}
         ${look === "scene" ? `<label class="field">Szene ${sceneSelect(`data-mro="${ref}|scene"`, cat, room, ov.scene, "Szene wählen…")}</label>` : ""}
         ${look === "color" ? `<label class="field">Farbe <input type="color" value="${rgbToHex(ov.rgb_color)}" data-mro="${ref}|rgb_color" /></label>
           <label class="field">Helligkeit (%) <input type="number" min="1" max="100" value="${ov.brightness_pct ?? 100}" data-mro="${ref}|brightness_pct" /></label>` : ""}
@@ -3586,7 +3615,6 @@ function renderMotionSensorRow(room, rs, eid, cat, openSubPanels, { relay, effOf
           <select data-mro="${ref}|only_when_dark">${options([["", "Wie vorgegeben"], ["true", "Nur bei Dunkelheit"], ["false", "Unabhängig vom Sonnenstand"]], ov.only_when_dark == null ? "" : String(ov.only_when_dark))}</select>
         </label>
       </div>`}
-      <button type="button" class="btn btn-sm" data-mro-reset="${ref}">Vorgaben übernehmen</button>
     </div>` : ""}
   </div>`;
 }
@@ -3674,7 +3702,7 @@ export function renderSingleRoomModeBody(profile, room, cat, openSubPanels = nul
 
   const sensorRows = motionSensors.map((eid) =>
     renderMotionSensorRow(room, rs, eid, cat, openSubPanels, {
-      relay, effOffAction, effLuxSensor, inherited: gMotion ? "Global" : "Raum",
+      effOffAction, effLuxSensor, inherited: gMotion ? "Global" : "Raum",
     })
   ).join("");
   const sharedMotionKey = `motion-default:${room.id}`;
@@ -4489,7 +4517,7 @@ function bindKelvinPresets(root) {
       const parts = btn.dataset.kelvinSet.split("|");
       const k = parts.pop();
       const range = [...root.querySelectorAll('input[type="range"].kelvin-range')].find(
-        (el) => (el.dataset.rb ?? el.dataset.bl ?? el.dataset.dv) === parts.join("|")
+        (el) => (el.dataset.rb ?? el.dataset.bl ?? el.dataset.dv ?? el.dataset.sensorLamp) === parts.join("|")
       );
       if (!range) return;
       range.value = k;
@@ -4788,6 +4816,82 @@ function bindSingleRoomModeEvents(panel, p, { onDirty = null, root = null } = {}
   const markDirty = () => {
     if (onDirty) onDirty();
   };
+  const sensorOverride = (rid, eid) => {
+    const rs = settingsFor(rid);
+    rs.sensor_overrides ||= {};
+    return rs.sensor_overrides[eid] ||= {};
+  };
+  const newSensorLook = (rid, lamp) => {
+    const rs = settingsFor(rid);
+    const daylight = effectiveRoomBehavior(p.room_defaults, rs).motion_daylight
+      ? panel._state?.daylight_status : null;
+    return newMotionLook(p, rs, daylight, isRelayTarget(panel._catalog || {}, lamp));
+  };
+  const removeSensorLook = (looks, lamp) => {
+    const scene = looks[lamp]?.scenes?.[0];
+    delete looks[lamp];
+    if (!scene) return;
+    for (const [other, look] of Object.entries(looks)) {
+      if (look.mode === "scene" && look.scenes?.[0] === scene) delete looks[other];
+    }
+  };
+  r.querySelectorAll("[data-sensor-lamp-add]").forEach((el) =>
+    el.addEventListener("change", () => {
+      if (!el.value) return;
+      const [rid, eid] = el.dataset.sensorLampAdd.split("|");
+      const ov = sensorOverride(rid, eid);
+      (ov.light_overrides ||= {})[el.value] = newSensorLook(rid, el.value);
+      markDirty();
+      panel._render();
+    })
+  );
+  r.querySelectorAll("[data-sensor-lamp-remove]").forEach((el) =>
+    el.addEventListener("click", () => {
+      const [rid, eid, lamp] = el.dataset.sensorLampRemove.split("|");
+      removeSensorLook(sensorOverride(rid, eid).light_overrides, lamp);
+      markDirty();
+      panel._render();
+    })
+  );
+  r.querySelectorAll("[data-sensor-lamp]").forEach((el) => {
+    const [rid, eid, lamp, field] = el.dataset.sensorLamp.split("|");
+    const typed = ["number", "color", "range"].includes(el.type);
+    const apply = () => {
+      const ov = sensorOverride(rid, eid);
+      const looks = ov.light_overrides ||= {};
+      const previous = looks[lamp];
+      if (field === "scene" || (field === "mode" && el.value !== previous?.mode)) {
+        removeSensorLook(looks, lamp);
+      }
+      if (field !== "mode" || el.value !== "inherit") {
+        const draft = { ...(previous || newSensorLook(rid, lamp)) };
+        if (field === "mode" && el.value !== "scene") draft.scenes = [];
+        setLookField(draft, field, el);
+        looks[lamp] = draft;
+        if (field === "scene" && el.value) {
+          const room = panel._state?.rooms?.find((room) => room.id === rid);
+          const cat = panel._catalog || {};
+          const scene = (cat.scenes || []).find((entry) => entry.entity_id === el.value);
+          if (room && scene) {
+            const targets = sensorSceneTargets(cat, scene, sensorLamps(room, settingsFor(rid), eid));
+            for (const target of targets) if (target !== lamp) removeSensorLook(looks, target);
+            for (const target of targets) {
+              looks[target] = { ...draft };
+            }
+          }
+        }
+      }
+      if (el.type === "range" && el.previousElementSibling) {
+        el.previousElementSibling.textContent = kelvinLabel(Number(el.value));
+      }
+      markDirty();
+    };
+    if (typed) el.addEventListener("input", () => { if (el.value !== "" && el.value !== "-") apply(); });
+    el.addEventListener("change", () => {
+      apply();
+      if (!typed) panel._render();
+    });
+  });
   // Items of a room ("rid") or of one Tagesverlauf phase ("rid~phase").
   const dlPhase = (rid, phaseId) => {
     const rs = settingsFor(rid);
@@ -5022,17 +5126,6 @@ function bindSingleRoomModeEvents(panel, p, { onDirty = null, root = null } = {}
       if (field === "light_mode") panel._render();
     })
   );
-  r.querySelectorAll("[data-mro-reset]").forEach((el) =>
-    el.addEventListener("click", () => {
-      const [rid, eid] = el.dataset.mroReset.split("|");
-      const rs = settingsFor(rid);
-      if (rs.sensor_overrides) delete rs.sensor_overrides[eid];
-      const parked = rs.parked?.use_global_motion?.sensor_overrides;
-      if (parked) delete parked[eid];
-      markDirty();
-      panel._render();
-    })
-  );
   r.querySelectorAll("[data-mrsw-reset]").forEach((el) =>
     el.addEventListener("click", () => {
       const [rid, eid] = el.dataset.mrswReset.split("|");
@@ -5045,9 +5138,7 @@ function bindSingleRoomModeEvents(panel, p, { onDirty = null, root = null } = {}
   r.querySelectorAll("[data-mro]").forEach((el) => {
     const apply = () => {
       const [rid, eid, field] = el.dataset.mro.split("|");
-      const rs = settingsFor(rid);
-      rs.sensor_overrides ||= {};
-      const ov = rs.sensor_overrides[eid] ||= {};
+      const ov = sensorOverride(rid, eid);
       if (field === "enabled") ov.enabled = el.checked;
       else if (field === "look") {
         ov.scene = el.value === "scene" ? ov.scene || "" : null;

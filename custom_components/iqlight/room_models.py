@@ -722,6 +722,7 @@ class SensorOverride:
 
     rgb_color: list[int] | None = None
     brightness_pct: int = 100
+    light_overrides: dict[str, LightChoice] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -734,6 +735,9 @@ class SensorOverride:
             "only_when_dark": self.only_when_dark,
             "rgb_color": self.rgb_color,
             "brightness_pct": self.brightness_pct,
+            "light_overrides": {
+                lamp: look.to_dict() for lamp, look in self.light_overrides.items()
+            },
         }
 
     @classmethod
@@ -750,6 +754,9 @@ class SensorOverride:
             only_when_dark=_optional_bool(raw.get("only_when_dark")),
             rgb_color=_optional_rgb(raw.get("rgb_color")),
             brightness_pct=_optional_int(raw.get("brightness_pct"), 1, 100) or 100,
+            light_overrides=_own_looks(
+                raw.get("light_overrides"), LightChoice(), BASE_LAMP_CHOICE_MODES
+            ),
         )
 
 
@@ -1516,12 +1523,20 @@ class ModeRoomSettings:
         base.lights = _replace_ids(base.lights, old, new) or base.lights
         _replace_keys(base.own, old, new)
         _replace_keys(self.motion_light_overrides, old, new)
+        for sensor in self.sensor_overrides.values():
+            _replace_keys(sensor.light_overrides, old, new)
         for device in self.device_lights:
             device.lights = _replace_ids(device.lights, old, new)
         _replace_keys(self.base_light_overrides, old, new)
         parked = self.parked.get("use_global_motion", {}).get("motion_light_overrides")
         if isinstance(parked, dict):
             _replace_keys(parked, old, new)
+        parked_sensors = self.parked.get("use_global_motion", {}).get("sensor_overrides")
+        if isinstance(parked_sensors, dict):
+            for sensor in parked_sensors.values():
+                looks = sensor.get("light_overrides") if isinstance(sensor, dict) else None
+                if isinstance(looks, dict):
+                    _replace_keys(looks, old, new)
 
     def to_dict(self) -> dict[str, Any]:
         return {

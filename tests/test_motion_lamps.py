@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import unittest
+from types import SimpleNamespace
 
 from tests.test_daylight import _phase, models
 from tests.test_rooms import Harness, _config_with_room, room_models
@@ -127,6 +128,67 @@ class ModelTests(unittest.TestCase):
 
 
 class MotionTests(unittest.IsolatedAsyncioTestCase):
+    async def test_sensor_lamp_uses_preset_and_other_lamps_follow_global(self) -> None:
+        strip, master, selector = "wled_device.strip", "light.wled", "select.wled_preset"
+        h = Kitchen(room={"lights": [*LAMPS, strip]}, use_global_motion=True, sensor_overrides={
+            MOTION: {"light_overrides": {
+                strip: {"mode": "preset", "preset": "Rot"},
+                SHELF: {"mode": "light", "brightness_pct": 35, "rgb": RED},
+            }},
+        })
+        h.mode.room_defaults.motion_brightness_pct = 65
+        h.hass._ent_reg = SimpleNamespace(entities={
+            eid: SimpleNamespace(
+                entity_id=eid, device_id="strip", platform="wled", unique_id=unique
+            )
+            for eid, unique in [(master, "wled"), (selector, "wled_preset")]
+        })
+        h.hass.states.set(master, "off", supported_color_modes=["rgb"])
+        h.hass.states.set(selector, "Weiß", options=["Rot", "Weiß"])
+        settings = h.mode.rooms[h.room.id]
+        self.assertEqual(room_models.ModeRoomSettings.from_dict(settings.to_dict()), settings)
+        await h.change(MOTION, "on")
+        self.assertEqual(h.sent(SHELF), (35, None, RED))
+        self.assertEqual(h.sent(FLOOR), (65, None, None))
+        self.assertEqual(h.sent(master), ())
+        self.assertIn(
+            ("select", "select_option", {"entity_id": selector, "option": "Rot"}),
+            h.hass.services.calls,
+        )
+        h.hass.services.calls.clear()
+        await h.change(MOTION, "off")
+        await h.clock.advance(15 * 60)
+        await h.change(MOTION_2, "on")
+        self.assertEqual(h.sent(SHELF), (65, None, None))
+        self.assertNotIn(("select", "select_option"), h.services())
+
+    async def test_sensor_scene_is_atomic_across_eligible_lamps(self) -> None:
+        scene = "scene.rot"
+        looks = {lamp: {"mode": "scene", "scenes": [scene]} for lamp in (CEILING, SHELF)}
+        h = Kitchen(sensor_overrides={MOTION: {"light_overrides": looks}})
+        h.add_scene(scene, CEILING, SHELF)
+        await h.change(MOTION, "on")
+        self.assertEqual(h.scenes(), [scene])
+        self.assertEqual(h.sent(CEILING), ())
+        self.assertEqual(h.sent(SHELF), ())
+        self.assertEqual(h.sent(FLOOR), (None, None, None))
+
+    async def test_daylight_updates_other_lamps_and_keeps_fixed_sensor_light(self) -> None:
+        h = Kitchen(behavior={"motion_daylight": True}, sensor_overrides={
+            MOTION: {"light_overrides": {SHELF: {"brightness_pct": 35, "rgb": RED}}},
+        })
+        h.phase = _phase("tag")
+        h.cfg.daylight.follow = True
+        await h.change(MOTION, "on")
+        self.assertEqual(h.sent(SHELF), (35, None, RED))
+        self.assertEqual(h.sent(FLOOR), (100, 4600, None))
+        h.hass.services.calls.clear()
+        h.phase = _phase("nacht")
+        await h.engine.async_phase_changed()
+        self.assertEqual(h.sent(SHELF), ())
+        self.assertTrue(h.sent(FLOOR))
+        self.assertNotEqual(h.sent(FLOOR), (100, 4600, None))
+
     async def test_plain_light_on(self) -> None:
         h = Kitchen(OWN)
         await h.change(MOTION, "on")

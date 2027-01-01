@@ -10,7 +10,7 @@ import asyncio
 import logging
 import math
 import time
-from collections.abc import Callable, Coroutine, Iterator
+from collections.abc import Callable, Coroutine, Iterable, Iterator
 from dataclasses import dataclass, field, replace
 from typing import Any, NamedTuple
 
@@ -986,6 +986,14 @@ class RoomEngine:
             "onoff"
         }
 
+    def _scene_fits_except(
+        self, lights: list[str], scene: str, exceptions: Iterable[str]
+    ) -> bool:
+        separate = set(exceptions)
+        included = [self._light_entity(t) or t for t in lights if t not in separate]
+        excluded = self._expanded_light_set([self._light_entity(t) or t for t in separate])
+        return excluded.isdisjoint(self._scene_members(scene)) and self._scene_fits(included, scene)
+
     async def _input_scene(
         self,
         room: Room,
@@ -1585,39 +1593,58 @@ class RoomEngine:
         source: str,
         *,
         unrestricted: bool,
+        sensor_looks: dict[str, LightChoice] | None = None,
     ) -> ExecutionResult | None:
         """The light the room gives for motion. None if it only says "Licht an"."""
         settings = mode.room_settings(room.id)
-        own = settings.motion_light_overrides
+        sensor_looks = sensor_looks or {}
+        own = settings.motion_light_overrides | sensor_looks
         if (light := settings.motion_light) is not None:
             lamps = [t for g in groups for t in g.lights]
-            own = self.own_looks(lamps, own)
+            own = self.own_looks(lamps, sensor_looks if light.mode == "scene" else own)
             return await self.apply_choice(
                 room,
                 lamps,
                 light,
                 source,
                 own={lamp: look.coloured_like(light) for lamp, look in own.items()},
+                overlay_scene=bool(sensor_looks) and light.mode == "scene",
             )
         phase = self.daylight_phase(room, mode)
         if phase is not None:
             return await self._apply_daylight(
-                room, groups, phase, settings, unrestricted=unrestricted, source=source, own=own
+                room, groups, phase, settings, unrestricted=unrestricted, source=source,
+                own=own, priority=set(sensor_looks),
             )
         if scene := settings.motion_scene:
+            if sensor_looks:
+                lamps = [t for group in groups for t in group.lights]
+                if not self._scene_fits_except(lamps, scene, sensor_looks):
+                    return None
+                return await self.apply_choice(
+                    room, lamps, LightChoice(mode="scene", scenes=[scene]), source,
+                    own=sensor_looks, overlay_scene=True,
+                )
             return await self._input_scene(
                 room, groups, scene, source, unrestricted=unrestricted
             )
         return None
 
     async def _plain_motion_light(
-        self, group: Room, mode: LightProfile, targets: list[str] | None = None
+        self, group: Room, mode: LightProfile, targets: list[str] | None = None, *,
+        sensor_looks: dict[str, LightChoice] | None = None,
+        prepared: bool = False,
     ) -> tuple[int, list[str]]:
         """"Licht an": as the lamps were the last time, except those with their own look."""
         targets = list(group.lights) if targets is None else targets
         behavior = self._behavior(mode, group)
-        own = self.own_looks(targets, mode.room_settings(group.id).motion_light_overrides)
-        scope = self._prepare_delivery(group, grouped=True)
+        override = sensor_looks or {}
+        inherited = mode.room_settings(group.id).motion_light_overrides
+        own = self.own_looks(
+            targets, {t: look for t, look in inherited.items() if t not in override}
+        )
+        own.update({t: override[t] for t in targets if t in override})
+        scope = self._scope(group) if prepared else self._prepare_delivery(group, grouped=True)
         tokens = [(group, self._command_token(group))]
         applied, errors = 0, []
         if alike := [t for t in targets if not self._stands_out(own, t)]:
@@ -1631,8 +1658,29 @@ class RoomEngine:
                 own=own,
                 prepared=True,
             )
-        res = await self._own_scenes(group, scope, self._lamps_by_scene(own), tokens)
+        preset_items = [
+            item for target, look in own.items() if look.mode == "preset"
+            for item in self._choice_items(target, look)
+        ]
+        if preset_items and self._command_token(group) == tokens[0][1]:
+            res = await self.delivery.deliver_items(
+                scope, preset_items, power_switches=group.power_switches, cancel_existing=False
+            )
+            applied += res.applied
+            errors.extend(res.errors)
+        scenes = self._lamps_by_scene({t: look for t, look in own.items() if t not in override})
+        res = await self._own_scenes(group, scope, scenes, tokens)
         return applied + res.applied, [*errors, *res.errors]
+
+    def sensor_looks(
+        self, lamps: list[str], override: SensorOverride | None
+    ) -> dict[str, LightChoice]:
+        if override is None or not override.enabled:
+            return {}
+        return {
+            t: look for t, look in self.own_looks(lamps, override.light_overrides).items()
+            if look.mode != "preset" or look.preset
+        }
 
     def own_looks(
         self,
@@ -1789,21 +1837,52 @@ class RoomEngine:
         ):
             return
         override = mode.room_settings(room.id).sensor_overrides.get(sensor)
+        lamps = [t for group in ready for t in group.lights]
+        sensor_looks = self.sensor_looks(lamps, override)
         if override is not None:
             if override.rgb_color is not None:
-                await self._motion_color(
-                    room, ready, override.brightness_pct, override.rgb_color, source
-                )
+                if sensor_looks:
+                    await self.apply_choice(
+                        room, lamps, LightChoice(
+                            brightness_pct=override.brightness_pct, rgb=override.rgb_color
+                        ), source, own=sensor_looks,
+                    )
+                else:
+                    await self._motion_color(
+                        room, ready, override.brightness_pct, override.rgb_color, source
+                    )
                 return
-            if override.scene and await self._input_scene(
+            if override.scene and sensor_looks:
+                if self._scene_fits_except(lamps, override.scene, sensor_looks):
+                    await self.apply_choice(
+                        room, lamps, LightChoice(mode="scene", scenes=[override.scene]), source,
+                        own=sensor_looks, overlay_scene=True,
+                    )
+                    return
+            elif override.scene and await self._input_scene(
                 room, ready, override.scene, source, unrestricted=unrestricted
             ):
                 for group in ready:
                     self._control(group).daylight_sent = None
                 return
-        if await self._normal_motion_light(room, ready, mode, source, unrestricted=unrestricted):
+        if await self._normal_motion_light(
+            room, ready, mode, source, unrestricted=unrestricted, sensor_looks=sensor_looks
+        ):
             return
         self._note(room, f"{source} → Licht an")
+        if sensor_looks:
+            for group in ready:
+                self._prepare_delivery(group, grouped=True)
+                self._control(group).daylight_sent = None
+            tokens = [(group, self._command_token(group)) for group in ready]
+            for group, token in tokens:
+                if token == self._command_token(group):
+                    await self._plain_motion_light(
+                        group, mode, sensor_looks=sensor_looks, prepared=True
+                    )
+            scope = self._scope(ready[0]) if len(ready) == 1 else room.id
+            await self._own_scenes(room, scope, self._lamps_by_scene(sensor_looks), tokens)
+            return
         for group in ready:
             items = [i for i in plain or [] if self.has_light(group, i.entity_id)]
             if items:
@@ -1907,7 +1986,7 @@ class RoomEngine:
         if self.lights_on(room) and not self.base.showing(room.id, room.lights):
             changes_look = (
                 override is not None
-                and (override.rgb_color is not None or override.scene)
+                and (override.rgb_color is not None or override.scene or override.light_overrides)
                 and rs.lit_by != sensor
             )
             if rs.auto_on and not changes_look:
@@ -2724,6 +2803,7 @@ class RoomEngine:
         source: str,
         *,
         own: dict[str, LightChoice] | None = None,
+        overlay_scene: bool = False,
     ) -> ExecutionResult:
         """Switch `lamps` of the room to a chosen light (Grundlicht or its motion light).
 
@@ -2732,7 +2812,7 @@ class RoomEngine:
         a lamp can also have a scene of its own or stay as it is („Aus“, also a lamp that is
         not in `lamps`).
         """
-        own = own if own and choice.mode != "scene" else {}
+        own = own if own and (choice.mode != "scene" or overlay_scene) else {}
         groups = [
             (group, targets)
             for group in room.control_groups()
@@ -2763,8 +2843,15 @@ class RoomEngine:
         for scene in choice.scenes if choice.mode == "scene" else []:
             _drop_taken()
             members = self._scene_members(scene)
-            mine = [t for t in left if self._light_entity(t) in members] if members else [*left]
-            if not mine or not (whole_room or self._scene_fits(lamps, scene)):
+            eligible = [t for t in left if not overlay_scene or t not in own]
+            mine = (
+                [t for t in eligible if self._light_entity(t) in members] if members else eligible
+            )
+            safe = (
+                self._scene_fits_except(left, scene, own)
+                if overlay_scene else whole_room or self._scene_fits(lamps, scene)
+            )
+            if not mine or not safe:
                 continue
             left[:] = [t for t in left if t not in mine]
             scopes = {self._scope(g) for g, targets in groups if set(mine) & set(targets)}
@@ -2779,6 +2866,8 @@ class RoomEngine:
             )
             names.append(f"Szene {scene}")
         _drop_taken()
+        if overlay_scene and names:
+            left = [t for t in left if t in own]
         if left and not (names and all(self._is_relay(t) and self._is_on(t) for t in left)):
             looks = {t: own.get(t, choice) for t in left if not self._is_relay(t)}
             levels = sorted({
@@ -3147,6 +3236,7 @@ class RoomEngine:
         allow_selects: bool = True,
         values_only: bool = False,
         own: dict[str, LightChoice] | None = None,
+        priority: set[str] | frozenset[str] = frozenset(),
     ) -> list[ProfileItem]:
         """Light commands for this moment: fixed per-light values win, else brightness/kelvin.
 
@@ -3168,6 +3258,10 @@ class RoomEngine:
                 continue
             if item.domain != "scene":
                 fixed[item.entity_id] = item
+        for target in priority:
+            fixed.pop(self._light_entity(target), None)
+            if fixed and (selector := target_preset(self.hass, target)):
+                fixed.pop(selector, None)
         skip = set(exclude or set())
         if values_only:
             skip.update(fixed)
@@ -3181,6 +3275,10 @@ class RoomEngine:
                 out.append(fixed.pop(eid))
                 continue
             domain = eid.split(".", 1)[0]
+            if (look := own.get(target)) is not None and look.mode == "preset":
+                if not values_only:
+                    out.extend(self._choice_items(target, look))
+                continue
             if self._stands_out(own, target):
                 continue
             if domain == "light" and (look := own.get(target)) is not None:
@@ -3224,6 +3322,8 @@ class RoomEngine:
         values_only: bool = False,
         exclude: set[str] | None = None,
         own: dict[str, LightChoice] | None = None,
+        priority: set[str] | frozenset[str] = frozenset(),
+        following: bool = False,
     ) -> ExecutionResult:
         """Switch `groups` to the moment: optional phase scene, then every other light.
 
@@ -3249,7 +3349,9 @@ class RoomEngine:
         tokens = [(group, self._command_token(group)) for group in groups]
         total = ExecutionResult(profile_id=f"room:{room.id}")
         covered: set[str] = set()
-        if scene and (whole_room or self._scene_fits(lights, scene)):
+        if scene and (
+            (whole_room and not priority) or self._scene_fits_except(lights, scene, priority)
+        ):
             covered = self._scene_members(scene)
         if covered and not values_only:
             res = await self.delivery.deliver_scene(
@@ -3261,7 +3363,19 @@ class RoomEngine:
             )
             total.applied += res.applied
             total.errors.extend(res.errors)
-        looks = self.own_looks(lights, own or {}, covered | self._fixed_lamps(room_phase))
+        own = own or {}
+        fixed = covered | self._fixed_lamps(room_phase)
+        priority_looks = {t: own[t] for t in lights if t in priority and t in own}
+        looks = self.own_looks(
+            lights, {t: look for t, look in own.items() if t not in priority}, fixed
+        ) | priority_looks
+        if following:
+            # A daylight update must never reselect a fixed sensor scene or WLED preset.
+            looks.update({
+                t: replace(look, mode="off")
+                for t, look in priority_looks.items()
+                if look.mode != "light" or look.kelvin or look.rgb
+            })
         items = self.daylight_items(
             lights,
             moment,
@@ -3270,6 +3384,7 @@ class RoomEngine:
             allow_selects=whole_room and not values_only,
             values_only=values_only,
             own=looks,
+            priority=priority,
         )
         if items:
             res = await self.delivery.deliver_items(
@@ -3472,13 +3587,26 @@ class RoomEngine:
                     for eid in rs.scene_left
                 }
                 # The scene „Natürliches Licht“ is for all lamps alike, motion is not.
+                active_sensors: dict[str, set[str]] = {}
+                for group in groups:
+                    rs = self._control(group)
+                    if rs.scene_items is None and rs.lit_by:
+                        active_sensors.setdefault(rs.lit_by, set()).update(group.lights)
+                sensor_looks = {
+                    t: look for sensor, targets in active_sensors.items()
+                    for t, look in self.sensor_looks(
+                        room.motion_targets.get(sensor, room.lights),
+                        settings.sensor_overrides.get(sensor),
+                    ).items()
+                    if t in targets
+                }
                 own = {
                     target: look
                     for g in groups
                     if self._control(g).scene_items is None
                     for target in g.lights
                     if (look := settings.motion_light_overrides.get(target)) is not None
-                }
+                } | sensor_looks
                 with self._action("daylight", room) as action:
                     if values_only:
                         action.note(
@@ -3496,6 +3624,8 @@ class RoomEngine:
                         values_only=values_only,
                         exclude=left_alone,
                         own=own,
+                        priority=set(sensor_looks),
+                        following=True,
                     )
 
     async def async_preview_daylight(
