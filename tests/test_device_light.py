@@ -383,6 +383,7 @@ class ModelTests(unittest.TestCase):
             "after": "before",
             "time_from": "20:00",
             "time_to": "07:00",
+            "sun": "down",
         }
         settings = room_models.ModeRoomSettings.from_dict({"device_lights": [raw]})
         again = room_models.ModeRoomSettings.from_dict(settings.to_dict())
@@ -391,11 +392,13 @@ class ModelTests(unittest.TestCase):
         self.assertEqual([t.kind for t in rule.triggers], ["power", "state", "contact"])
         self.assertIsNone(rule.kelvin)
         self.assertEqual((rule.follow_seconds, rule.max_minutes, rule.after), (60, 120, "before"))
+        self.assertEqual((rule.time_from, rule.time_to, rule.sun), ("20:00", "07:00", "down"))
 
     def test_defaults(self) -> None:
         rule = room_models.DeviceLight.from_dict({})
         self.assertEqual((rule.brightness_pct, rule.kelvin), (100, 6500))
         self.assertEqual((rule.follow_seconds, rule.max_minutes, rule.after), (2, None, "room"))
+        self.assertIsNone(rule.sun)
         self.assertFalse(rule.usable)
         self.assertEqual(room_models.ModeRoomSettings().device_lights, [])
 
@@ -416,6 +419,7 @@ class ModelTests(unittest.TestCase):
                             {"kind": "power", "entity_id": "binary_sensor.a"},
                             {"kind": "power", "entity_id": "sensor.a", "on_watt": 5, "off_watt": 9},
                         ],
+                        "sun": "sideways",
                         "time_from": "25:00",
                         "time_to": "07:00",
                     },
@@ -426,7 +430,7 @@ class ModelTests(unittest.TestCase):
         first, second = settings.device_lights
         self.assertEqual(first.lights, ["light.a"])
         self.assertEqual([(t.on_watt, t.off_watt) for t in first.triggers], [(5, 5)])
-        self.assertEqual((first.time_from, first.time_to), (None, None))
+        self.assertEqual((first.time_from, first.time_to, first.sun), (None, None, None))
         self.assertNotEqual(first.id, second.id)
 
     def test_off_and_replacing_a_lamp(self) -> None:
@@ -628,6 +632,38 @@ class TriggerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(home.light(OVEN), BRIGHT)
         await home.minutes(3)
         self.assertIsNone(home.light(OVEN))
+
+    async def test_only_while_the_sun_is_down(self) -> None:
+        # The sun sets at 17:00 and rises at 8:00. Stored times do not count any more.
+        home = Kitchen({**OVEN_RULE, "sun": "down", "time_from": "10:00", "time_to": "11:00"})
+        home.start -= timedelta(minutes=2)
+        await home.report(DOOR, "on")
+        self.assertIsNone(home.light(OVEN))
+        self.assertEqual(home.device(), "outside")
+        await home.minutes(3)
+        self.assertEqual(home.light(OVEN), BRIGHT)
+        home.start += timedelta(hours=14, minutes=50)  # 7:51, past midnight
+        await home.minutes(2)
+        self.assertEqual(home.light(OVEN), BRIGHT)
+        await home.minutes(10)
+        self.assertIsNone(home.light(OVEN))
+        self.assertIn("Sonne ist aufgegangen", home.log()[-1][1])
+
+    async def test_only_while_the_sun_is_up(self) -> None:
+        home = Kitchen({**OVEN_RULE, "sun": "up"})
+        home.start -= timedelta(minutes=2)
+        await home.report(DOOR, "on")
+        self.assertEqual(home.light(OVEN), BRIGHT)
+        await home.minutes(3)
+        self.assertIsNone(home.light(OVEN))
+        self.assertEqual(home.device(), "outside")
+
+    async def test_unknown_sun_does_not_block_the_light(self) -> None:
+        for sun in ("up", "down"):
+            home = Kitchen({**OVEN_RULE, "sun": sun})
+            home.engine.base.get_day = lambda home=home: base_light.DayClock(home.now())
+            await home.report(DOOR, "on")
+            self.assertEqual(home.light(OVEN), BRIGHT)
 
     async def test_lost_connection(self) -> None:
         home = Kitchen(STOVE_RULE)

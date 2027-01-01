@@ -25,7 +25,7 @@ Bereits in IQLight angelegte Geräte und abweichende Zuordnungen bleiben erhalte
 | Nachlaufzeit | So lange bleibt es nach dem Gerät hell, am Anfang 2 Sekunden. Macht ein Gerät Pausen, zum Beispiel ein Kochfeld, passen 60 Sekunden besser. |
 | Maximale Laufzeit | Danach geht das Gerätelicht aus, auch wenn das Gerät weiterläuft. Leer heißt ohne Grenze. |
 | Danach | **Aktuelles Raumlicht**: was im Raum inzwischen gilt, zum Beispiel Grundlicht, Licht durch Bewegung oder aus. **Vorheriger Zustand**: was die Leuchte vor dem Gerät gezeigt hat. |
-| Nur von … bis | Auf Wunsch nur zu bestimmten Uhrzeiten, auch über Mitternacht. |
+| Zeitraum oder Sonne | **Zeitraum**: auf Wunsch nur zu bestimmten Uhrzeiten, auch über Mitternacht. Leer heißt immer. **Sonne**: nur wenn die Sonne untergegangen ist oder nur wenn sie aufgegangen ist. |
 
 - **Vorrang:** Das Gerätelicht geht vor Grundlicht, Bewegung, Lichtschalter und anderen Automatisierungen, aber nur für seine eigenen Leuchten. Alle anderen Leuchten im Raum schalten ganz normal weiter. Machst du den Raum beim Kochen am Schalter aus, bleibt nur der Spot über dem Herd hell.
 - **Alles aus:** Schaltest du oben im Banner **Alle Leuchten** aus, geht auch das Gerätelicht aus. Es kommt erst wieder, nachdem das Gerät einmal aus war. Dasselbe gilt, wenn du in einer App genau diese eine Leuchte ausschaltest.
@@ -37,7 +37,7 @@ Bereits in IQLight angelegte Geräte und abweichende Zuordnungen bleiben erhalte
 
 IQLight übernimmt keine vorhandenen Home-Assistant-Automatisierungen für das Gerät. Falls eine Automatisierung bereits dieselbe Leuchte für dasselbe Gerät schaltet, deaktiviere sie vor dem Aktivieren der entsprechenden Regel, damit beide Steuerungen einander nicht stören.
 
-## Leuchten ohne Strom zählen als aus (v0.64.0)
+## Leuchten ohne Strom zählen als aus (v0.65.0)
 
 **Ist ein Vorschalt-Schalter aus, sind die Leuchten dahinter dunkel. IQLight versteht das jetzt, auch wenn Home Assistant sie noch als „an“ zeigt.** Vorher schickte IQLight das Ausschalten dann mehrmals und schrieb jedes Mal Fehler ins Protokoll.
 
@@ -48,6 +48,13 @@ IQLight übernimmt keine vorhandenen Home-Assistant-Automatisierungen für das G
 - Antwortet eine Leuchte nicht, obwohl ihr Strom an ist, bleibt das ein Fehler. Er steht jetzt nur noch bei dieser Leuchte und nicht mehr bei allen, die im selben Befehl waren.
 
 Dafür muss der Schalter unter **Räume → ⋯ → Bearbeiten → Vorschalt-Schalter** eingetragen sein.
+
+## Gerätelicht nach Sonnenstand (v0.64.0)
+
+**Beim Gerätelicht wählst du jetzt zwischen „Zeitraum“ und „Sonne“.** Mit „Sonne“ geht das Licht nur an, wenn die **Sonne untergegangen** ist, oder nur, wenn sie **aufgegangen** ist. Die Zeiten kommen aus dem Standort in Home Assistant und wandern mit den Jahreszeiten.
+
+- Läuft das Gerät schon und die Sonne geht unter, kommt das Licht in dieser Minute dazu. Geht sie auf, endet es.
+- Bestehende Geräte behalten ihren Zeitraum. Er bleibt auch gespeichert, wenn du auf „Sonne“ umstellst.
 
 ## Leuchten einer Lichtgruppe einzeln einstellen (v0.63.0)
 
