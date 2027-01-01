@@ -222,7 +222,7 @@ class SmartDelivery:
         attrs = getattr(st, "attributes", None) or {}
         if "iqlight_combined_id" in attrs:
             return item
-        return calibrate_profile_item(item, cal)
+        return calibrate_profile_item(item, cal, attrs.get("supported_color_modes") or ())
 
     def calibrated(self, item: ProfileItem) -> ProfileItem:
         """The values that are really sent to the light for `item`."""

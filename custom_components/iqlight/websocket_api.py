@@ -21,10 +21,11 @@ from .runtime import IQLightRuntime
 from .snapshot import async_build_catalog, capture_live_items
 
 # Without these fields (an older page) the factor `brightness_scale` applies.
-_BRIGHTNESS_POINTS = {
+_LAMP_CORRECTION = {
     vol.Optional("brightness_mode"): vol.In(BRIGHTNESS_MODES),
     vol.Optional("brightness_low"): vol.Coerce(int),
     vol.Optional("brightness_high"): vol.Coerce(int),
+    vol.Optional("rgb_only"): bool,
 }
 
 # `base` is what the page had opened. With it, changes from another window survive.
@@ -780,7 +781,7 @@ async def ws_delete_combined_light(
         vol.Required("entity_id"): str,
         vol.Required("kelvin_offset"): vol.Coerce(int),
         vol.Required("brightness_scale"): vol.Coerce(int),
-        **_BRIGHTNESS_POINTS,
+        **_LAMP_CORRECTION,
     }
 )
 @websocket_api.require_admin
@@ -815,7 +816,7 @@ async def ws_save_calibration(
         vol.Optional("test_brightness_pct", default=80): vol.Coerce(int),
         vol.Optional("kelvin_offset", default=0): vol.Coerce(int),
         vol.Optional("brightness_scale", default=100): vol.Coerce(int),
-        **_BRIGHTNESS_POINTS,
+        **_LAMP_CORRECTION,
     }
 )
 @websocket_api.require_admin

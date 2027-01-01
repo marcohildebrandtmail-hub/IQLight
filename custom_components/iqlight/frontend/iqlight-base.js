@@ -1,5 +1,5 @@
-/* IQLight 0.60.0 · Grundlicht: weak light instead of "off", per room and mode */
-import { escapeHtml } from "./iqlight-utils.js?v=0.60.0";
+/* IQLight 0.61.0 · Grundlicht: weak light instead of "off", per room and mode */
+import { escapeHtml } from "./iqlight-utils.js?v=0.61.0";
 import {
   CONDITION_STATES,
   automationOptionsHtml,
@@ -25,7 +25,8 @@ import {
   slotOptionsScenes,
   switchedOffHint,
   targetLights,
-} from "./iqlight-rooms.js?v=0.60.0";
+} from "./iqlight-rooms.js?v=0.61.0";
+import { renderColorWay } from "./iqlight-match.js?v=0.61.0";
 
 export const EMPTY_BASE_LIGHT = {
   enabled: false,
@@ -251,8 +252,9 @@ function lampColors(cat, id, look, colors) {
   );
 }
 
-/** Brightness and colour of one light; `path` leads to it inside the base light. */
-function renderLook(rid, path, look, colors = COLORS, attribute = "data-bl") {
+/** Brightness and colour of one light; `path` leads to it inside the base light,
+ *  `colorWay`: what belongs to the colour besides, see renderColorWay(). */
+function renderLook(rid, path, look, { colors = COLORS, attribute = "data-bl", colorWay = "" } = {}) {
   const attr = `${attribute}="${escapeHtml(rid)}|${escapeHtml(path)}`;
   const color = look.rgb ? "rgb" : look.kelvin ? "kelvin" : "";
   return `<label class="field">Helligkeit (%)
@@ -265,7 +267,7 @@ function renderLook(rid, path, look, colors = COLORS, attribute = "data-bl") {
     </label>`
         : ""
     }
-    ${color === "rgb" ? renderColorField("Farbe wählen", look.rgb, `${attr}|rgb"`) : ""}
+    ${color === "rgb" ? renderColorField("Farbe wählen", look.rgb, `${attr}|rgb"`, colorWay) : ""}
     ${color === "kelvin" ? `<div class="field kelvin-field" style="grid-column:1 / -1;">${renderKelvinSlider(rid, `${path}|kelvin`, look.kelvin, attribute)}</div>` : ""}`;
 }
 
@@ -276,7 +278,7 @@ function renderChoice(room, cat, key, choice, modes, label, { relay, query }) {
       ${modes.length > 1 ? `<label class="field">${label}
         <select data-bl="${rid}|${key}|mode">${options(modes, choice.mode)}</select>
       </label>` : ""}
-      ${choice.mode !== "light" || relay ? "" : renderLook(room.id, key, choice)}
+      ${choice.mode !== "light" || relay ? "" : renderLook(room.id, key, choice, { colorWay: renderColorWay(cat, targetLights(room)) })}
     </div>
     ${
       choice.mode === "scene"
@@ -372,7 +374,9 @@ function renderLampLook(room, cat, id, look, {
     return !relay;
   });
   const fields = {
-    light: () => renderLook(room.id, path, look, lampColors(cat, id, look, colors), attribute),
+    light: () => renderLook(room.id, path, look, {
+      colors: lampColors(cat, id, look, colors), attribute, colorWay: renderColorWay(cat, [id]),
+    }),
     scene: () => `<label class="field">Szene
         <select ${attr}|scene">${options([["", "Szene wählen…"], ...scenes.map((s) => [s.entity_id, s.name])], scene)}</select>
       </label>`,

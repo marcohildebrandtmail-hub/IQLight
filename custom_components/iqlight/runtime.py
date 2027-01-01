@@ -33,6 +33,7 @@ from .combined_lights import (
     LightCalibration,
     cct_to_channels,
     new_combined_light_id,
+    white_without_white_channel,
 )
 from .const import (
     DEFAULT_TRANSITION,
@@ -53,7 +54,7 @@ from .daylight import (
 )
 from .delivery import PROFILE_SCOPE, AsyncStateCallback, SmartDelivery, is_available
 from .device_triggers import device_exists, parse_device_trigger
-from .engine import sync_external_blockers
+from .engine import apply_item, sync_external_blockers
 from .entity_refs import places_of, replace_entity_id
 from .merge import ConflictError, merge_edited
 from .models import (
@@ -1964,6 +1965,7 @@ class IQLightRuntime:
         eid = str(entity_id or "").strip()
         if entity_domain(eid) != "light":
             raise ValueError(f"Ungültige Licht-Entität: {eid}")
+        before = self.config.light_calibrations.get(eid, LightCalibration())
         cl = self.combined_light_for_entity(eid)
         if cl is not None:
             cl.calibration = cal
@@ -1973,8 +1975,20 @@ class IQLightRuntime:
         else:
             self.config.light_calibrations[eid] = cal
         await self._save_config()
+        if cl is None and cal.rgb_only != before.rgb_only:
+            await self._send_color_again(eid)
         self.publish()
         return cal.to_dict()
+
+    async def _send_color_again(self, eid: str) -> None:
+        """Show at once what „RGB“ or „RGBW“ changes, with the colour the lamp has now."""
+        state = self.hass.states.get(eid)
+        rgb = (getattr(state, "attributes", None) or {}).get("rgb_color")
+        if state is None or str(state.state) != "on" or not rgb:
+            return
+        item = ProfileItem(entity_id=eid, state="on", rgb_color=list(rgb))
+        with self.log.action("manual", text="Farbe als RGB oder RGBW weitergeben"):
+            await apply_item(self.hass, self.delivery.calibrated(item), 0.0)
 
     async def preview_calibration(
         self,
@@ -2065,6 +2079,7 @@ class IQLightRuntime:
         eff_bri = cal.lamp_brightness(bri_255)
         if modes != {"onoff"}:
             data["brightness"] = eff_bri
+        send_k = None
         if self.rooms.supports_kelvin(eid):
             send_k = max(1500, min(10000, kelvin + cal.kelvin_offset))
             lo_k = attrs.get("min_color_temp_kelvin")
@@ -2073,11 +2088,14 @@ class IQLightRuntime:
                 send_k = max(int(lo_k), send_k)
             if hi_k is not None:
                 send_k = min(int(hi_k), send_k)
-            data["color_temp_kelvin"] = send_k
+            if cal.rgb_only and "color_temp" not in modes:
+                data["rgbw_color"] = white_without_white_channel(send_k)
+            else:
+                data["color_temp_kelvin"] = send_k
         await async_switch(self.hass, "light", "turn_on", data)
         return {
             "entity_id": eid,
-            "effective_kelvin": data.get("color_temp_kelvin"),
+            "effective_kelvin": send_k,
             "effective_brightness_pct": max(1, min(100, int(round(eff_bri * 100 / 255.0)))),
         }
 

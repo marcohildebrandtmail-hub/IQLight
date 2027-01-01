@@ -1,4 +1,4 @@
-/* IQLight 0.60.0 · rooms tab and per-mode room rules · zero dependencies */
+/* IQLight 0.61.0 · rooms tab and per-mode room rules · zero dependencies */
 import {
   LIGHT_KIND_META,
   bindIconPicker,
@@ -15,14 +15,15 @@ import {
   percentToBrightness,
   renderIconPicker,
   roomKindMeta,
-} from "./iqlight-utils.js?v=0.60.0";
+} from "./iqlight-utils.js?v=0.61.0";
 import {
   bindLampMatch,
   dropLampMatch,
   lampMatchChanged,
+  renderColorWay,
   renderLampMatch,
-} from "./iqlight-match.js?v=0.60.0";
-import { bindCardDrag } from "./iqlight-sort.js?v=0.60.0";
+} from "./iqlight-match.js?v=0.61.0";
+import { bindCardDrag } from "./iqlight-sort.js?v=0.61.0";
 import {
   EMPTY_BASE_LIGHT,
   activeBaseLight,
@@ -38,11 +39,12 @@ import {
   renderBaseStatus,
   renderGlobalBaseLight,
   motionExceptions,
+  motionLamps,
   renderMotionLamps,
   renderSensorLamps,
   setLookField,
   usesGlobalBase,
-} from "./iqlight-base.js?v=0.60.0";
+} from "./iqlight-base.js?v=0.61.0";
 import {
   DEVICE_LIGHTS,
   activeDevices,
@@ -53,7 +55,7 @@ import {
   renderDeviceStatus,
   renderDeviceTargets,
   renderRoomDevices,
-} from "./iqlight-device.js?v=0.60.0";
+} from "./iqlight-device.js?v=0.61.0";
 
 export const SWITCH_ACTIONS = [
   ["ignore", "Nichts tun (Schalter gesperrt)"],
@@ -3079,7 +3081,8 @@ export function rgbToHex(rgb) {
 
 const CHANNELS = [["R", "Rot"], ["G", "Grün"], ["B", "Blau"]];
 
-/** One colour: to pick, or to type as red, green and blue. `attr` binds the picker as usual. */
+/** One colour: to pick, or to type as red, green and blue. `attr` binds the picker as usual,
+ *  `hint` stands below. */
 export function renderColorField(label, rgb, attr, hint = "") {
   const hex = rgbToHex(rgb);
   return `<div class="rgb-field">${label}
@@ -3186,7 +3189,7 @@ export function renderVariants(room, rs, cat, openSubPanels = null) {
             <select data-mrv="${ref}|light_mode">${options(relay ? VARIANT_LIGHT_MODES.filter(([k]) => ["normal", "disabled"].includes(k) || k === mode) : VARIANT_LIGHT_MODES, mode)}</select>
           </label>
           ${mode === "scene" ? `<label class="field">Szene ${sceneSelect(`data-mrv="${ref}|scene"`, cat, room, v.scene, "Szene wählen…")}</label>` : ""}
-          ${mode === "color" ? `${renderColorField("Farbe", v.rgb_color, `data-mrv="${ref}|rgb_color"`)}
+          ${mode === "color" ? `${renderColorField("Farbe", v.rgb_color, `data-mrv="${ref}|rgb_color"`, renderColorWay(cat, v.lights?.length ? v.lights : lights))}
             <label class="field">Helligkeit (%) <input type="number" min="1" max="100" value="${v.brightness_pct ?? 10}" data-mrv="${ref}|brightness_pct" /></label>` : ""}
           ${mode === "disabled" ? "" : `<label class="field">Aus nach … Sekunden ohne Bewegung (leer = normal, 0 = sofort)
             <input type="number" min="0" max="43200" step="1" value="${v.off_seconds ?? ""}" data-mrv="${ref}|off_seconds" />
@@ -3279,7 +3282,7 @@ export function roomLuxSensors(rooms) {
 const ACTIVATE_KEEP_HINT = `<div class="item-meta" style="margin-top:6px;">Beim Umschalten in diesen Modus bleiben die Lichter zunächst unverändert.</div>`;
 
 /** Brightness and colour of "Licht einschalten" (mode default or one room). */
-function renderActivateLightFields(scope, v) {
+function renderActivateLightFields(scope, v, colorWay = "") {
   const s = escapeHtml(scope);
   const color = v.activate_rgb ? "rgb" : v.activate_kelvin != null ? "kelvin" : "";
   return `<label class="field">Helligkeit (%)
@@ -3291,7 +3294,7 @@ function renderActivateLightFields(scope, v) {
     ${
       color === "rgb"
         ? renderColorField("Farbe wählen", v.activate_rgb, `data-rb="${s}|activate_rgb"`, `
-            <span class="item-meta">Lampen ohne Farbe leuchten im nächstliegenden Weißton.</span>`)
+            <span class="item-meta">Lampen ohne Farbe leuchten im nächstliegenden Weißton.</span>${colorWay}`)
         : ""
     }
     ${color === "kelvin" ? `<div class="field kelvin-field" style="grid-column:1 / -1;">${renderKelvinSlider(scope, "activate_kelvin", v.activate_kelvin)}</div>` : ""}`;
@@ -3342,7 +3345,7 @@ export function renderGlobalDefaultsForm(d, cat, rooms = [], tab = GLOBAL_TAB, o
 }
 
 /** Brightness and colour when motion switches on without Tagesverlauf. */
-function renderMotionLightFields(scope, b) {
+function renderMotionLightFields(scope, b, colorWay = "") {
   const s = escapeHtml(scope);
   const color = b.motion_rgb ? "rgb" : b.motion_kelvin != null ? "kelvin" : "";
   return `<div class="form-grid compact" style="margin-top:6px;">
@@ -3354,7 +3357,7 @@ function renderMotionLightFields(scope, b) {
     </label>
     ${
       color === "rgb"
-        ? renderColorField("Farbe wählen", b.motion_rgb, `data-rb="${s}|motion_rgb"`)
+        ? renderColorField("Farbe wählen", b.motion_rgb, `data-rb="${s}|motion_rgb"`, colorWay)
         : ""
     }
     ${color === "kelvin" ? `<div class="field kelvin-field" style="grid-column:1 / -1;">${renderKelvinSlider(scope, "motion_kelvin", b.motion_kelvin)}</div>` : ""}
@@ -3641,7 +3644,7 @@ function renderMotionSensorRow(room, rs, eid, cat, openSubPanels, { effOffAction
           <select data-mro="${ref}|look">${options([["", "Wie vorgegeben"], [look, look === "scene" ? "Eigene Szene" : "Farbe und Helligkeit"]], look)}</select>
         </label>` : ""}
         ${look === "scene" ? `<label class="field">Szene ${sceneSelect(`data-mro="${ref}|scene"`, cat, room, ov.scene, "Szene wählen…")}</label>` : ""}
-        ${look === "color" ? `${renderColorField("Farbe", ov.rgb_color, `data-mro="${ref}|rgb_color"`)}
+        ${look === "color" ? `${renderColorField("Farbe", ov.rgb_color, `data-mro="${ref}|rgb_color"`, renderColorWay(cat, lamps))}
           <label class="field">Helligkeit (%) <input type="number" min="1" max="100" value="${ov.brightness_pct ?? 100}" data-mro="${ref}|brightness_pct" /></label>` : ""}
         <label class="field">Nachlaufzeit (Min., 0 = bleibt an)
           <input type="number" min="0" max="720" step="0.5" value="${ov.off_minutes ?? ""}" placeholder="Wie vorgegeben" data-mro="${ref}|off_minutes" />
@@ -4020,7 +4023,7 @@ export function renderSingleRoomModeBody(profile, room, cat, openSubPanels = nul
         <label class="field">Beim Aktivieren des Modus
           <select data-mr="${escapeHtml(room.id)}|on_activate">${options(ACTIVATE_ACTIONS, rs.on_activate)}</select>
         </label>
-        ${rs.on_activate === "light" && !relay ? renderActivateLightFields(room.id, start) : ""}
+        ${rs.on_activate === "light" && !relay ? renderActivateLightFields(room.id, start, renderColorWay(cat, targetLights(room))) : ""}
         ${
           rs.on_activate === "scene"
             ? `<label class="field">Szene
@@ -4089,7 +4092,7 @@ export function renderSingleRoomModeBody(profile, room, cat, openSubPanels = nul
                   }
                   ${
                     !gMotion && !relay && !baseMotion && !b.motion_daylight && !rs.motion_scene
-                      ? renderMotionLightFields(room.id, b)
+                      ? renderMotionLightFields(room.id, b, renderColorWay(cat, motionLamps(room, rs)))
                       : ""
                   }
                   ${baseMotion ? `<div class="item-meta">Das Licht bei Bewegung ist oben beim Grundlicht unter „Erweitert“ eingestellt.</div>` : ""}
