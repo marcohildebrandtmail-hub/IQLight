@@ -11,6 +11,7 @@ import {
   formatDeviceTriggerFallback,
   hasActiveSensorOverride,
   chooseRuleSource,
+  bindColorFields,
   bindModeRooms,
   hasActiveSwitchOverride,
   hasActiveWindowOverride,
@@ -29,6 +30,7 @@ import {
   setBehaviorField,
   roomLuxSensors,
   kelvinLabel,
+  renderColorField,
   renderDimBeforeOff,
   renderModeTargets,
   renderRoomRuleSources,
@@ -1305,6 +1307,56 @@ test("Modus-Start: Weißton und Farbe schließen sich aus", () => {
   assert.deepEqual(b, { activate_kelvin: null, activate_rgb: [0, 255, 16] });
   setBehaviorField(b, "activate_color", { value: "" });
   assert.deepEqual(b, { activate_kelvin: null, activate_rgb: null });
+});
+
+test("Farbe: R, G und B stehen als Zahlen neben dem Farbfeld", () => {
+  const html = renderColorField("Farbe wählen", [255, 160, 0], 'data-bl="garten|light|rgb"', "<i>Hinweis</i>");
+  assert.match(html, /type="color" value="#ffa000" data-bl="garten\|light\|rgb"/);
+  assert.deepEqual([...html.matchAll(/value="(\d+)" data-channel="(\d)"/g)].map((m) => [m[1], m[2]]),
+    [["255", "0"], ["160", "1"], ["0", "2"]]);
+  assert.match(html, /aria-label="Grün \(0 bis 255\)"[\s\S]*<i>Hinweis<\/i>/);
+
+  const places = [
+    renderGlobalDefaultsForm({ activate_action: "light", activate_rgb: [1, 2, 3] }, {}, [], "lights", [], "", [],
+      new Set(["card:default:use_global_activate:open"])),
+    renderVariants({ id: "bad", lights: ["light.a"] }, { variants: [{ light_mode: "color", rgb_color: [1, 2, 3] }] }, {}),
+  ];
+  for (const place of places) assert.equal(place.match(/data-channel=/g)?.length, 3);
+});
+
+test("Farbe: getippte Werte laufen über das Farbfeld und gelten sofort", () => {
+  class Field extends EventTarget {
+    constructor(value) {
+      super();
+      this.value = value;
+    }
+    type(value) {
+      this.value = value;
+      this.dispatchEvent(new Event("input"));
+    }
+  }
+  const picker = new Field("#ffa03c");
+  const channels = [new Field("255"), new Field("160"), new Field("60")];
+  const [red, green, blue] = channels;
+  const row = { querySelector: () => picker, querySelectorAll: () => channels };
+  const seen = [];
+  for (const type of ["input", "change"]) picker.addEventListener(type, () => seen.push(`${type} ${picker.value}`));
+  bindColorFields({ querySelectorAll: () => [row] });
+
+  green.type("8");
+  assert.deepEqual([seen.at(-1), red.value, green.value, blue.value], ["input #ff083c", "255", "8", "60"]);
+  green.type(""); // about to type something else: the last value stays
+  assert.equal(seen.length, 1);
+  green.type("300");
+  assert.deepEqual([seen.at(-1), green.value], ["input #ffff3c", "300"]); // not changed under the finger
+  green.dispatchEvent(new Event("change"));
+  assert.deepEqual([seen.at(-1), Number(green.value)], ["change #ffff3c", 255]);
+  blue.type("");
+  blue.dispatchEvent(new Event("change"));
+  assert.equal(Number(blue.value), 60);
+
+  picker.type("#010203"); // picked in the colour dialog
+  assert.deepEqual(channels.map((el) => Number(el.value)), [1, 2, 3]);
 });
 
 test("Modus-Karte: sagt, was die globale Vorgabe beim Start wirklich erreicht", () => {

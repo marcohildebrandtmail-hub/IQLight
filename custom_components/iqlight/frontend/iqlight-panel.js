@@ -1,6 +1,6 @@
-/* IQLight 0.59.1 · native ES module sidebar panel · zero build step */
-import { NAV_CSS, renderAppSwitch } from "./iqlight-navigation.js?v=0.59.1";
-import { DESIGN_CSS, LOGO, masterSwitch } from "./iqlight-design.js?v=0.59.1";
+/* IQLight 0.60.0 · native ES module sidebar panel · zero build step */
+import { NAV_CSS, renderAppSwitch } from "./iqlight-navigation.js?v=0.60.0";
+import { DESIGN_CSS, LOGO, masterSwitch } from "./iqlight-design.js?v=0.60.0";
 import {
   PRESET_COLORS,
   PRESET_ICONS,
@@ -17,9 +17,10 @@ import {
   percentToBrightness,
   profileStatsText,
   renderIconPicker,
-} from "./iqlight-utils.js?v=0.59.1";
-import { bindCombinedTab, renderCombinedTab } from "./iqlight-combined.js?v=0.59.1";
+} from "./iqlight-utils.js?v=0.60.0";
+import { bindCombinedTab, renderCombinedTab } from "./iqlight-combined.js?v=0.60.0";
 import {
+  bindColorFields,
   bindModeRooms,
   bindRoomsTab,
   closeRoomEditor,
@@ -31,9 +32,9 @@ import {
   roomEditorDirty,
   roomCalibrationDirty,
   setDaylightContext,
-} from "./iqlight-rooms.js?v=0.59.1";
-import { bindCardDrag } from "./iqlight-sort.js?v=0.59.1";
-import { bindDaylightTab, renderDaylightTab } from "./iqlight-daylight.js?v=0.59.1";
+} from "./iqlight-rooms.js?v=0.60.0";
+import { bindCardDrag } from "./iqlight-sort.js?v=0.60.0";
+import { bindDaylightTab, renderDaylightTab } from "./iqlight-daylight.js?v=0.60.0";
 import {
   OVERVIEW_CSS,
   bindOverviewTab,
@@ -42,11 +43,11 @@ import {
   litRooms,
   renderOverviewTab,
   tickOverview,
-} from "./iqlight-overview.js?v=0.59.1";
-import { LOG_CSS, bindLogTab, renderLogTab, tickLog } from "./iqlight-log.js?v=0.59.1";
+} from "./iqlight-overview.js?v=0.60.0";
+import { LOG_CSS, bindLogTab, renderLogTab, tickLog } from "./iqlight-log.js?v=0.60.0";
 
-const FRONTEND_VERSION = "0.59.1";
-const PANEL_TAG = "iqlight-panel-0-59-1";
+const FRONTEND_VERSION = "0.60.0";
+const PANEL_TAG = "iqlight-panel-0-60-0";
 
 // Lamps report their new state a moment after the command (Hue up to a few seconds).
 const LIGHTS_SETTLE_MS = 5000;
@@ -462,7 +463,7 @@ ${NAV_CSS}
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
   gap: 12px;
 }
-label.field {
+label.field, .rgb-field {
   display: flex;
   flex-direction: column;
   gap: 5px;
@@ -491,6 +492,12 @@ input[type="color"] {
   background: var(--iq-soft);
   cursor: pointer;
 }
+.color-field { display: flex; gap: 8px; }
+.color-field label { position: relative; flex: 1 1 0; min-width: 0; max-width: 90px; }
+.color-field label span { position: absolute; left: 8px; top: 50%; transform: translateY(-50%); }
+.color-field input[type="color"] { flex: none; width: 44px; height: auto; }
+.color-field input[type="number"] { padding-inline: 20px 4px; text-align: center; appearance: textfield; }
+.color-field input[type="number"]::-webkit-inner-spin-button { display: none; }
 .chips {
   display: flex;
   flex-wrap: wrap;
@@ -2191,6 +2198,7 @@ class IQLightPanel extends HTMLElement {
         okText: "Reihenfolge der Modi gespeichert",
       });
     }
+    bindColorFields(r);
     if (this._tab === "rooms") bindRoomsTab(this);
     if (this._tab === "combined") bindCombinedTab(this);
     if (this._tab === "daylight") bindDaylightTab(this);

@@ -37,6 +37,15 @@ Bereits in IQLight angelegte Geräte und abweichende Zuordnungen bleiben erhalte
 
 IQLight übernimmt keine vorhandenen Home-Assistant-Automatisierungen für das Gerät. Falls eine Automatisierung bereits dieselbe Leuchte für dasselbe Gerät schaltet, deaktiviere sie vor dem Aktivieren der entsprechenden Regel, damit beide Steuerungen einander nicht stören.
 
+## Farbe als Zahlen eingeben (v0.60.0)
+
+**Neben jedem Farbfeld stehen jetzt R, G und B zum Eintippen**, jeweils von 0 bis 255. Die Helligkeit steht wie bisher als Prozentzahl daneben oder darüber. Das gilt beim Grundlicht und bei den Bewegungsmeldern, dort auch für einzelne Leuchten, außerdem in den Zustandsvarianten und bei „Licht einschalten“ beim Modus-Start. In den Listen mit einzelnen Leuchten beim Modus-Start gibt es weiter nur das Farbfeld.
+
+- Farbfeld und Zahlen zeigen immer dieselbe Farbe. Du kannst also grob antippen und dann die Zahlen anpassen.
+- Mit **„Grundlicht testen“** siehst du die Werte sofort an der Leuchte, auch vor dem Speichern.
+- R, G und B legen den Farbton fest, die Helligkeit in Prozent kommt dazu. Für schwaches Licht stellst du deshalb die Prozentzahl herunter, nicht die drei Farbwerte.
+- Hat eine Leuchte einen eigenen Weißkanal (RGBW), rechnet Home Assistant den Weißanteil selbst heraus. An den LEDs kommen dann andere Zahlen an, die Farbe bleibt gleich.
+
 ## Leuchten je Bewegungsmelder einstellen (v0.59.0)
 
 **Jeder Bewegungsmelder kann die Leuchten anders schalten.** Öffne **Räume → Modus-Regeln → Bewegungsmelder** und klappe den Melder auf.

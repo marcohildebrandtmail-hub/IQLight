@@ -1,4 +1,4 @@
-/* IQLight 0.59.1 · rooms tab and per-mode room rules · zero dependencies */
+/* IQLight 0.60.0 · rooms tab and per-mode room rules · zero dependencies */
 import {
   LIGHT_KIND_META,
   bindIconPicker,
@@ -15,14 +15,14 @@ import {
   percentToBrightness,
   renderIconPicker,
   roomKindMeta,
-} from "./iqlight-utils.js?v=0.59.1";
+} from "./iqlight-utils.js?v=0.60.0";
 import {
   bindLampMatch,
   dropLampMatch,
   lampMatchChanged,
   renderLampMatch,
-} from "./iqlight-match.js?v=0.59.1";
-import { bindCardDrag } from "./iqlight-sort.js?v=0.59.1";
+} from "./iqlight-match.js?v=0.60.0";
+import { bindCardDrag } from "./iqlight-sort.js?v=0.60.0";
 import {
   EMPTY_BASE_LIGHT,
   activeBaseLight,
@@ -42,7 +42,7 @@ import {
   renderSensorLamps,
   setLookField,
   usesGlobalBase,
-} from "./iqlight-base.js?v=0.59.1";
+} from "./iqlight-base.js?v=0.60.0";
 import {
   DEVICE_LIGHTS,
   activeDevices,
@@ -53,7 +53,7 @@ import {
   renderDeviceStatus,
   renderDeviceTargets,
   renderRoomDevices,
-} from "./iqlight-device.js?v=0.59.1";
+} from "./iqlight-device.js?v=0.60.0";
 
 export const SWITCH_ACTIONS = [
   ["ignore", "Nichts tun (Schalter gesperrt)"],
@@ -3077,6 +3077,52 @@ export function rgbToHex(rgb) {
   return `#${rgb.map((v) => Number(v).toString(16).padStart(2, "0")).join("")}`;
 }
 
+const CHANNELS = [["R", "Rot"], ["G", "Grün"], ["B", "Blau"]];
+
+/** One colour: to pick, or to type as red, green and blue. `attr` binds the picker as usual. */
+export function renderColorField(label, rgb, attr, hint = "") {
+  const hex = rgbToHex(rgb);
+  return `<div class="rgb-field">${label}
+      <div class="color-field">
+        <input type="color" value="${hex}" ${attr} aria-label="${label}" />
+        ${CHANNELS.map(([short, name], i) => `<label><span aria-hidden="true">${short}</span>
+          <input type="number" min="0" max="255" step="1" value="${hexToRgb(hex)[i]}" data-channel="${i}" aria-label="${name} (0 bis 255)" />
+        </label>`).join("")}
+      </div>${hint}
+    </div>`;
+}
+
+/** Typed values go through the picker next to them, as if the colour had been picked there. */
+export function bindColorFields(root) {
+  root.querySelectorAll(".color-field").forEach((field) => {
+    const picker = field.querySelector('input[type="color"]');
+    const channels = [...field.querySelectorAll("[data-channel]")];
+    const show = () => hexToRgb(picker.value).forEach((value, i) => (channels[i].value = value));
+    let typing = false;
+    const pass = (type) => {
+      typing = true;
+      picker.dispatchEvent(new Event(type));
+      typing = false;
+    };
+    picker.addEventListener("input", () => {
+      if (!typing) show();
+    });
+    channels.forEach((el, i) => {
+      el.addEventListener("input", () => {
+        if (el.value === "") return;
+        const rgb = hexToRgb(picker.value);
+        rgb[i] = Math.max(0, Math.min(255, Math.round(Number(el.value)) || 0));
+        picker.value = rgbToHex(rgb);
+        pass("input");
+      });
+      el.addEventListener("change", () => {
+        pass("change");
+        show(); // what counts, e.g. 255 after typing 300
+      });
+    });
+  });
+}
+
 /** `current` (as stored now) with the rules of one room taken from the edited `draft`. */
 export function mergeRoomRules(current, draft, roomId) {
   const merged = clone(current || draft);
@@ -3140,7 +3186,7 @@ export function renderVariants(room, rs, cat, openSubPanels = null) {
             <select data-mrv="${ref}|light_mode">${options(relay ? VARIANT_LIGHT_MODES.filter(([k]) => ["normal", "disabled"].includes(k) || k === mode) : VARIANT_LIGHT_MODES, mode)}</select>
           </label>
           ${mode === "scene" ? `<label class="field">Szene ${sceneSelect(`data-mrv="${ref}|scene"`, cat, room, v.scene, "Szene wählen…")}</label>` : ""}
-          ${mode === "color" ? `<label class="field">Farbe <input type="color" value="${rgbToHex(v.rgb_color)}" data-mrv="${ref}|rgb_color" /></label>
+          ${mode === "color" ? `${renderColorField("Farbe", v.rgb_color, `data-mrv="${ref}|rgb_color"`)}
             <label class="field">Helligkeit (%) <input type="number" min="1" max="100" value="${v.brightness_pct ?? 10}" data-mrv="${ref}|brightness_pct" /></label>` : ""}
           ${mode === "disabled" ? "" : `<label class="field">Aus nach … Sekunden ohne Bewegung (leer = normal, 0 = sofort)
             <input type="number" min="0" max="43200" step="1" value="${v.off_seconds ?? ""}" data-mrv="${ref}|off_seconds" />
@@ -3244,10 +3290,8 @@ function renderActivateLightFields(scope, v) {
     </label>
     ${
       color === "rgb"
-        ? `<label class="field">Farbe wählen
-            <input type="color" value="${rgbToHex(v.activate_rgb)}" data-rb="${s}|activate_rgb" />
-            <span class="item-meta">Lampen ohne Farbe leuchten im nächstliegenden Weißton.</span>
-          </label>`
+        ? renderColorField("Farbe wählen", v.activate_rgb, `data-rb="${s}|activate_rgb"`, `
+            <span class="item-meta">Lampen ohne Farbe leuchten im nächstliegenden Weißton.</span>`)
         : ""
     }
     ${color === "kelvin" ? `<div class="field kelvin-field" style="grid-column:1 / -1;">${renderKelvinSlider(scope, "activate_kelvin", v.activate_kelvin)}</div>` : ""}`;
@@ -3310,9 +3354,7 @@ function renderMotionLightFields(scope, b) {
     </label>
     ${
       color === "rgb"
-        ? `<label class="field">Farbe wählen
-            <input type="color" value="${rgbToHex(b.motion_rgb)}" data-rb="${s}|motion_rgb" />
-          </label>`
+        ? renderColorField("Farbe wählen", b.motion_rgb, `data-rb="${s}|motion_rgb"`)
         : ""
     }
     ${color === "kelvin" ? `<div class="field kelvin-field" style="grid-column:1 / -1;">${renderKelvinSlider(scope, "motion_kelvin", b.motion_kelvin)}</div>` : ""}
@@ -3599,7 +3641,7 @@ function renderMotionSensorRow(room, rs, eid, cat, openSubPanels, { effOffAction
           <select data-mro="${ref}|look">${options([["", "Wie vorgegeben"], [look, look === "scene" ? "Eigene Szene" : "Farbe und Helligkeit"]], look)}</select>
         </label>` : ""}
         ${look === "scene" ? `<label class="field">Szene ${sceneSelect(`data-mro="${ref}|scene"`, cat, room, ov.scene, "Szene wählen…")}</label>` : ""}
-        ${look === "color" ? `<label class="field">Farbe <input type="color" value="${rgbToHex(ov.rgb_color)}" data-mro="${ref}|rgb_color" /></label>
+        ${look === "color" ? `${renderColorField("Farbe", ov.rgb_color, `data-mro="${ref}|rgb_color"`)}
           <label class="field">Helligkeit (%) <input type="number" min="1" max="100" value="${ov.brightness_pct ?? 100}" data-mro="${ref}|brightness_pct" /></label>` : ""}
         <label class="field">Nachlaufzeit (Min., 0 = bleibt an)
           <input type="number" min="0" max="720" step="0.5" value="${ov.off_minutes ?? ""}" placeholder="Wie vorgegeben" data-mro="${ref}|off_minutes" />

@@ -1,6 +1,6 @@
-/* IQLight 0.59.1 · Protokoll tab: what IQLight switched in the last 7 days */
-import { escapeHtml, formatTimestamp } from "./iqlight-utils.js?v=0.59.1";
-import { entityName } from "./iqlight-overview.js?v=0.59.1";
+/* IQLight 0.60.0 · Protokoll tab: what IQLight switched in the last 7 days */
+import { escapeHtml, formatTimestamp } from "./iqlight-utils.js?v=0.60.0";
+import { entityName } from "./iqlight-overview.js?v=0.60.0";
 
 const PAGE = 100;
 const POLL_MS = 5000;
