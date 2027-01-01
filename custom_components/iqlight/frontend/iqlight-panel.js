@@ -1,6 +1,6 @@
-/* IQLight 0.61.0 · native ES module sidebar panel · zero build step */
-import { NAV_CSS, renderAppSwitch } from "./iqlight-navigation.js?v=0.61.0";
-import { DESIGN_CSS, LOGO, masterSwitch } from "./iqlight-design.js?v=0.61.0";
+/* IQLight 0.61.1 · native ES module sidebar panel · zero build step */
+import { NAV_CSS, renderAppSwitch } from "./iqlight-navigation.js?v=0.61.1";
+import { DESIGN_CSS, LOGO, masterSwitch } from "./iqlight-design.js?v=0.61.1";
 import {
   PRESET_COLORS,
   PRESET_ICONS,
@@ -17,8 +17,8 @@ import {
   percentToBrightness,
   profileStatsText,
   renderIconPicker,
-} from "./iqlight-utils.js?v=0.61.0";
-import { bindCombinedTab, renderCombinedTab } from "./iqlight-combined.js?v=0.61.0";
+} from "./iqlight-utils.js?v=0.61.1";
+import { bindCombinedTab, renderCombinedTab } from "./iqlight-combined.js?v=0.61.1";
 import {
   bindColorFields,
   bindModeRooms,
@@ -32,10 +32,10 @@ import {
   roomEditorDirty,
   roomCalibrationDirty,
   setDaylightContext,
-} from "./iqlight-rooms.js?v=0.61.0";
-import { bindColorWay, setLampContext } from "./iqlight-match.js?v=0.61.0";
-import { bindCardDrag } from "./iqlight-sort.js?v=0.61.0";
-import { bindDaylightTab, renderDaylightTab } from "./iqlight-daylight.js?v=0.61.0";
+} from "./iqlight-rooms.js?v=0.61.1";
+import { bindColorWay, setLampContext } from "./iqlight-match.js?v=0.61.1";
+import { bindCardDrag } from "./iqlight-sort.js?v=0.61.1";
+import { bindDaylightTab, renderDaylightTab } from "./iqlight-daylight.js?v=0.61.1";
 import {
   OVERVIEW_CSS,
   bindOverviewTab,
@@ -44,11 +44,11 @@ import {
   litRooms,
   renderOverviewTab,
   tickOverview,
-} from "./iqlight-overview.js?v=0.61.0";
-import { LOG_CSS, bindLogTab, renderLogTab, tickLog } from "./iqlight-log.js?v=0.61.0";
+} from "./iqlight-overview.js?v=0.61.1";
+import { LOG_CSS, bindLogTab, renderLogTab, tickLog } from "./iqlight-log.js?v=0.61.1";
 
-const FRONTEND_VERSION = "0.61.0";
-const PANEL_TAG = "iqlight-panel-0-61-0";
+const FRONTEND_VERSION = "0.61.1";
+const PANEL_TAG = "iqlight-panel-0-61-1";
 
 // Lamps report their new state a moment after the command (Hue up to a few seconds).
 const LIGHTS_SETTLE_MS = 5000;
@@ -797,6 +797,7 @@ input[type="color"] {
   border-radius: 10px;
 }
 .device-entry .kind-tag { font-size: 11px; }
+.device-entry-extra { display: grid; gap: 6px; padding: 2px 10px 10px; font-size: 13px; }
 .device-remove {
   border: none;
   background: transparent;
