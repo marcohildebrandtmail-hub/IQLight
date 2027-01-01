@@ -362,7 +362,7 @@ class DeviceLightControl:
                 item = self._item_of(lamp, on, data)
                 if (hold := self.holds.get(lamp)) is not None:
                     hold.room = self._complete(lamp, item)
-                    self._remember(lamp, hold.room)
+                    self.remember(lamp, hold.room)
                     kept.append(lamp)
                     continue
                 if on and lamp in self.stale:
@@ -453,9 +453,21 @@ class DeviceLightControl:
                 item = replace(item, color_temp_kelvin=self.engine._white_now())
         return item
 
-    def _remember(self, lamp: str, item: ProfileItem | None) -> None:
+    def remember(self, lamp: str, item: ProfileItem | None) -> None:
         if item is not None and item.state == "on" and item.domain == "light":
             self.looks[lamp] = replace(item, name="", area_id=None, transition=None)
+
+    def test_light_shown(self, targets: Iterable[str]) -> None:
+        """These lamps have just got a test light (light_test.py): a plain "on" afterwards
+        must not bring it back, no matter who sends it."""
+        for lamp in self._lamps_of(targets):
+            _sent_at, item = self._recent.get(lamp, (0.0, None))
+            if item is None or lamp in self.holds or not lamp.startswith("light."):
+                continue
+            values = (item.brightness, *(getattr(item, key) for key in _COLOURS))
+            if item.domain == "scene" or any(value is not None for value in values):
+                self.stale[lamp] = item
+        self.on_changed()
 
     @staticmethod
     def _bundled(items: list[ProfileItem], transition: float = 0.0) -> list[Call]:
@@ -647,7 +659,7 @@ class DeviceLightControl:
                 # It still shows the light of a device, e.g. switched on by hand.
                 shown = replace(self.looks.get(lamp) or shown, entity_id=lamp)
         shown = replace(shown or _off(lamp), name="", area_id=None, transition=None)
-        self._remember(lamp, shown)
+        self.remember(lamp, shown)
         self.stale.pop(lamp, None)
         return Hold(run.key, look, shown, after=run.rule.after)
 
@@ -853,7 +865,7 @@ class DeviceLightControl:
                 del self.stale[lamp]
                 self.on_changed()
         elif _is_on(old) and not _is_on(new):
-            self._remember(lamp, _state_to_item(old))
+            self.remember(lamp, _state_to_item(old))
 
     def _differs(self, item: ProfileItem, state: Any) -> bool:
         """Does the lamp show something else than this light? Unreachable: no."""

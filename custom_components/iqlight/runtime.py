@@ -1051,6 +1051,7 @@ class IQLightRuntime:
         if profile_id not in self.config.profiles:
             raise ValueError(f"Unbekanntes Profil: {profile_id}")
 
+        await self.rooms.tests.async_finish_all()
         self.target_check.release_mode_commands()
         profile = self.config.profiles[profile_id]
         previous_id = self.active_profile_id
@@ -1161,6 +1162,7 @@ class IQLightRuntime:
         if undo is None or not undo.items:
             raise ValueError("Kein vorheriger Zustand zum Wiederherstellen vorhanden")
 
+        await self.rooms.tests.async_finish_all()
         self.target_check.release_mode_commands()
         target_id = (
             NORMAL_PROFILE_ID
