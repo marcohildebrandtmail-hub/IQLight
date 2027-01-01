@@ -217,8 +217,6 @@ class LightProfile:
     items: list[ProfileItem] = field(default_factory=list)
     transition: float = DEFAULT_TRANSITION
     switch_settle_seconds: float = 2.0
-    repeat_count: int = 1
-    repeat_delay_seconds: float = 20.0
     auto_reset_entity: str | None = None
     auto_reset_state: str = "on"
     sort_order: int = 100
@@ -354,8 +352,6 @@ class LightProfile:
             "items": [item.to_dict() for item in self.items],
             "transition": self.transition,
             "switch_settle_seconds": self.switch_settle_seconds,
-            "repeat_count": self.repeat_count,
-            "repeat_delay_seconds": self.repeat_delay_seconds,
             "auto_reset_entity": self.auto_reset_entity,
             "auto_reset_state": self.auto_reset_state,
             "sort_order": self.sort_order,
@@ -425,8 +421,6 @@ class LightProfile:
             items=items,
             transition=max(0.0, min(60.0, float(raw.get("transition", DEFAULT_TRANSITION)))),
             switch_settle_seconds=max(0.0, min(30.0, float(raw.get("switch_settle_seconds", 2.0)))),
-            repeat_count=max(1, min(3, int(raw.get("repeat_count", 1)))),
-            repeat_delay_seconds=max(1.0, min(120.0, float(raw.get("repeat_delay_seconds", 20.0)))),
             auto_reset_entity=auto_reset_entity,
             auto_reset_state=str(raw.get("auto_reset_state", "on")).strip() or "on",
             sort_order=int(raw.get("sort_order", 100)),

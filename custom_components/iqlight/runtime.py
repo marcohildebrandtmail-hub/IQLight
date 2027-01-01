@@ -166,7 +166,6 @@ class IQLightRuntime:
         self._display_lock = asyncio.Lock()
         self.stopped = False
         self._listeners: list[Callable[[], None]] = []
-        self._repeat_task: asyncio.Task[None] | None = None
         self._auto_reset_unsub: CALLBACK_TYPE | None = None
         self.last_result: ExecutionResult | None = None
         # Serialises profile switches so two quick clicks cannot interleave and leave
@@ -331,8 +330,6 @@ class IQLightRuntime:
 
     def _apply_enabled_state(self, room_id: str | None = None) -> None:
         if not self.enabled:
-            if not self.partial_mode:
-                self._cancel_repeat()
             self.rooms.reset_disabled(room_id)
             # What IQLight no longer controls, it does not correct any more either.
             self.target_check.release(
@@ -386,8 +383,8 @@ class IQLightRuntime:
     async def switch_all_lights(self, on: bool) -> ExecutionResult:
         """Licht-Hauptschalter: switch the lights of all rooms, whatever the mode says."""
         async with self._apply_lock:
-            # A repeat pass of the last mode change would switch its lights again.
-            self._cancel_repeat()
+            self.target_check.release_mode_commands()
+            self.delivery.cancel_scope(PROFILE_SCOPE)
             result = await self.rooms.async_switch_all(on)
         self.publish()
         return result
@@ -682,7 +679,6 @@ class IQLightRuntime:
 
     async def stop(self) -> None:
         self.stopped = True
-        self._cancel_repeat()
         self._clear_auto_reset_listener()
         self.buttons.stop()
         self._clear_light_listener()
@@ -886,11 +882,6 @@ class IQLightRuntime:
                 _LOGGER.exception("IQLight konnte den neuen Stand nicht weitergeben")
         async_dispatcher_send(self.hass, SIGNAL_UPDATE)
 
-    def _cancel_repeat(self) -> None:
-        if self._repeat_task is not None and not self._repeat_task.done():
-            self._repeat_task.cancel()
-        self._repeat_task = None
-
     def _clear_auto_reset_listener(self) -> None:
         if self._auto_reset_unsub is not None:
             self._auto_reset_unsub()
@@ -1059,7 +1050,7 @@ class IQLightRuntime:
         if profile_id not in self.config.profiles:
             raise ValueError(f"Unbekanntes Profil: {profile_id}")
 
-        self._cancel_repeat()
+        self.target_check.release_mode_commands()
         profile = self.config.profiles[profile_id]
         previous_id = self.active_profile_id
         # Partial mode (master off, some room switches on): only those rooms change.
@@ -1141,34 +1132,7 @@ class IQLightRuntime:
         self._refresh_room_listener()
         self.publish()
 
-        # Schedule optional repeat passes (e.g. for power-up devices like Pergola/WLED)
-        if profile.repeat_count > 1 and (profile_items or combined_affected):
-            self._repeat_task = self.create_task(
-                self._run_repeats(profile, use_transition)
-            )
-
         return result
-
-    async def _run_repeats(self, profile: LightProfile, transition: float) -> None:
-        try:
-            for _ in range(profile.repeat_count - 1):
-                await asyncio.sleep(profile.repeat_delay_seconds)
-                if self.stopped or self.active_profile_id != profile.id:
-                    return
-                items = self._enabled_room_filter(profile.items)
-                with self.log.action(
-                    "mode", mode=profile.name, text=f"Modus „{profile.name}“ → Wiederholung"
-                ):
-                    if items:
-                        await self.delivery.deliver_items(
-                            PROFILE_SCOPE,
-                            items,
-                            power_switches=self.rooms.power_switches_for(items),
-                            transition=transition,
-                        )
-                    await self.rooms.async_apply_mode_lights(profile, transition)
-        except asyncio.CancelledError:
-            return
 
     async def reset_normal(self, *, restore_previous: bool = False) -> ExecutionResult:
         """Switch back to Normal / Automatik profile."""
@@ -1196,7 +1160,7 @@ class IQLightRuntime:
         if undo is None or not undo.items:
             raise ValueError("Kein vorheriger Zustand zum Wiederherstellen vorhanden")
 
-        self._cancel_repeat()
+        self.target_check.release_mode_commands()
         target_id = (
             NORMAL_PROFILE_ID
             if switch_to_normal

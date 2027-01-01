@@ -133,7 +133,7 @@ test("filterSlotOptions filters by query, kind and area", () => {
 test("behaviorSummary describes the rules in German", () => {
   assert.equal(
     behaviorSummary({ motion_enabled: true, motion_off_minutes: 5, switch_action: "bright", switch_pause_minutes: 10 }),
-    "Bewegung an (aus nach 5 min) · Schalter: Immer erst hell · Pause 10 min · nach „Aus“ 10 min ohne Bewegung"
+    "Bewegung an (aus nach 5 min) · Schalter: Immer erst hell · nach „An“ 10 min ohne Bewegung · nach „Aus“ 10 min ohne Bewegung"
   );
   assert.equal(
     behaviorSummary({ motion_enabled: false, switch_action: "ignore", window_action: "lights_off" }),
@@ -461,7 +461,7 @@ test("renderGlobalDefaultsForm hides switch pause minutes when motion is disable
     { motion_enabled: false, switch_action: "bright", switch_pause_minutes: 10 },
     { lux: [] }
   );
-  assert.doesNotMatch(offHtml, /Bewegungsmelder pausieren/);
+  assert.doesNotMatch(offHtml, /Nach „Licht an“: Pause/);
   assert.doesNotMatch(offHtml, /sun\.sun/);
   assert.doesNotMatch(offHtml, /Sonnenuntergang bis Sonnenaufgang/);
 
@@ -469,7 +469,7 @@ test("renderGlobalDefaultsForm hides switch pause minutes when motion is disable
     { motion_enabled: true, switch_action: "bright", switch_pause_minutes: 10, motion_max_lux: 500 },
     { lux: [] }
   );
-  assert.match(onHtml, /Bewegungsmelder pausieren/);
+  assert.match(onHtml, /Nach „Licht an“: Pause/);
   assert.match(onHtml, /Kein Sensor gewählt, weder hier noch in den Räumen/);
 });
 
@@ -679,6 +679,7 @@ test("Raum bearbeiten only shows equipment in collapsible categories", () => {
   assert.match(closed, /data-inventory-fold="open"/);
   assert.match(closed, /data-subpanel="card:hwr:inventory_lights"[^>]*aria-expanded="false"/);
   assert.doesNotMatch(closed, /data-room-search="lights"/);
+  assert.match(closed, /class="room-editor-slots">[\s\S]*?inventory_windows[\s\S]*?id="room-devices"/);
   for (const part of ["lights", "switches", "power_switches", "devices"]) panel._openSubPanels.add(`card:hwr:inventory_${part}:open`);
   const open = editor();
   assert.match(open, /data-room-search="lights"/);

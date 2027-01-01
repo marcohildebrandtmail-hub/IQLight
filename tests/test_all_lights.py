@@ -5,7 +5,7 @@ from __future__ import annotations
 import unittest
 
 from tests._ha_stub import FakeEntry, load_submodule
-from tests.test_rooms import Harness, _config_with_room, room_models, run
+from tests.test_rooms import Clock, Harness, _config_with_room, room_models, run
 from tests.test_runtime import LIGHT, FakeHass, _mode, runtime_mod
 
 daylight = load_submodule("daylight")
@@ -168,7 +168,7 @@ class SwitchAllTests(unittest.TestCase):
 
 
 class RuntimeSwitchAllTests(unittest.IsolatedAsyncioTestCase):
-    async def test_repeat_of_the_mode_does_not_switch_the_light_on_again(self) -> None:
+    async def test_pending_mode_correction_does_not_switch_the_light_on_again(self) -> None:
         hass = FakeHass()
         hass.states.set(LIGHT, "off")
         rt = runtime_mod.IQLightRuntime(hass, FakeEntry())
@@ -178,13 +178,17 @@ class RuntimeSwitchAllTests(unittest.IsolatedAsyncioTestCase):
         rt.config.profiles["party"] = _mode(
             "party", items=[{"entity_id": LIGHT, "state": "on"}], repeat_count=2
         )
+        clock = Clock()
+        rt.target_check._now = clock.now
+        rt.target_check._call_later = clock.call_later
         await rt.activate_profile("party")
         self.assertEqual(hass.states.get(LIGHT).state, "on")
         pushed = []
         rt.subscribe(lambda: pushed.append(1))
         await rt.switch_all_lights(False)
         self.assertEqual(hass.states.get(LIGHT).state, "off")
-        self.assertIsNone(rt._repeat_task)
+        await clock.advance(30)
+        self.assertEqual(hass.states.get(LIGHT).state, "off")
         self.assertTrue(pushed)
 
 

@@ -261,6 +261,9 @@ class ContactLightTests(unittest.IsolatedAsyncioTestCase):
         await a.clock.advance(10 * 60 + 1)
         await a.change(MOTION, "off")
         await a.clock.advance(5 * 60 + 1)
+        self.assertEqual(a.lit, BOTH)
+        await a.clock.advance(5 * 60)
+        await a.clock.advance(5 * 60 + 1)
         self.assertEqual(a.lit, NONE)
 
     async def test_rule_saved_while_open_stops_the_timer(self) -> None:

@@ -14,6 +14,7 @@ combined_mod = load_submodule("combined_lights")
 models = load_submodule("models")
 load_submodule("engine")
 delivery_mod = load_submodule("delivery")
+activity_log = load_submodule("activity_log")
 
 from homeassistant.core import State as FakeState  # noqa: E402
 
@@ -283,6 +284,24 @@ class SmartDeliveryTests(unittest.TestCase):
             # Now state matches target -> further verify/expiry produces zero extra calls.
             await h.clock.advance(70.0)
             self.assertEqual(h.hass.services.calls, [])
+
+        run(go())
+
+    def test_starting_a_mode_does_not_replay_a_scene_when_one_lamp_comes_online(self) -> None:
+        h = DeliveryHarness()
+        h.hass.states.set("light.online", "on")
+        h.hass.states.set("light.offline", "unavailable")
+        h.hass.states.set("scene.party", "unknown", entity_id=["light.online", "light.offline"])
+        log = activity_log.ActivityLog(now=h.clock.now)
+
+        async def go():
+            with log.action("mode", mode="Party"):
+                await h.delivery.deliver_scene("wohnzimmer", "scene.party")
+            await h.change("light.offline", "off")
+            await h.clock.advance(60)
+            self.assertEqual(h.hass.services.calls, [
+                ("scene", "turn_on", {"entity_id": "scene.party"}),
+            ])
 
         run(go())
 

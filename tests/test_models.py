@@ -155,6 +155,7 @@ class TestModels(unittest.TestCase):
                 ],
             }
         )
+        self.assertNotIn("repeat_count", prof.to_dict())
         self.assertEqual(prof.id, "halloween")
         self.assertEqual(prof.sync_blockers, ["input_boolean.houseparty"])
         self.assertEqual(len(prof.items), 2)

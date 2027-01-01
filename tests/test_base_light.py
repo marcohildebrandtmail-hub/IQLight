@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import unittest
 from datetime import datetime, timedelta
+from types import SimpleNamespace
 
 from tests._ha_stub import load_submodule
 from tests.test_rooms import Clock, FakeHass, models, room_engine, room_models
@@ -638,6 +639,9 @@ class GlobalTests(unittest.IsolatedAsyncioTestCase):
 
     KITCHEN = "light.kueche"
     RELAY = "light.keller"
+    WLED = "wled_device.strip"
+    WLED_LIGHT = "light.garagentor"
+    WLED_SELECT = "select.garagentor_voreinstellung"
 
     def _house(self, base: dict | None = None, *, hour: int = 16) -> Outside:
         o = Outside({"enabled": False}, hour=hour)
@@ -755,6 +759,65 @@ class GlobalTests(unittest.IsolatedAsyncioTestCase):
         self._except(o, {DOOR: {"mode": "scene", "scenes": [DIM]}})
         await o.engine.base.async_tick()
         self.assertEqual(o.lights(), PCT20)
+
+    def _add_wled(self, o: Outside, target: str, *, selector_state: str = "Winter") -> None:
+        o.room.lights.append(target)
+        o.hass.states.set(self.WLED_LIGHT, "off", supported_color_modes=["rgb"])
+        o.hass.states.set(self.WLED_SELECT, selector_state, options=["Winter", "Abend & Nacht"])
+        o.hass._ent_reg = SimpleNamespace(entities={
+            eid: SimpleNamespace(
+                entity_id=eid, device_id="strip", platform="wled", unique_id=uid
+            )
+            for eid, uid in [(self.WLED_LIGHT, "mac"), (self.WLED_SELECT, "mac_preset")]
+        })
+        self._except(o, {target: {"mode": "preset", "preset": "Abend & Nacht"}})
+
+    async def test_wled_preset_follows_global_time_and_condition(self) -> None:
+        for target in (self.WLED, self.WLED_LIGHT):
+            with self.subTest(target=target):
+                o = self._house({"conditions": [{"entity_id": HOME, "state": "on"}]})
+                self._add_wled(o, target)
+                settings = o.mode.rooms[o.room.id]
+                o.mode.rooms[o.room.id] = room_models.ModeRoomSettings.from_dict(
+                    settings.to_dict(), o.mode.room_defaults
+                )
+                self.assertTrue(o.mode.rooms[o.room.id].use_global_base_light)
+                await o.change(HOME, "off")
+                await o.until(16, 59)
+                self.assertFalse(o.hass.services.calls)
+                await o.until(17, 1)
+                self.assertFalse(o.hass.services.calls)
+                await o.change(HOME, "on")
+                await o.engine.base.async_tick()
+                calls = o.hass.services.calls
+                self.assertEqual(
+                    [c for c in calls if c[0] == "select"],
+                    [("select", "select_option", {
+                        "entity_id": self.WLED_SELECT, "option": "Abend & Nacht",
+                    })],
+                )
+                self.assertFalse(any(
+                    domain == "light" and self.WLED_LIGHT in data["entity_id"]
+                    for domain, _service, data in calls
+                ))
+                self.assertEqual(o.lights(), PCT20)
+                # The WLED controller switches on with its preset.
+                o.hass.states.set(self.WLED_LIGHT, "on")
+                await o.until(8)
+                self.assertEqual(o.light(self.WLED_LIGHT), 0)
+                self.assertEqual(o.lights(), (0, 0))
+
+    async def test_offline_wled_preset_is_cancelled_when_global_condition_ends(self) -> None:
+        o = self._house({"conditions": [{"entity_id": HOME, "state": "on"}]}, hour=18)
+        self._add_wled(o, self.WLED, selector_state="unavailable")
+        # A WLED-only room can be entirely dark while its preset command waits.
+        o.room.lights[:] = [self.WLED]
+        await o.engine.base.async_tick()
+        await o.clock.advance(15)
+        await o.change(HOME, "off")
+        await o.engine.base.async_tick()
+        await o.change(self.WLED_SELECT, "Winter")
+        self.assertFalse(any(c[0] == "select" for c in o.hass.services.calls))
 
     async def test_a_hue_room_that_contains_the_lamp(self) -> None:
         """The command for the whole Hue room would switch the lamp on as well."""

@@ -1,6 +1,6 @@
-/* IQLight 0.57.0 · native ES module sidebar panel · zero build step */
-import { NAV_CSS, renderAppSwitch } from "./iqlight-navigation.js?v=0.57.0";
-import { DESIGN_CSS, LOGO, masterSwitch } from "./iqlight-design.js?v=0.57.0";
+/* IQLight 0.58.0 · native ES module sidebar panel · zero build step */
+import { NAV_CSS, renderAppSwitch } from "./iqlight-navigation.js?v=0.58.0";
+import { DESIGN_CSS, LOGO, masterSwitch } from "./iqlight-design.js?v=0.58.0";
 import {
   PRESET_COLORS,
   PRESET_ICONS,
@@ -17,8 +17,8 @@ import {
   percentToBrightness,
   profileStatsText,
   renderIconPicker,
-} from "./iqlight-utils.js?v=0.57.0";
-import { bindCombinedTab, renderCombinedTab } from "./iqlight-combined.js?v=0.57.0";
+} from "./iqlight-utils.js?v=0.58.0";
+import { bindCombinedTab, renderCombinedTab } from "./iqlight-combined.js?v=0.58.0";
 import {
   bindModeRooms,
   bindRoomsTab,
@@ -31,9 +31,9 @@ import {
   roomEditorDirty,
   roomCalibrationDirty,
   setDaylightContext,
-} from "./iqlight-rooms.js?v=0.57.0";
-import { bindCardDrag } from "./iqlight-sort.js?v=0.57.0";
-import { bindDaylightTab, renderDaylightTab } from "./iqlight-daylight.js?v=0.57.0";
+} from "./iqlight-rooms.js?v=0.58.0";
+import { bindCardDrag } from "./iqlight-sort.js?v=0.58.0";
+import { bindDaylightTab, renderDaylightTab } from "./iqlight-daylight.js?v=0.58.0";
 import {
   OVERVIEW_CSS,
   bindOverviewTab,
@@ -42,11 +42,11 @@ import {
   litRooms,
   renderOverviewTab,
   tickOverview,
-} from "./iqlight-overview.js?v=0.57.0";
-import { LOG_CSS, bindLogTab, renderLogTab, tickLog } from "./iqlight-log.js?v=0.57.0";
+} from "./iqlight-overview.js?v=0.58.0";
+import { LOG_CSS, bindLogTab, renderLogTab, tickLog } from "./iqlight-log.js?v=0.58.0";
 
-const FRONTEND_VERSION = "0.57.0";
-const PANEL_TAG = "iqlight-panel-0-57-0";
+const FRONTEND_VERSION = "0.58.0";
+const PANEL_TAG = "iqlight-panel-0-58-0";
 
 // Lamps report their new state a moment after the command (Hue up to a few seconds).
 const LIGHTS_SETTLE_MS = 5000;
@@ -1247,11 +1247,9 @@ class IQLightPanel extends HTMLElement {
     // Editor tab state
     this._editProfile = null;
     this._editProfileDirty = false;
-    this._editAdvancedOpen = false;
     this._addEntityId = "";
     this._openModeRooms = new Set();
     this._openSubPanels = new Set();
-    this._showAllBlockers = false;
 
     // Rooms tab state
     this._editRoom = null;
@@ -1276,7 +1274,7 @@ class IQLightPanel extends HTMLElement {
 
     // Banner / settings state
     this._masterRoomsOpen = false;
-    this._deferredRender = false;
+    this._deferredRender = null;
     // Licht-Hauptschalter: wanted state until the lamps report it (null = nothing pending)
     this._lightsTarget = null;
     this._lightsTimer = null;
@@ -1310,7 +1308,7 @@ class IQLightPanel extends HTMLElement {
     return Boolean(this._narrow);
   }
 
-  // The panel body is re-rendered with innerHTML on every state push. The
+  // Live updates can replace the panel body. The
   // IQAlarm-style navigation bar lives outside it, so taps are never lost to a
   // live re-render and the menu button stays reachable while scrolling.
   _contentRoot() {
@@ -1440,22 +1438,27 @@ class IQLightPanel extends HTMLElement {
     });
   }
 
-  // Live pushes (e.g. motion in a room) must not steal focus while typing.
+  // Live pushes must not interrupt typing or replace the room editor controls.
   _renderUnlessTyping() {
     if (this._cardDrag) return; // a drop renders with the new state anyway
+    if (this._tab === "rooms" && this._editRoom) {
+      // The room is a local draft. Keep its controls mounted while an incoming
+      // state update is followed by a click from a select onto its add button.
+      this._renderNav();
+      return;
+    }
     const active = this.shadowRoot.activeElement;
     if (active && active.id !== "mode-search" && ["INPUT", "SELECT", "TEXTAREA"].includes(active.tagName)) {
       this._renderNav();
-      if (!this._deferredRender) {
-        this._deferredRender = true;
-        active.addEventListener(
-          "blur",
-          () => {
-            this._deferredRender = false;
-            setTimeout(() => this._render(), 0);
-          },
-          { once: true }
-        );
+      if (this._deferredRender !== active) {
+        this._deferredRender = active;
+        active.addEventListener("blur", () => {
+          setTimeout(() => {
+            if (this._deferredRender !== active) return;
+            this._deferredRender = null;
+            this._renderUnlessTyping();
+          }, 0);
+        }, { once: true });
       }
       return;
     }
@@ -1474,7 +1477,6 @@ class IQLightPanel extends HTMLElement {
       sync_blockers: [],
       items: [],
       transition: 1,
-      repeat_count: 1,
       room_defaults: {
         motion_enabled: false,
         motion_off_minutes: 5,
@@ -1835,12 +1837,10 @@ class IQLightPanel extends HTMLElement {
     }
     const p = this._editProfile;
     const cat = {
-      areas: [],
       lights: [],
       scenes: [],
       presets: [],
       switches: [],
-      blockers: [],
       ...(this._catalog || {}),
     };
     const addOptions = [
@@ -1849,16 +1849,7 @@ class IQLightPanel extends HTMLElement {
       ...cat.lights.map((x) => ({ id: x.entity_id, label: `[Licht] ${x.name}` })),
       ...cat.switches.map((x) => ({ id: x.entity_id, label: `[Schalter] ${x.name}` })),
     ];
-    const lockedAreas = new Set(p.locked_areas || []);
-    const profileBlockers = new Set(p.sync_blockers || []);
     const isBuiltinNoItems = p.id === "normal" || p.id === "free_design";
-    const visibleBlockers = this._showAllBlockers
-      ? cat.blockers
-      : cat.blockers.filter(
-          (b) =>
-            profileBlockers.has(b.entity_id) ||
-            /party|block|sperr|licht|besuch/i.test(`${b.entity_id} ${b.name}`)
-        );
 
     return `
       <div class="section">
@@ -1895,11 +1886,9 @@ class IQLightPanel extends HTMLElement {
 
       ${
         isBuiltinNoItems
-          ? `<div class="section"><div class="item-meta">${
-              p.id === "normal"
-                ? "„Natürliches Licht“ schaltet hausweit keine festen Lichter – die Räume oben legen fest, was beim Aktivieren und bei Bewegung passiert."
-                : "„Freies Design“ schaltet bewusst keine Lichter, sondern friert nur den aktuellen Zustand ein."
-            }</div></div>`
+          ? p.id === "normal"
+            ? ""
+            : `<div class="section"><div class="item-meta">„Freies Design“ schaltet bewusst keine Lichter, sondern friert nur den aktuellen Zustand ein.</div></div>`
           : `
       <div class="section">
         <h2>Zusätzliche Lichter für das ganze Haus (${p.items.length})</h2>
@@ -1987,84 +1976,6 @@ class IQLightPanel extends HTMLElement {
       </div>`
       }
 
-      <details id="ed-advanced" class="room-box section" style="margin-top:14px;" ${this._editAdvancedOpen ? "open" : ""}>
-        <summary>
-          <ha-icon icon="mdi:cog-outline" style="--mdc-icon-size:18px;"></ha-icon>
-          <b>Erweiterte Optionen &amp; alte HA-Automationen</b>
-          <span class="item-meta">Übergangszeit, Wiederholungen, Auto-Reset &amp; Kompatibilitäts-Sperren</span>
-        </summary>
-        <div class="room-box-body">
-          <div class="form-grid">
-            <label class="field">Übergangszeit (s)
-              <input type="number" id="ed-trans" min="0" max="60" step="0.5" value="${p.transition ?? 1}" />
-            </label>
-            <label class="field">Wiederholungen (z. B. 2× für langsame Geräte)
-              <input type="number" id="ed-repeat" min="1" max="3" step="1" value="${p.repeat_count ?? 1}" />
-            </label>
-            <label class="field">Auto-Reset Auslöser (optional, z. B. Im Bett)
-              <select id="ed-reset">
-                <option value="">Kein automatischer Reset</option>
-                ${cat.blockers
-                  .map(
-                    (b) =>
-                      `<option value="${escapeHtml(b.entity_id)}" ${p.auto_reset_entity === b.entity_id ? "selected" : ""}>${escapeHtml(b.name)} (${escapeHtml(b.entity_id)})</option>`
-                  )
-                  .join("")}
-              </select>
-            </label>
-            <label class="field">Auto-Reset bei Zustand
-              <input type="text" id="ed-reset-state" placeholder="on" value="${escapeHtml(p.auto_reset_state || "on")}" />
-            </label>
-          </div>
-          ${
-            p.id !== "normal"
-              ? `<label class="check-row" style="margin-top:10px;"><input type="checkbox" id="ed-lock" ${p.lock_automations ? "checked" : ""} /> Externe Automationen sperren (<code>binary_sensor.iqlight_automatik_gesperrt</code>, nur nötig für alte HA-Automationen)</label>`
-              : ""
-          }
-          ${
-            p.id !== "normal" && p.lock_automations
-              ? `<div style="margin-top:10px;">
-                  <div style="font-size:12px;font-weight:600;margin-bottom:6px;">Gesperrte Bereiche (nichts gewählt = ganzes Haus)</div>
-                  <div class="chips">
-                    ${cat.areas
-                      .map(
-                        (a) =>
-                          `<button type="button" class="chip ${lockedAreas.has(a.area_id) ? "selected" : ""}" data-ed-area="${escapeHtml(a.area_id)}">${escapeHtml(a.name)}</button>`
-                      )
-                      .join("")}
-                  </div>
-                 </div>`
-              : ""
-          }
-          ${
-            this._state?.settings?.sync_blockers_enabled // without it they have no effect
-              ? `<div style="margin-top:12px;">
-            <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;margin-bottom:6px;">
-              <div style="font-size:12px;font-weight:600;">Zusätzliche Blocker-Helfer</div>
-              ${
-                cat.blockers.length > visibleBlockers.length || this._showAllBlockers
-                  ? `<button type="button" class="btn btn-sm" id="ed-show-blockers">${this._showAllBlockers ? "Nur relevante zeigen" : `Alle ${cat.blockers.length} zeigen`}</button>`
-                  : ""
-              }
-            </div>
-            <div class="chips">
-              ${
-                visibleBlockers.length
-                  ? visibleBlockers
-                      .map(
-                        (b) =>
-                          `<button type="button" class="chip ${profileBlockers.has(b.entity_id) ? "selected" : ""}" data-ed-blocker="${escapeHtml(b.entity_id)}">${escapeHtml(b.name)}</button>`
-                      )
-                      .join("")
-                  : `<span class="item-meta">Keine passenden Helfer gefunden.</span>`
-              }
-            </div>
-          </div>`
-              : ""
-          }
-        </div>
-      </details>
-
       <div class="section drawer-footer" style="margin-top:14px;">
         <button type="button" class="btn btn-primary" data-edit-save="1"><ha-icon icon="mdi:content-save"></ha-icon> Speichern</button>
         <span class="badge badge-lock" data-dirty-badge="ed" style="${this._editProfileDirty ? "" : "display:none;"}">Ungespeichert</span>
@@ -2074,7 +1985,7 @@ class IQLightPanel extends HTMLElement {
   }
 
   _render() {
-    this._deferredRender = false; // everything is up to date after this
+    this._deferredRender = null; // everything is up to date after this
     const st = this._state;
     if (!st) {
       this._contentRoot().innerHTML = `<div class="wrap"><div class="section" role="status">${this._toast?.isErr ? escapeHtml(this._toast.message) : "IQLight wird geladen…"}</div></div>`;
@@ -2305,9 +2216,6 @@ class IQLightPanel extends HTMLElement {
 
     // Editor tab bindings
     if (this._editProfile && this._tab === "editor") {
-      r.getElementById("ed-advanced")?.addEventListener("toggle", (e) => {
-        this._editAdvancedOpen = e.target.open;
-      });
       r.getElementById("ed-name")?.addEventListener("input", (e) => {
         this._editProfile.name = e.target.value;
         this._markEditDirty();
@@ -2328,45 +2236,6 @@ class IQLightPanel extends HTMLElement {
         })
       );
       bindModeRooms(this, { onDirty: () => this._markEditDirty() });
-      r.getElementById("ed-trans")?.addEventListener("input", (e) => {
-        this._editProfile.transition = Number(e.target.value || 0);
-        this._markEditDirty();
-      });
-      r.getElementById("ed-repeat")?.addEventListener("input", (e) => {
-        this._editProfile.repeat_count = Math.max(1, Math.min(3, Number(e.target.value || 1)));
-        this._markEditDirty();
-      });
-      r.getElementById("ed-reset")?.addEventListener("change", (e) => {
-        this._editProfile.auto_reset_entity = e.target.value || null;
-        this._markEditDirty();
-      });
-      r.getElementById("ed-reset-state")?.addEventListener("input", (e) => {
-        this._editProfile.auto_reset_state = e.target.value.trim() || "on";
-        this._markEditDirty();
-      });
-      r.getElementById("ed-lock")?.addEventListener("change", (e) => {
-        this._editProfile.lock_automations = e.target.checked;
-        this._editProfileDirty = true;
-        this._render();
-      });
-      const toggleIn = (key, value) => {
-        const set = new Set(this._editProfile[key] || []);
-        if (set.has(value)) set.delete(value);
-        else set.add(value);
-        this._editProfile[key] = Array.from(set);
-        this._editProfileDirty = true;
-        this._render();
-      };
-      r.querySelectorAll("[data-ed-area]").forEach((el) =>
-        el.addEventListener("click", () => toggleIn("locked_areas", el.dataset.edArea))
-      );
-      r.querySelectorAll("[data-ed-blocker]").forEach((el) =>
-        el.addEventListener("click", () => toggleIn("sync_blockers", el.dataset.edBlocker))
-      );
-      r.getElementById("ed-show-blockers")?.addEventListener("click", () => {
-        this._showAllBlockers = !this._showAllBlockers;
-        this._render();
-      });
       const backFromEditor = () => {
         if (!this._confirmDiscard("profiles")) return;
         this._tab = "profiles";

@@ -9,7 +9,7 @@ from types import SimpleNamespace
 from typing import Any
 
 from tests._ha_stub import FakeBus, FakeEntry, load_submodule
-from tests.test_rooms import FakeServices, FakeStates
+from tests.test_rooms import Clock, FakeServices, FakeStates
 
 load_submodule("const")
 models = load_submodule("models")
@@ -373,16 +373,25 @@ class RuntimeTests(RuntimeCase):
         await self.rt.reset_normal(restore_previous=True)
         self.assertEqual(self.rt.active_profile_id, "normal")
 
-    async def test_repeat_pass_keeps_the_light_correction(self) -> None:
+    async def test_mode_corrects_only_the_light_that_missed_its_calibrated_target(self) -> None:
+        clock = Clock()
+        self.rt.target_check._now = clock.now
+        self.rt.target_check._call_later = clock.call_later
+        other = "light.flur"
+        self.hass.states.set(other, "off")
         self.cfg.light_calibrations[LIGHT] = combined.LightCalibration(brightness_scale=50)
-        mode = self._add_mode(
-            "party", items=[{"entity_id": LIGHT, "state": "on", "brightness": 200}]
-        )
-        mode.repeat_count, mode.repeat_delay_seconds = 2, 0
+        self._add_mode("party", items=[
+            {"entity_id": LIGHT, "state": "on", "brightness": 200},
+            {"entity_id": other, "state": "on", "brightness": 200},
+        ], repeat_count=3, repeat_delay_seconds=1)
+
         await self.rt.activate_profile("party")
-        await self.rt._repeat_task
-        sent = [d["brightness"] for dom, _s, d in self.hass.services.calls if dom == "light"]
-        self.assertEqual(sent, [100, 100])
+        self.hass.states.set(LIGHT, "on", brightness=200)
+        for _ in range(25):
+            await clock.advance(1)
+        sent = [(d["entity_id"], d["brightness"])
+                for dom, _s, d in self.hass.services.calls if dom == "light"]
+        self.assertCountEqual(sent, [(LIGHT, 100), (other, 200), ([LIGHT], 100)])
 
     async def test_capture_keeps_look_and_lock_of_an_existing_mode(self) -> None:
         self._add_mode("kino", icon="mdi:movie", color="#112233", lock_automations=False)

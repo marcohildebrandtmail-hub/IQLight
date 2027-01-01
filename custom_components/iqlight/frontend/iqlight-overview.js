@@ -1,5 +1,5 @@
-/* IQLight 0.57.0 · live overview tab (rooms with lights on, running timers) */
-import { brightnessToPercent, escapeHtml, formatOffDelay, formatTimestamp } from "./iqlight-utils.js?v=0.57.0";
+/* IQLight 0.58.0 · live overview tab (rooms with lights on, running timers) */
+import { brightnessToPercent, escapeHtml, formatOffDelay, formatTimestamp } from "./iqlight-utils.js?v=0.58.0";
 
 const SOURCE = {
   motion: { label: "Per Bewegungsmelder an", icon: "mdi:motion-sensor" },
@@ -202,7 +202,7 @@ function groupHtml(group, ctx) {
     } else if (group.off_action === "keep") {
       lines.push('<ha-icon icon="mdi:timer-off-outline"></ha-icon> Kein Aus-Timer (Licht bleibt an)');
     }
-  } else if (group.source === "switch") {
+  } else if (group.source === "switch" && group.switch_pause_minutes == null) {
     lines.push('<ha-icon icon="mdi:timer-off-outline"></ha-icon> Kein Aus-Timer, bleibt an bis zum nächsten Schalterdruck');
   } else if (group.source === "contact") {
     lines.push('<ha-icon icon="mdi:timer-off-outline"></ha-icon> Kein Aus-Timer, geht beim Schließen aus');
@@ -214,6 +214,8 @@ function groupHtml(group, ctx) {
   }
   if (group.quiet_minutes != null) {
     lines.push(`<ha-icon icon="mdi:motion-sensor-off"></ha-icon> Nach „Licht aus“ gesperrt, ${group.paused_until ? `frei in ${countdown(group.paused_until, nowSec)} ohne Bewegung` : `bis ${group.quiet_minutes} min niemand gesehen wurde`}`);
+  } else if (group.switch_pause_minutes != null) {
+    lines.push(`<ha-icon icon="mdi:motion-sensor-off"></ha-icon> Nach „Licht an“ pausiert, ${group.paused_until ? `wieder aktiv in ${countdown(group.paused_until, nowSec)} ohne Bewegung` : `bis ${group.switch_pause_minutes} min niemand gesehen wurde`}`);
   } else if (group.paused_until) {
     lines.push(`<ha-icon icon="mdi:motion-sensor-off"></ha-icon> Bewegungsmelder gesperrt noch ${countdown(group.paused_until, nowSec)} · bis ${clock(group.paused_until)}`);
   }

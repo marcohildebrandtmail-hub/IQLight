@@ -171,9 +171,39 @@ test("exception: another light or scene, as far as the lamp can do it", () => {
   assert.match(html, /value="12" data-bl="vorne\|base_own\|light\.wand\|brightness_pct"/);
   assert.match(html, /Wie die anderen Lampen/);
   assert.doesNotMatch(html, /Eigene Szene</); // it has none
+  assert.doesNotMatch(html, /WLED-Preset/);
   const cat = { ...catalog, scenes: [{ entity_id: "scene.nacht", name: "Nacht", members: ["light.wand"] }] };
   const scene = onGlobal(except({ "light.wand": lampOf("scene", { scenes: ["scene.nacht"] }) }), { cat });
   assert.match(scene, /value="scene\.nacht" selected>Nacht</);
+});
+
+test("Grundlicht on Global offers only the selected WLED device's presets", () => {
+  const cat = { ...catalog, wled_devices: [
+    { entity_id: "wled_device.tor", name: "Tor", light_entity_id: "light.tor",
+      preset_entity_id: "select.tor_preset", options: ["Abend & Nacht", "Winter"] },
+    { entity_id: "wled_device.garten", name: "Garten",
+      preset_entity_id: "select.garten_preset", options: ["Gartenparty"] },
+  ] };
+  for (const id of ["wled_device.tor", "light.tor"]) {
+    const room = { ...ROOM, lights: [id] };
+    const rs = except({ [id]: lampOf("off") });
+    const elements = [];
+    const fields = ["mode", "preset"].map((field) => ({
+      value: field === "mode" ? "preset" : "Abend & Nacht",
+      dataset: { bl: `vorne|base_own|${id}|${field}` },
+      addEventListener: (event, fn) => { if (event === "change") elements.push(fn); },
+    }));
+    const root = { querySelectorAll: (selector) => selector === "[data-bl]" ? fields : [] };
+    bindBaseLight(root, { _render() {} }, { settingsFor: () => rs, markDirty() {} });
+    assert.match(onGlobal(rs, { cat, room }), /<option value="preset"\s*>WLED-Preset/);
+    for (const change of elements) change();
+    const html = onGlobal(rs, { cat, room });
+    assert.match(html, /value="preset" selected>WLED-Preset/);
+    assert.match(html, /value="Abend &amp; Nacht" selected>Abend &amp; Nacht/);
+    assert.doesNotMatch(html, /Gartenparty|\|brightness_pct"/);
+    assert.equal(rs.use_global_base_light, true);
+    assert.equal(ownBaseLight(EVENING, rs, room, cat).own[id].preset, "Abend & Nacht");
+  }
 });
 
 test("exception: only where the Grundlicht of the mode counts", () => {

@@ -1010,18 +1010,20 @@ class RoomVariant:
 LIGHT_CHOICE_MODES = ("light", "scene", "rule")
 # „Ausnahme für eine Leuchte“. "off": motion does not switch it on, it has no Grundlicht.
 LAMP_CHOICE_MODES = ("light", "scene", "off")
+BASE_LAMP_CHOICE_MODES = (*LAMP_CHOICE_MODES, "preset")
 BASE_LIGHT_KELVIN = 2200  # the warmest white most lamps can do
 
 
 @dataclass
 class LightChoice:
-    """How a light looks: brightness and colour, or scenes (e.g. one per Hue zone)."""
+    """How a light looks: brightness and colour, scenes or a WLED preset."""
 
     mode: str = "light"
     brightness_pct: int = 100
     kelvin: int | None = None  # white; None = colour unchanged
     rgb: list[int] | None = None  # wins over kelvin
     scenes: list[str] = field(default_factory=list)
+    preset: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -1030,6 +1032,7 @@ class LightChoice:
             "kelvin": self.kelvin,
             "rgb": list(self.rgb) if self.rgb else None,
             "scenes": list(self.scenes),
+            **({"preset": self.preset} if self.mode == "preset" else {}),
         }
 
     @classmethod
@@ -1062,15 +1065,20 @@ class LightChoice:
 def _own_looks(
     raw: Any, default: LightChoice, modes: tuple[str, ...] = ("light",)
 ) -> dict[str, LightChoice]:
-    """Lamps with a light of their own. A scene without a choice yet stays "scene"."""
+    """Lamps with a light of their own, including choices that are still incomplete."""
     out: dict[str, LightChoice] = {}
     for lamp, value in raw.items() if isinstance(raw, dict) else ():
         if not isinstance(lamp, str) or _domain(lamp) not in CONTROL_DOMAINS:
             continue
         look = LightChoice.from_dict(value, default)
-        mode = _choice(value.get("mode") if isinstance(value, dict) else None, modes, "light")
+        value = value if isinstance(value, dict) else {}
+        mode = _choice(value.get("mode"), modes, "light")
+        preset = value.get("preset") if mode == "preset" else None
         out[lamp.strip()] = replace(
-            look, mode=mode, scenes=look.scenes[:1] if mode == "scene" else []
+            look,
+            mode=mode,
+            scenes=look.scenes[:1] if mode == "scene" else [],
+            preset=preset if isinstance(preset, str) and preset.strip() else None,
         )
     return out
 
@@ -1185,7 +1193,7 @@ class BaseLight:
             end=DayPoint.from_dict(raw.get("end"), base.end),
             light=light,
             lights=_entity_list(raw.get("lights"), CONTROL_DOMAINS),
-            own=_own_looks(raw.get("own"), light, LAMP_CHOICE_MODES),
+            own=_own_looks(raw.get("own"), light, BASE_LAMP_CHOICE_MODES),
             motion=LightChoice.from_dict(raw.get("motion"), base.motion, allow_rule=True),
             conditions=_conditions(raw.get("conditions")),
             pause_conditions=_conditions(raw.get("pause_conditions")),
@@ -1661,7 +1669,8 @@ class ModeRoomSettings:
             device_lights=_device_lights(raw.get("device_lights")),
             device_targets=_device_targets(raw.get("device_targets")),
             base_light_overrides=_own_looks(
-                raw.get("base_light_overrides"), LightChoice(brightness_pct=1), LAMP_CHOICE_MODES
+                raw.get("base_light_overrides"), LightChoice(brightness_pct=1),
+                BASE_LAMP_CHOICE_MODES,
             ),
             # A category on "Eigene" uses its live values; a parked copy is stale then.
             parked=_parked(raw.get("parked"), use_global),

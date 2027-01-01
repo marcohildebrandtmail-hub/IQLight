@@ -1,5 +1,5 @@
-/* IQLight 0.57.0 · Grundlicht: weak light instead of "off", per room and mode */
-import { escapeHtml } from "./iqlight-utils.js?v=0.57.0";
+/* IQLight 0.58.0 · Grundlicht: weak light instead of "off", per room and mode */
+import { escapeHtml } from "./iqlight-utils.js?v=0.58.0";
 import {
   CONDITION_STATES,
   automationOptionsHtml,
@@ -25,7 +25,7 @@ import {
   slotOptionsScenes,
   switchedOffHint,
   targetLights,
-} from "./iqlight-rooms.js?v=0.57.0";
+} from "./iqlight-rooms.js?v=0.58.0";
 
 export const EMPTY_BASE_LIGHT = {
   enabled: false,
@@ -60,6 +60,7 @@ const OWN_LOOKS = [
   ["light", "Eigene Helligkeit und Farbe"],
   ["scene", "Eigene Szene"],
 ];
+const BASE_OWN_LOOKS = [...OWN_LOOKS, ["preset", "WLED-Preset"]];
 // Per card: where the exceptions are stored in the room's settings, and what they are called.
 const EXCEPTIONS = {
   motion: {
@@ -71,7 +72,7 @@ const EXCEPTIONS = {
   base: {
     field: "base_light_overrides",
     label: "Grundlicht",
-    modes: [["off", "Kein Grundlicht"], ...OWN_LOOKS],
+    modes: [["off", "Kein Grundlicht"], ...BASE_OWN_LOOKS],
     off: "Wenn die anderen Grundlicht haben, ist diese Leuchte aus.",
   },
 };
@@ -305,7 +306,7 @@ function renderOwnLooks(room, cat, own, lamps, openSubPanels) {
               .map(
                 (id) => `<div class="room-box" style="margin-top:8px;padding:10px 12px;">
                   <label class="check-row" style="margin:0;"><input type="checkbox" data-bl-own="${escapeHtml(room.id)}|${escapeHtml(id)}" ${own[id] ? "checked" : ""} /> <b>${escapeHtml(nameOf(cat, id))}</b></label>
-                  ${own[id] ? `<div style="margin-top:8px;">${renderLampLook(room, cat, id, own[id], { path: `own|${id}`, label: "Grundlicht", modes: OWN_LOOKS, colors: COLORS })}</div>` : ""}
+                  ${own[id] ? `<div style="margin-top:8px;">${renderLampLook(room, cat, id, own[id], { path: `own|${id}`, label: "Grundlicht", modes: BASE_OWN_LOOKS, colors: COLORS })}</div>` : ""}
                 </div>`
               )
               .join("")
@@ -336,6 +337,12 @@ export function baseExceptions(profile, room, rs, cat) {
 
 const dimmableLamps = (room, cat) => targetLights(room || {}).filter((id) => !isRelayTarget(cat || {}, id));
 
+function findWledPresetDevice(cat, id) {
+  return (cat.wled_devices || []).find((device) =>
+    device.preset_entity_id && (device.entity_id === id || device.light_entity_id === id)
+  );
+}
+
 /** Name of a lamp. Two of `lamps` with the same name also say where they come from. */
 function lampName(cat, id, lamps) {
   const name = nameOf(cat, id);
@@ -346,24 +353,35 @@ function lampName(cat, id, lamps) {
   return `${name} (${unique ? origin(id) : id})`;
 }
 
-/** What one lamp does instead: its own light, its own scene, or nothing („Aus“). */
+/** The light, scene or preset for an individual lamp. */
 function renderLampLook(room, cat, id, look, { path, label, modes, colors }) {
   const attr = `data-bl="${escapeHtml(room.id)}|${escapeHtml(path)}`;
   const mode = look.mode || "light";
   const relay = isRelayTarget(cat, id);
+  const wled = findWledPresetDevice(cat, id);
   const scenes = scenesOfLamp(cat, id);
   const scene = look.scenes?.[0] || "";
   if (scene && !scenes.some((s) => s.entity_id === scene)) {
     scenes.push({ entity_id: scene, name: `${nameOf(cat, scene)} (passt nicht mehr)` });
   }
-  const possible = modes.filter(
-    ([key]) => key === mode || (key === "scene" ? !relay && scenes.length : key === "off" || !relay)
-  );
+  const possible = modes.filter(([key]) => {
+    if (key === mode || key === "off") return true;
+    if (key === "preset") return Boolean(wled);
+    if (key === "scene") return !relay && scenes.length;
+    return !relay;
+  });
   const fields = {
     light: () => renderLook(room.id, path, look, lampColors(cat, id, look, colors)),
     scene: () => `<label class="field">Szene
         <select ${attr}|scene">${options([["", "Szene wählen…"], ...scenes.map((s) => [s.entity_id, s.name])], scene)}</select>
       </label>`,
+    preset: () => {
+      const saved = look.preset || "";
+      const presets = [...new Set([...(wled?.options || []), saved])].filter(Boolean);
+      return `<label class="field">Preset
+        <select ${attr}|preset">${options([["", "Preset auswählen"], ...presets.map((preset) => [preset, preset])], saved)}</select>
+      </label>`;
+    },
     off: () => "",
   };
   return `<div class="form-grid compact">
@@ -615,9 +633,11 @@ export function renderBaseLight(room, rs, profile, cat, openSubPanels = null, { 
                   </button>`
                 )
                 .join("")}
-            </div>
-            ${dimmable.length > 1 ? renderOwnLooks(room, cat, base.own, dimmable, openSubPanels) : ""}`
+            </div>`
       }
+      ${base.light.mode !== "scene" && (dimmable.length > 1 || dimmable.some((id) => base.own[id] || findWledPresetDevice(cat, id)))
+        ? renderOwnLooks(room, cat, base.own, dimmable, openSubPanels)
+        : ""}
       ${renderTimes(rid, base, sun)}
       <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:10px;">
         ${testButton(rid, "light", "Grundlicht testen")}
@@ -679,6 +699,7 @@ export function setLookField(target, field, el) {
   } else if (field === "rgb") target.rgb = hexToRgb(el.value);
   else if (field === "kelvin") target.kelvin = Number(el.value);
   else if (field === "scene") target.scenes = el.value ? [el.value] : [];
+  else if (field === "preset") target.preset = el.value || null;
   else if (field === "brightness_pct") {
     target.brightness_pct = Math.max(1, Math.min(100, Math.round(Number(el.value)) || 1));
   } else target[field] = el.value;

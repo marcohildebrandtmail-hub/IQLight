@@ -232,7 +232,7 @@ In der **Übersicht** steht neben „Per Bewegungsmelder an“ ein kleiner Knopf
 
 Schaltest du das Licht am Lichtschalter **aus**, sind die Bewegungsmelder nicht mehr nur eine feste Zeit gesperrt. Sie schalten erst wieder, wenn sie **X Minuten am Stück niemanden gesehen haben**. Jede Bewegung startet die Zeit neu. Wer im Raum bleibt, behält es also dunkel, und wer später wieder hereinkommt, bekommt Licht.
 
-- Nach **„Licht an“** bleibt es bei der festen Pause. Beide Zeiten stellst du getrennt ein: **Räume → Modus-Regeln → Lichtschalter / Taster**, je Raum oder je Schalter, und in den Globalen Vorgaben. `0` schaltet die Sperre ab.
+- Nach **„Licht an“** bleibt das manuell eingeschaltete Licht ebenfalls so lange unter Schalterkontrolle, bis für die eingestellte Zeit keine Bewegung erkannt wurde. Danach übernimmt die normale Bewegungsautomatik. Beide Zeiten stellst du getrennt ein: **Räume → Modus-Regeln → Lichtschalter / Taster**, je Raum oder je Schalter, und in den Globalen Vorgaben. `0` schaltet die Sperre ab.
 - Nach dem Update gilt für „Licht aus“ dieselbe Minutenzahl, die bisher als Pause eingestellt war.
 - Es zählen die Melder, die diese Lampen schalten und im Modus nicht abgeschaltet sind. Verliert ein Melder die Verbindung, läuft die Zeit weiter, damit der Raum nicht für immer gesperrt bleibt.
 - Die Raumkarte zeigt „Nach „Aus“ gesperrt, noch Bewegung“ oder die Uhrzeit, ab der die Melder wieder schalten. **Fortsetzen** hebt die Sperre sofort auf, ebenso ein Moduswechsel oder ein Neustart von Home Assistant.
@@ -368,7 +368,7 @@ Oben im Banner schaltet **Alle Leuchten** auf jedem Reiter das Licht im ganzen H
 - **Licht geht zuverlässig wieder aus:** auch wenn eine Zustandsvariante (z. B. „Im Bett“) beginnt oder endet, während das Licht an ist, wenn die Leuchten eines Raums bearbeitet werden, wenn der aktive Modus gelöscht wird oder wenn „Modus-Licht wiederherstellen“ gewählt ist, der Modus für den Raum aber kein Licht vorgibt.
 - **Modus-Licht bleibt an:** Nach einer Pause der Bewegungsmelder oder nach „Rückgängig“ schaltet die Bewegungsautomatik das vom Modus gesetzte Licht nicht mehr aus.
 - **WLED-Presets** werden auch gesendet, wenn am WLED gerade kein Preset aktiv ist.
-- **Licht-Korrekturen** gelten jetzt überall gleich (Taster mit Farbtemperatur, Wiederholung beim Modus-Start) und werden bei „Rückgängig“ und „Aktuelles Licht übernehmen“ nicht mehr doppelt angewendet.
+- **Licht-Korrekturen** gelten jetzt überall gleich (Taster mit Farbtemperatur, Soll-Ist-Abgleich beim Modusstart) und werden bei „Rückgängig“ und „Aktuelles Licht übernehmen“ nicht mehr doppelt angewendet.
 - **Automatisch zurück auf Normal** reagiert nur noch auf einen echten Wechsel der Entität, nicht auf Attribut-Änderungen oder einen Neustart.
 - **Taster:** Das Loslassen nach langem Druck (Zigbee2MQTT) zählt nicht mehr als zweiter Druck. Ein Fenster ohne Aktion schaltet beim Schließen kein Licht mehr ein.
 - **Panel und Karte** verbinden sich nach einem Neustart von Home Assistant selbst wieder. Die Übersicht zeigt auch Lampen sofort, die per App oder Sprache geschaltet werden.
@@ -501,7 +501,7 @@ Im Tab **Räume** bekommt jeder Raum einen eigenen farbig markierten Kasten mit:
 
 - **Beim Aktivieren des Modus:** global für alle Räume oder je Raum eigen: nichts ändern, Licht aus, Licht an (Helligkeit, Weißton oder Farbe), je Raum zusätzlich Szene aktivieren oder eine feste Lichtstimmung (Helligkeit, RGB-Farbe, Kelvin + W/N/K-Schnelltasten, Effekte, WLED-Presets & Szenen – mit **Live-Test** und 1-Klick-Übernahme des aktuellen Raumlichts)
 - **Bewegungsmeldern:** an/aus, Szene bei Bewegung oder **eigene Helligkeit und Lichtfarbe je Lampe**, Aktion bei **keiner** Bewegung (aus, Szene B, Modus-Licht wiederherstellen oder an lassen) nach X Minuten, **nur bei Dunkelheit** (`sun.sun`), **Zeitfenster** (auch über Mitternacht), nur unter X Lux – und **jeder einzelne Melder** abschaltbar oder mit eigener Szene, Aus-Aktion/-Szene, Nachlaufzeit, Lux-Grenze und Dunkelheitsregel
-- **Lichtschalter:** nichts tun (gesperrt), an/aus, hell (nochmal = aus), aus, Szene (nochmal = aus) oder Modus-Licht wiederherstellen; nach „Licht an“ Bewegungsmelder X Minuten pausieren, nach „Licht aus“ sperren, bis X Minuten niemand gesehen wurde – **jeder Schalter einzeln** sperr- und konfigurierbar (mit eigenem Debounce pro Taste und korrekter Filterung von Release-/Repeat-Events)
+- **Lichtschalter:** nichts tun (gesperrt), an/aus, hell (nochmal = aus), aus, Szene (nochmal = aus) oder Modus-Licht wiederherstellen; nach „Licht an“ und „Licht aus“ die Bewegungsmelder erst nach der jeweils eingestellten Ruhezeit freigeben – **jeder Schalter einzeln** sperr- und konfigurierbar (mit eigenem Debounce pro Taste und korrekter Filterung von Release-/Repeat-Events)
 - **Gerätelicht:** ausgewählte Leuchten hell, solange ein Gerät läuft oder seine Tür offen ist, mit Vorrang vor allem anderen im Raum
 - **Fenster / Türen offen:** keine Auswirkung, Bewegungsmelder ignorieren, Licht aus, **Licht aus & Bewegung sperren** oder Licht an (solange offen oder für eine feste Zeit) – auch **jedes Fenster einzeln** einstellbar
 - Jeder Modus hat **Standardregeln für alle Räume**, einzelne Räume können **eigene Regeln** bekommen; bestehende Modi lassen sich mit **„Duplizieren“** schnell als Vorlage nutzen

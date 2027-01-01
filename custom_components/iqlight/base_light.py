@@ -23,6 +23,7 @@ from .room_models import (
     Room,
     VariantCondition,
 )
+from .wled_devices import target_preset
 
 if TYPE_CHECKING:
     from .models import LightProfile
@@ -170,14 +171,18 @@ class BaseLightControl:
             t for t in room.lights if t.split(".", 1)[0] in CONTROL_DOMAINS and t not in taken
         ]
         if cfg.light.mode != "scene":
-            lamps = [t for t in lamps if cfg.look(t).mode != "off"]
+            lamps = [
+                t for t in lamps
+                if (look := cfg.look(t)).mode != "off"
+                and (look.mode != "preset" or look.preset)
+            ]
         else:
             covered: set[str] = set()
             for scene in cfg.light.scenes:
                 covered |= self.engine._scene_members(scene)
             return [t for t in lamps if self.engine._light_entity(t) in covered] or lamps
         if cfg.dim_only:
-            return [t for t in lamps if self._dimmable(t)]
+            return [t for t in lamps if cfg.look(t).mode == "preset" or self._dimmable(t)]
         return [t for t in lamps if not cfg.lights or t in cfg.lights]
 
     def exceptions(self, lamps: list[str], cfg: BaseLight) -> dict[str, LightChoice]:
@@ -445,7 +450,10 @@ class BaseLightControl:
 
     async def _end(self, room: Room, cfg: BaseLight | None, why: str) -> None:
         lamps = self.lit(room.id)
-        if room.id not in self.runs and room.id in self.handled and cfg is not None:
+        run = self.runs.get(room.id)
+        if run is not None:
+            self._cancel_presets(room, run, run.targets)
+        elif room.id in self.handled and cfg is not None:
             # It should have gone off while Home Assistant was not running.
             states = {t: self._state(t) for t in self.targets(room, cfg)}
             booting = self.engine._now() - self.started_at < BOOT_SECONDS
@@ -484,6 +492,7 @@ class BaseLightControl:
             await self._end(room, cfg, due.why)
         elif due.state == PAUSED:
             if run is not None and not run.paused:
+                self._cancel_presets(room, run, run.targets)
                 self._drop_dark(room, run)
                 run.paused = True
                 self.engine._note(room, "Grundlicht pausiert")
@@ -523,10 +532,14 @@ class BaseLightControl:
 
     async def _update(self, room: Room, run: BaseRun, cfg: BaseLight) -> None:
         """The rules were edited while the base light is on."""
-        self._drop_dark(room, run)
         old, before = run.config, run.targets
+        targets = self.targets(room, cfg)
+        self._cancel_presets(
+            room, run, [t for t in before if t not in targets or old.look(t) != cfg.look(t)]
+        )
+        self._drop_dark(room, run)
         run.config = deepcopy(cfg)
-        run.targets = self.targets(room, cfg)
+        run.targets = targets
         gone = [t for t in before if t not in run.targets]
         dark = self._in(run, gone, ON)
         self.drop(room.id, gone)
@@ -537,6 +550,17 @@ class BaseLightControl:
             await self.async_send(room, "Grundlicht angepasst")
         elif new:
             await self.async_send(room, "Grundlicht an", new)
+
+    def _cancel_presets(self, room: Room, run: BaseRun, lamps: Iterable[str]) -> None:
+        """A waiting preset must still be due when the WLED device comes online."""
+        for group in room.control_groups():
+            selectors = [
+                selector for t in self._in(run, lamps, ON)
+                if t in group.lights and run.config.look(t).mode == "preset"
+                and (selector := target_preset(self.engine.hass, t))
+            ]
+            if selectors:
+                self.engine.delivery.cancel_items(self.engine._scope(group), selectors)
 
     async def async_wake(self, room: Room, sensor: str) -> None:
         """Motion at a "wieder einschalten" sensor: also after someone switched it off."""

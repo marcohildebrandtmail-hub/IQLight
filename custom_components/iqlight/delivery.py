@@ -642,7 +642,7 @@ class SmartDelivery:
         cancel_existing: bool = True,
         accompanying_relays: list[str] | None = None,
     ) -> ExecutionResult:
-        """Fire a scene immediately (0 ms) and re-apply if offline devices appear."""
+        """Fire a scene now. Outside mode activation, recover offline scenes as before."""
         result = ExecutionResult(profile_id=scope)
         if cancel_existing:
             self.cancel_scope(scope, notify=False)
@@ -683,14 +683,17 @@ class SmartDelivery:
         if self._scopes.get(scope) is not sc:
             return result  # a newer command took over while the scene was running
 
-        # Collect candidate entities that belong to this scene/room.
-        lamps = [eid for eid in watch_candidates or [] if eid not in relays]
-        if power_switched_on:
-            lamps += [member for eid in lamps for member in self.members(eid)]
-        candidates = list(dict.fromkeys(
-            lamps + [eid for eid in members if isinstance(eid, str)]
-        ))
-
+        # A mode's scene does not expose per-lamp targets. Replaying it could
+        # overwrite lamps that already followed it or have since been changed.
+        action = current_action()
+        candidates: list[str] = []
+        if action is None or action.source != "mode":
+            lamps = [eid for eid in watch_candidates or [] if eid not in relays]
+            if power_switched_on:
+                lamps += [member for eid in lamps for member in self.members(eid)]
+            candidates = list(dict.fromkeys(
+                lamps + [eid for eid in members if isinstance(eid, str)]
+            ))
         offline = [
             eid
             for eid in candidates

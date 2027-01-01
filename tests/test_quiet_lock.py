@@ -147,21 +147,69 @@ class QuietLockTests(unittest.IsolatedAsyncioTestCase):
         await r.minutes(5)
         self.assertFalse(r.engine.is_paused(r.room.id))
 
-    async def test_light_on_keeps_the_fixed_pause(self) -> None:
-        r = Room()
+    async def test_light_on_waits_for_a_full_quiet_period_before_handing_back(self) -> None:
+        r = Room(pause=30)
         await r.change(M1, "on")
         await r.press()
         await r.press()
         self.assertTrue(r.lit)
-        self.assertEqual(r.status["paused_until"], r.clock.t + 10 * 60)
+        self.assertIsNone(r.status["paused_until"])
         self.assertIsNone(r.status["quiet_minutes"])
+        self.assertEqual(r.status["switch_pause_minutes"], 30)
         self.assertEqual(r.status["groups"][0]["source"], "switch")
-        await r.minutes(10)
+        await r.minutes(45)
+        self.assertTrue(r.lit)
+        self.assertTrue(r.engine.is_paused(r.room.id))
+
+        await r.change(M1, "off")
+        self.assertEqual(r.status["paused_until"], r.clock.t + 30 * 60)
+        await r.minutes(29.5)
+        await r.change(M2, "on")
+        self.assertIsNone(r.status["paused_until"])
+        await r.minutes(1)
+        self.assertTrue(r.engine.is_paused(r.room.id))
+
+        await r.change(M2, "off")
+        self.assertEqual(r.status["paused_until"], r.clock.t + 30 * 60)
+        await r.minutes(29.5)
+        self.assertTrue(r.lit)
+        self.assertTrue(r.engine.is_paused(r.room.id))
+        await r.minutes(0.5)
         self.assertFalse(r.engine.is_paused(r.room.id))
         self.assertEqual(r.status["groups"][0]["source"], "motion")
-        await r.change(M1, "off")
         await r.minutes(2)
         self.assertFalse(r.lit)
+
+    async def test_light_on_only_watches_sensors_assigned_to_those_lamps(self) -> None:
+        r = Room(pause=30, room={
+            "motion_targets": {M1: [LIGHT], M2: [RELAY]},
+            "switch_targets": {BUTTON: [LIGHT]},
+        })
+        await r.press()
+        group = next(group for group in r.status["groups"] if group["lights"] == [LIGHT])
+        self.assertEqual(group["paused_until"], r.clock.t + 30 * 60)
+        await r.change(M2, "on")
+        self.assertTrue(r.on(RELAY))
+        await r.minutes(30)
+        group = next(group for group in r.status["groups"] if group["lights"] == [LIGHT])
+        self.assertIsNone(group["switch_pause_minutes"])
+        self.assertEqual(group["source"], "motion")
+
+    async def test_light_on_ignores_disabled_sensors_and_zero_disables_the_pause(self) -> None:
+        r = Room(pause=30)
+        r.settings(sensor_overrides={M2: {"enabled": False}})
+        await r.press()
+        until = r.status["paused_until"]
+        self.assertEqual(until, r.clock.t + 30 * 60)
+        await r.minutes(5)
+        await r.change(M2, "on")
+        self.assertEqual(r.status["paused_until"], until)
+
+        no_pause = Room(pause=0)
+        await no_pause.press()
+        self.assertTrue(no_pause.lit)
+        self.assertIsNone(no_pause.status["switch_pause_minutes"])
+        self.assertFalse(no_pause.engine.is_paused(no_pause.room.id))
 
     async def test_zero_means_motion_stays_active(self) -> None:
         r = Room(quiet=0)
@@ -340,7 +388,8 @@ class VariantTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(r.lit)
         await r.press()
         self.assertTrue(r.lit)
-        self.assertEqual(r.engine.quiet._locks, [])
+        self.assertIsNone(r.status["quiet_minutes"])
+        self.assertEqual(r.status["switch_pause_minutes"], 10)
 
 
 class StoredRulesTests(unittest.TestCase):

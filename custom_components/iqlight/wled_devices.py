@@ -74,3 +74,17 @@ def device_preset(hass: Any, target: str) -> str | None:
         ),
         None,
     )
+
+
+def target_preset(hass: Any, target: str) -> str | None:
+    """Resolve a device or a directly assigned whole-strip light to its preset selector."""
+    if target.startswith(WLED_DEVICE_PREFIX):
+        return device_preset(hass, target)
+    registry = er.async_get(hass)
+    entry = registry.entities.get(target) if registry and target.startswith("light.") else None
+    if entry is None or entry.platform != "wled" or not entry.device_id:
+        return None
+    device = WLED_DEVICE_PREFIX + entry.device_id
+    if _SEGMENT_ID.search(entry.unique_id) and device_light(hass, device) != target:
+        return None
+    return device_preset(hass, device)

@@ -43,7 +43,13 @@ from .room_models import (
     VariantCondition,
 )
 from .snapshot import _state_to_item
-from .wled_devices import WLED_DEVICE_PREFIX, device_light, device_preset, expand_targets
+from .wled_devices import (
+    WLED_DEVICE_PREFIX,
+    device_light,
+    device_preset,
+    expand_targets,
+    target_preset,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -153,7 +159,6 @@ class OffRule(NamedTuple):
 @dataclass
 class RoomRuntimeState:
     paused_until: float | None = None
-    paused_by_switch: bool = False  # by a press, not by the action „pausieren“
     auto_on: bool = False  # lights were switched on by motion → motion may switch them off
     variant_applied: bool = False  # active apply_immediately variant switched/updated this group
     switch_on: bool = False  # lights were switched on by the wall switch
@@ -554,7 +559,7 @@ class RoomEngine:
     def _paused_until(self, group: Room) -> float | None:
         """When motion may switch this light group again, None if it may now.
 
-        Infinite after „Licht aus“ at a switch, as long as a sensor still sees somebody.
+        Infinite after a wall switch press, as long as a sensor still sees somebody.
         """
         if (lock := self.quiet.lock_for(group)) is not None:
             return lock.until
@@ -581,13 +586,13 @@ class RoomEngine:
         return self._paused_until(group) is not None
 
     def _pause_view(self, group: Room | None) -> dict[str, float | None]:
-        """For the panel: until when (None while somebody is seen) and, after „Licht aus“,
-        how many minutes without motion it takes."""
+        """For the panel: the end time, or the required quiet time while motion is seen."""
         until = None if group is None else self._paused_until(group)
         lock = None if group is None else self.quiet.lock_for(group)
         return {
             "paused_until": None if until == math.inf else until,
-            "quiet_minutes": None if lock is None else lock.minutes,
+            "quiet_minutes": lock.minutes if lock is not None and not lock.after_on else None,
+            "switch_pause_minutes": lock.minutes if lock is not None and lock.after_on else None,
         }
 
     def _cancel_off(self, rs: RoomRuntimeState) -> None:
@@ -1872,8 +1877,8 @@ class RoomEngine:
         variant = self.active_variant(room, mode)
         if variant is not None and variant.light_mode == "disabled":
             return f"Zustandsvariante „{variant.name}“"
-        if self.quiet.lock_for(room) is not None:
-            return "nach „Licht aus“ gesperrt"
+        if (lock := self.quiet.lock_for(room)) is not None:
+            return "nach „Licht an“ pausiert" if lock.after_on else "nach „Licht aus“ gesperrt"
         if self.group_paused(room):
             return "nach Lichtschalter pausiert"
         if self.blocking_windows_open(room, mode):
@@ -2054,7 +2059,7 @@ class RoomEngine:
             or not rs.auto_on
             or rs.bright_off_motion_sensor not in room.motion_sensors
             or self.holding_contacts(room)
-            or (rs.paused_until is not None and rs.paused_until > self._now())
+            or self.group_paused(room)
         ):
             return None
         mode = self._get_mode()
@@ -2652,7 +2657,7 @@ class RoomEngine:
                     )
 
     def _hold_motion_back(self, press: _Press) -> None:
-        """After a press motion waits: until nobody is there any more, or for a while."""
+        """After a press, keep the chosen light until the relevant sensors are quiet."""
         for group in press.groups:
             if group.has_targets and not group.motion_sensors:
                 continue
@@ -2661,7 +2666,7 @@ class RoomEngine:
             if dark and press.rule.action != "restore":
                 self._lock_group(group, press.rule.quiet_minutes)
             elif press.rule.pause_minutes > 0:
-                self._pause_group(group, press.rule.pause_minutes, by_switch=True)
+                self._lock_group(group, press.rule.pause_minutes, after_on=True)
             else:
                 self.quiet.release(group.id, group.lights)
 
@@ -2702,6 +2707,15 @@ class RoomEngine:
             if targets := [t for t in group.lights if t in lamps]:
                 await self._lights(group, on=False, targets=targets)
 
+    def _choice_items(self, target: str, look: LightChoice) -> list[ProfileItem]:
+        if look.mode == "preset":
+            if look.preset and (selector := target_preset(self.hass, target)):
+                return [ProfileItem(entity_id=selector, state="option", option=look.preset)]
+            return []
+        return self._uniform_items(
+            [target], look.brightness_pct, kelvin=look.kelvin, rgb=look.rgb
+        )
+
     async def apply_choice(
         self,
         room: Room,
@@ -2737,7 +2751,7 @@ class RoomEngine:
                     left[:] = [t for t in left if t not in group.lights]
 
         whole_room = {t for t in room.lights if t.split(".", 1)[0] in CONTROL_DOMAINS} <= {*lamps}
-        left = [t for t in lamps if not self._stands_out(own, t)]
+        left = [t for t in lamps if t not in own or own[t].mode in ("light", "preset")]
         names: list[str] = []
         total = ExecutionResult(profile_id=f"room:{room.id}")
 
@@ -2767,8 +2781,13 @@ class RoomEngine:
         _drop_taken()
         if left and not (names and all(self._is_relay(t) and self._is_on(t) for t in left)):
             looks = {t: own.get(t, choice) for t in left if not self._is_relay(t)}
-            levels = sorted({look.brightness_pct for look in looks.values()})
-            names.append(" / ".join(f"{pct} %" for pct in levels) or "an")
+            levels = sorted({
+                look.brightness_pct for look in looks.values() if look.mode != "preset"
+            })
+            presets = dict.fromkeys(look.preset for look in looks.values() if look.mode == "preset")
+            names.extend(f"Preset {preset}" for preset in presets if preset)
+            if levels or not presets:
+                names.append(" / ".join(f"{pct} %" for pct in levels) or "an")
             for group, targets in groups:
                 _drop_taken()
                 if not (mine := [t for t in targets if t in left]):
@@ -2776,11 +2795,10 @@ class RoomEngine:
                 items = [
                     item
                     for t in mine
-                    for look in [own.get(t, choice)]
-                    for item in self._uniform_items(
-                        [t], look.brightness_pct, kelvin=look.kelvin, rgb=look.rgb
-                    )
+                    for item in self._choice_items(t, own.get(t, choice))
                 ]
+                if not items:
+                    continue
                 _add(
                     await self.delivery.deliver_items(
                         self._scope(group),
@@ -3699,21 +3717,20 @@ class RoomEngine:
         rs.paused_until = None
         self.quiet.release(group.id, group.lights)
 
-    def _lock_group(self, group: Room, minutes: float) -> None:
-        """„Licht aus“ at a switch: motion waits until nobody was seen for `minutes`."""
+    def _lock_group(self, group: Room, minutes: float, *, after_on: bool = False) -> None:
+        """A wall switch keeps control until nobody was seen for `minutes`."""
         rs = self._control(group)
         if minutes > 0:
             self._end_pause(group)
             self._cancel_bright_off(rs)
-            self.quiet.start(group, minutes)
-        elif rs.paused_by_switch or self.quiet.lock_for(group) is not None:
+            self.quiet.start(group, minutes, after_on=after_on)
+        elif self.quiet.lock_for(group) is not None:
             self._end_pause(group)
         self._on_change()
 
-    def _pause_group(self, room: Room, minutes: float, *, by_switch: bool = False) -> None:
+    def _pause_group(self, room: Room, minutes: float) -> None:
         rs = self._control(room)
         self._end_pause(room)
-        rs.paused_by_switch = by_switch
         self._cancel_bright_off(rs)
         rs.paused_until = self._now() + minutes * 60.0
 

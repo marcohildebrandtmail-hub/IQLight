@@ -104,7 +104,7 @@ async def test_two_saves_at_once_keep_both_changes(hass: HomeAssistant, party, m
 async def test_damaged_entries_are_left_out_with_a_notice(
     hass: HomeAssistant, hass_storage: dict[str, Any], add_iqlight
 ) -> None:
-    broken = {"name": "Party", "repeat_count": "oft"}
+    broken = {"name": "Party", "transition": "lang"}
     entry = await add_iqlight(
         {"rooms": {"bad": {"name": "Bad"}, "x": {}}, "profiles": {"party": broken}}
     )

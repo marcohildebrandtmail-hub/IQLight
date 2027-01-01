@@ -1,4 +1,4 @@
-/* IQLight 0.57.0 · rooms tab and per-mode room rules · zero dependencies */
+/* IQLight 0.58.0 · rooms tab and per-mode room rules · zero dependencies */
 import {
   LIGHT_KIND_META,
   bindIconPicker,
@@ -15,14 +15,14 @@ import {
   percentToBrightness,
   renderIconPicker,
   roomKindMeta,
-} from "./iqlight-utils.js?v=0.57.0";
+} from "./iqlight-utils.js?v=0.58.0";
 import {
   bindLampMatch,
   dropLampMatch,
   lampMatchChanged,
   renderLampMatch,
-} from "./iqlight-match.js?v=0.57.0";
-import { bindCardDrag } from "./iqlight-sort.js?v=0.57.0";
+} from "./iqlight-match.js?v=0.58.0";
+import { bindCardDrag } from "./iqlight-sort.js?v=0.58.0";
 import {
   EMPTY_BASE_LIGHT,
   activeBaseLight,
@@ -39,7 +39,7 @@ import {
   motionExceptions,
   renderMotionLamps,
   usesGlobalBase,
-} from "./iqlight-base.js?v=0.57.0";
+} from "./iqlight-base.js?v=0.58.0";
 import {
   DEVICE_LIGHTS,
   activeDevices,
@@ -50,7 +50,7 @@ import {
   renderDeviceStatus,
   renderDeviceTargets,
   renderRoomDevices,
-} from "./iqlight-device.js?v=0.57.0";
+} from "./iqlight-device.js?v=0.58.0";
 
 export const SWITCH_ACTIONS = [
   ["ignore", "Nichts tun (Schalter gesperrt)"],
@@ -90,7 +90,7 @@ function switchPauseParts(b) {
   if (!b.motion_enabled || b.switch_action === "ignore") return [];
   const parts = [];
   if (b.switch_action !== "off" && b.switch_pause_minutes > 0) {
-    parts.push(`Pause ${b.switch_pause_minutes} min`);
+    parts.push(`nach „An“ ${b.switch_pause_minutes} min ohne Bewegung`);
   }
   if (OFF_ACTIONS.includes(b.switch_action) && b.switch_quiet_minutes > 0) {
     parts.push(`nach „Aus“ ${b.switch_quiet_minutes} min ohne Bewegung`);
@@ -100,12 +100,11 @@ function switchPauseParts(b) {
 
 const QUIET_HINT = `<span class="item-meta">Jede Bewegung startet die Zeit neu. 0 = keine Sperre.</span>`;
 
-/** How long motion waits after a press: a fixed time after "on", after "off" until nobody
- *  was seen. `attrs(field)`: attributes of the input incl. its value. */
+/** Quiet times after a press. `attrs(field)`: attributes of the input incl. its value. */
 function renderSwitchPauseFields(action, attrs, { on = action !== "off", off = OFF_ACTIONS.includes(action) } = {}) {
   const input = (field) => `<input type="number" min="0" max="720" step="1" ${attrs(field)} />`;
   return `${
-    on ? `<label class="field">Nach „Licht an“: Bewegungsmelder pausieren (Minuten)${input("pause_minutes")}</label>` : ""
+    on ? `<label class="field">Nach „Licht an“: Pause (Minuten ohne Bewegung)${input("pause_minutes")}${off ? "" : QUIET_HINT}</label>` : ""
   }${
     off
       ? `<label class="field">Nach „Licht aus“: gesperrt, bis so viele Minuten niemand gesehen wurde${input("quiet_minutes")}${QUIET_HINT}</label>`
@@ -650,11 +649,12 @@ export const ROOM_STATUS = {
   manual: { label: "Modus-Licht", cls: "badge-info", icon: "mdi:palette-outline" },
 };
 
-/** "Pausiert bis 18:42"; after "Licht aus" the end is open while somebody is seen. */
+/** Show the end of the pause once the sensors are clear. */
 export function pausedLabel(s) {
   const until = s.paused_until
     ? ` bis ${new Date(s.paused_until * 1000).toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" })}`
     : "";
+  if (s.switch_pause_minutes != null) return `Nach „An“ pausiert${until || ", noch Bewegung"}`;
   if (s.quiet_minutes == null) return `Pausiert${until}`;
   return `Nach „Aus“ gesperrt${until || ", noch Bewegung"}`;
 }
@@ -2184,12 +2184,6 @@ function renderRoomEditor(panel) {
           </select>
         </label>`}
       </div><label class="check-row"><input type="checkbox" id="room-automation-room" ${room.automation_room ? "checked" : ""} /> Automatisierungsraum (ohne Geräte)</label>`)}
-      ${room.automation_room ? "" : renderFoldCard({
-        scope: room.id || "neu", part: "inventory_devices", openSubPanels: panel._openSubPanels,
-        icon: "mdi:stove", label: "Geräte mit Sensoren",
-        badges: `<span class="badge badge-info">${room.light_devices?.length || 0}</span>`,
-        attrs: 'id="room-devices"',
-      }, renderRoomDevices(room, cat, panel))}
       ${room.automation_room ? "" : `<div class="room-editor-slots">
         ${ROOM_SLOTS.map((slot) => {
           const selected = room[slot.key] || [];
@@ -2278,6 +2272,12 @@ function renderRoomEditor(panel) {
             }
           </div>`);
         }).join("")}
+        ${renderFoldCard({
+          scope: room.id || "neu", part: "inventory_devices", openSubPanels: panel._openSubPanels,
+          icon: "mdi:stove", label: "Geräte mit Sensoren",
+          badges: `<span class="badge badge-info">${room.light_devices?.length || 0}</span>`,
+          attrs: 'id="room-devices"',
+        }, renderRoomDevices(room, cat, panel))}
       </div>`}
     </div>`;
 }

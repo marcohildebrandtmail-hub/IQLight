@@ -484,6 +484,20 @@ class SceneTests(unittest.IsolatedAsyncioTestCase):
         await self.home.wait(3)
         self.assertEqual(self.home.repeats, [("scene", "turn_on", {"entity_id": SCENE})])
 
+    async def test_mode_scene_repairs_one_lamp_without_recalling_the_scene(self) -> None:
+        home = self.home
+        with home.log.action("mode", mode="Abend"):
+            await activity_log.async_switch(home, "scene", "turn_on", {"entity_id": SCENE})
+        for eid in (SPOT, CORNER):
+            home.report(eid, brightness=80, color_temp_kelvin=2500)
+        await home.wait(60)
+        await home.someone("light", "turn_on", entity_id=CORNER, brightness=20)
+        home.report(SPOT, **DAY)
+        await home.wait(3)
+        self.assertEqual(home.repeats, [
+            ("light", "turn_on", {"entity_id": SPOT, "brightness": 80, "color_temp_kelvin": 2500}),
+        ])
+
     async def test_other_values_stay(self) -> None:
         await self._scene()
         self.home.report(SPOT, brightness=200, color_temp_kelvin=2500)

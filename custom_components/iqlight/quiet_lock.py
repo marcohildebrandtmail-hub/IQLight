@@ -1,11 +1,7 @@
-"""„Licht aus“ at a wall switch: motion stays off until nobody was seen for a while.
+"""After a wall switch, hold the chosen light until motion has been quiet.
 
-A fixed pause would switch the light on again while somebody still is in the room. This
-lock ends only after the motion sensors of the lamps saw nobody for some minutes in a row;
-every motion starts the time again.
-
-A lock belongs to lamps, not to a light group: a Zustandsvariante can split the room
-differently while the lock runs, and the lamps somebody switched off must stay off.
+A lock belongs to lamps, so it survives a change in how a room groups its lights.
+The same sensors that would switch those lamps keep the lock active.
 """
 
 from __future__ import annotations
@@ -26,6 +22,7 @@ class QuietLock:
     group: Room  # whose motion sensors are watched
     lights: set[str]  # the lamps it (still) holds
     minutes: float
+    after_on: bool = False
     until: float = math.inf  # inf while there is motion
     cancel: Callable[[], None] | None = None
 
@@ -37,10 +34,10 @@ class QuietLocks:
         self.engine = engine
         self._locks: list[QuietLock] = []
 
-    def start(self, group: Room, minutes: float) -> None:
-        """Somebody switched this light group off: that counts as seeing them, too."""
+    def start(self, group: Room, minutes: float, *, after_on: bool = False) -> None:
+        """Count from the switch press or from when the motion sensors clear."""
         self.release(group.id, group.lights)
-        lock = QuietLock(group, set(group.lights), minutes)
+        lock = QuietLock(group, set(group.lights), minutes, after_on=after_on)
         self._locks.append(lock)
         self._follow(lock)
 
@@ -88,7 +85,7 @@ class QuietLocks:
         self.engine._note(
             lock.group, f"{lock.minutes:g} min keine Bewegung → Bewegungsmelder wieder aktiv"
         )
-        if room is not None and unlocked:
+        if room is not None and unlocked and not lock.after_on:
             await self.engine.base.async_after_quiet(room, unlocked)
 
     @staticmethod

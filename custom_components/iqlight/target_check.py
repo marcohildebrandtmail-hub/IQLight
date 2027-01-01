@@ -291,6 +291,10 @@ class Command:
     def is_scene(self) -> bool:
         return self.domain == "scene"
 
+    @property
+    def from_mode(self) -> bool:
+        return self.origin is not None and self.origin.source == "mode"
+
 
 class TargetCheck:
     """Compares what IQLight wanted with what the lamps show, and repeats what got lost."""
@@ -402,6 +406,12 @@ class TargetCheck:
         for eid in list(self._commands) if entities is None else self.lamps(entities):
             self._release(eid)
 
+    def release_mode_commands(self) -> None:
+        """A mode switch or manual whole-house command ends checks for the old mode."""
+        for eid, command in list(self._commands.items()):
+            if command.from_mode:
+                self._release(eid)
+
     # ------------------------------------------------------------------- lookup
     def lamps(self, entities: Iterable[str]) -> list[str]:
         return single_lamps(self.hass, entities)
@@ -507,7 +517,7 @@ class TargetCheck:
         everyone = len(again) > 1 and len(again) == len(command.targets)
         if (everyone and all(target.settled for target, _look, _diff in again.values())) or (
             # Somebody has changed a lamp since: the scene would overwrite it.
-            command.is_scene and not command.complete
+            command.is_scene and not command.from_mode and not command.complete
         ):
             for eid in again:
                 self._release(eid)
@@ -596,15 +606,37 @@ class TargetCheck:
                 record_failure(eid, "reagiert nicht")
             if not again:
                 return
+            if command.is_scene and command.from_mode:
+                # Restore only the part of the learned scene that the lamp lost.
+                # Recalling the scene would also change its other members.
+                for eid, (target, _look, diff) in again.items():
+                    if self._commands.get(eid) is command and target.want is not None:
+                        await self._restore_scene_lamp(eid, target.want, diff)
+                return
             data = dict(command.data)
             if not command.is_scene:
                 data["entity_id"] = list(again)
-            try:
-                await async_switch(
-                    self.hass, command.domain, command.service, data, context=self._own_context()
-                )
-            except Exception as err:  # noqa: BLE001
-                _LOGGER.warning("IQLight Abgleich fehlgeschlagen: %s", err)
+            await self._retry(command.domain, command.service, data)
+
+    async def _restore_scene_lamp(self, eid: str, want: Look, diff: set[str]) -> None:
+        data: dict[str, Any] = {"entity_id": eid}
+        if "brightness" in diff and want.brightness is not None:
+            data["brightness"] = want.brightness
+        if "color" in diff:
+            if want.kelvin is not None:
+                data["color_temp_kelvin"] = want.kelvin
+            elif want.xy is not None:
+                data["xy_color"] = list(want.xy)
+            elif want.rgb is not None:
+                data["rgb_color"] = list(want.rgb)
+        if len(data) > 1:
+            await self._retry("light", "turn_on", data)
+
+    async def _retry(self, domain: str, service: str, data: dict[str, Any]) -> None:
+        try:
+            await async_switch(self.hass, domain, service, data, context=self._own_context())
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.warning("IQLight Abgleich fehlgeschlagen: %s", err)
 
 
 def _as_list(value: Any) -> list[str]:
