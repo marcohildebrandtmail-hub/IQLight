@@ -1,11 +1,14 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  bindColorWay,
   matchLamps,
+  renderColorWay,
   renderLampLevel,
   renderLampMatch,
   saveLampMatch,
   savedCalibration,
+  setLampContext,
   testNote,
   withLevelMode,
 } from "../../custom_components/iqlight/frontend/iqlight-match.js";
@@ -128,7 +131,7 @@ test("Raum speichern nimmt nur verschobene Lampen mit und hält bei einem Fehler
   const sent = [];
   assert.equal(await saveLampMatch(p, room, async (msg) => sent.push(msg)), true);
   assert.deepEqual(sent, [
-    { type: "iqlight/calibration/save", entity_id: "light.nische", kelvin_offset: 0, brightness_scale: 100, ...points(1, 90) },
+    { type: "iqlight/calibration/save", entity_id: "light.nische", kelvin_offset: 0, brightness_scale: 100, ...points(1, 90), rgb_only: false },
   ]);
   assert.deepEqual(p._calDrafts, {});
   const broken = panel({ _calDrafts: drafts() });
@@ -140,4 +143,59 @@ test("Hinweis sagt, welche Lampen noch auf Strom warten", () => {
   assert.equal(testNote({ waiting: ["Spiegel"], errors: [] }), "Testlicht ist an. Spiegel: kommt nach, sobald Strom da ist.");
   assert.equal(testNote({ waiting: [], errors: ["x"] }), "Testlicht ist an. Eine Lampe antwortet noch nicht.");
   assert.equal(testNote({}), "Testlicht ist an.");
+});
+
+const STRIP = "light.led_streifen";
+const gardenCat = {
+  lights: [
+    { entity_id: STRIP, name: "LED-Streifen", supported_color_modes: ["rgbw"] },
+    { entity_id: "light.spot", name: "Spot", supported_color_modes: ["color_temp", "xy"] },
+  ],
+};
+const activeWays = (html) =>
+  [...html.matchAll(/class="seg-btn active" aria-pressed="true" data-color-way="([^"]+)"/g)].map((m) => m[1]);
+
+test("RGB oder RGBW: nur für Leuchten mit Weißkanal, in Listen mit Namen", () => {
+  setLampContext({});
+  assert.equal(renderColorWay(gardenCat, ["light.spot"]), "");
+  const single = renderColorWay(gardenCat, [STRIP]);
+  assert.match(single, /<span>Farbe weitergeben als<\/span>/);
+  assert.deepEqual(activeWays(single), [`${STRIP}|RGBW`]);
+  setLampContext({ light_calibrations: { [STRIP]: { rgb_only: true } } });
+  const several = renderColorWay(gardenCat, ["light.spot", STRIP]);
+  assert.match(several, /Farbe an „LED-Streifen“ weitergeben als/);
+  assert.deepEqual(activeWays(several), [`${STRIP}|RGB`]);
+  assert.match(renderLampMatch(panel(), { id: "garten", lights: [STRIP] }, gardenCat), /data-color-way=/);
+  setLampContext(null);
+});
+
+test("RGB oder RGBW wird gleich gespeichert, die Helligkeit der Leuchte bleibt", async () => {
+  const draft = calibrationOf({ brightness_scale: 50 });
+  const sent = [];
+  const p = panel({
+    _catalog: gardenCat,
+    _state: { light_calibrations: { [STRIP]: { brightness_scale: 80 } } },
+    _calDrafts: { [STRIP]: draft },
+    _hass: {
+      callWS: async ({ type, entity_id: eid, ...cal }) => {
+        sent.push([type, eid, cal]);
+        return { state: { light_calibrations: { [eid]: cal } } };
+      },
+    },
+    _showToast() {},
+  });
+  const click = async (way) => {
+    const button = Object.assign(new EventTarget(), { dataset: { colorWay: `${STRIP}|${way}` } });
+    bindColorWay(p, { querySelectorAll: () => [button] });
+    button.dispatchEvent(new Event("click"));
+    await new Promise((done) => setTimeout(done));
+  };
+  await click("RGBW");
+  assert.deepEqual(sent, []);
+  await click("RGB");
+  assert.deepEqual(sent, [
+    ["iqlight/calibration/save", STRIP, calibrationOf({ brightness_scale: 80, rgb_only: true })],
+  ]);
+  // A slider that is still open keeps its value and does not undo the choice later.
+  assert.deepEqual(draft, calibrationOf({ brightness_scale: 50, rgb_only: true }));
 });

@@ -1,7 +1,7 @@
-/* IQLight 0.60.0 · brightness and white per lamp in the room editor · zero dependencies */
-import { HIGH_POINT, LOW_POINT, calibrationOf, escapeHtml, lampPercent } from "./iqlight-utils.js?v=0.60.0";
-import { formatCalibrationBadge } from "./iqlight-combined.js?v=0.60.0";
-import { findEntry, isRelayTarget, kindTagHtml, nameOf } from "./iqlight-rooms.js?v=0.60.0";
+/* IQLight 0.61.0 · brightness and white per lamp in the room editor · zero dependencies */
+import { HIGH_POINT, LOW_POINT, calibrationOf, escapeHtml, lampPercent } from "./iqlight-utils.js?v=0.61.0";
+import { formatCalibrationBadge } from "./iqlight-combined.js?v=0.61.0";
+import { findEntry, isRelayTarget, kindTagHtml, nameOf } from "./iqlight-rooms.js?v=0.61.0";
 
 const TEST_KELVINS = [2700, 3500, 4000, 5000, 6500];
 const TEST_LEVELS = [LOW_POINT, 40, 80, HIGH_POINT];
@@ -30,7 +30,7 @@ const same = (a, b) =>
   a.brightness_mode === b.brightness_mode &&
   a.kelvin_offset === b.kelvin_offset &&
   LEVEL_SLIDERS[a.brightness_mode].every(({ field }) => a[field] === b[field]);
-const neutral = (cal) => calibrationOf({ brightness_mode: cal.brightness_mode });
+const neutral = ({ brightness_mode, rgb_only }) => calibrationOf({ brightness_mode, rgb_only });
 
 /** The other way of setting the brightness, starting with the light the lamp has now. */
 export function withLevelMode(cal, mode) {
@@ -53,7 +53,8 @@ export function matchLamps(room, cat) {
     if (!String(eid || "").startsWith("light.") || isRelayTarget(cat, eid)) return [];
     const modes = findEntry(cat, eid)?.supported_color_modes || [];
     const white = !modes.length || modes.some((m) => !["onoff", "brightness", "white"].includes(m));
-    return [{ target, eid, white, name: nameOf(cat, target) }];
+    const rgbw = modes.includes("rgbw") && !modes.includes("rgb");
+    return [{ target, eid, white, rgbw, name: nameOf(cat, target) }];
   });
 }
 
@@ -72,6 +73,49 @@ function sentText(panel, lamp) {
   const draft = draftOf(panel, lamp.eid);
   const white = lamp.white ? ` · ${kelvin + draft.kelvin_offset} K` : "";
   return `Bei ${brightness} % bekommt diese Lampe ${lampPercent(draft, brightness)} %${white}`;
+}
+
+// The state with the stored corrections, set by the panel before rendering.
+let STATE = null;
+export function setLampContext(state) {
+  STATE = state;
+}
+
+/** How a colour reaches the lamps in `targets` that have a white channel, "" without such lamps. */
+export function renderColorWay(cat, targets) {
+  const lamps = matchLamps({ lights: targets }, cat).filter((lamp) => lamp.rgbw);
+  if (!lamps.length) return "";
+  const row = ({ eid, name }) => {
+    const { rgb_only: rgbOnly } = savedCalibration(STATE, eid);
+    const button = (way, active) =>
+      `<button type="button" class="seg-btn ${active ? "active" : ""}" aria-pressed="${active}" data-color-way="${escapeHtml(eid)}|${way}">${way}</button>`;
+    const lamp = targets.length > 1 ? `an „${escapeHtml(name)}“ ` : "";
+    return `<div class="color-way"><span>Farbe ${lamp}weitergeben als</span>
+        <div class="seg-toggle" role="group" aria-label="Farbe an „${escapeHtml(name)}“ weitergeben als">${button("RGB", rgbOnly)}${button("RGBW", !rgbOnly)}</div>
+      </div>`;
+  };
+  return `${lamps.map(row).join("")}
+      <div class="item-meta"><b>RGB:</b> genau diese Werte, der Weißkanal bleibt aus. <b>RGBW:</b> Home Assistant nutzt den Weißkanal mit. Gilt sofort und überall für die Leuchte, auch bei Weißtönen.</div>`;
+}
+
+/** The choice belongs to the lamp, not to the form around it, so it is saved at once. */
+export function bindColorWay(panel, r) {
+  r.querySelectorAll("[data-color-way]").forEach((el) =>
+    el.addEventListener("click", async () => {
+      const [eid, way] = el.dataset.colorWay.split("|");
+      const saved = savedCalibration(panel._state, eid);
+      const rgbOnly = way === "RGB";
+      if (saved.rgb_only === rgbOnly) return;
+      try {
+        const res = await panel._hass.callWS(saveMsg(eid, { ...saved, rgb_only: rgbOnly }));
+        panel._state = res.state;
+        if (panel._calDrafts?.[eid]) panel._calDrafts[eid].rgb_only = rgbOnly;
+        panel._showToast(`„${nameOf(panel._catalog, eid)}“ bekommt Farben jetzt als ${way}`);
+      } catch (err) {
+        panel._showToast(`Fehler: ${err?.message || err}`, true);
+      }
+    })
+  );
 }
 
 /** Small button on a lamp in the list: shows its correction and opens the sliders. */
@@ -112,6 +156,7 @@ function renderLamp(panel, lamp, cat) {
         <input type="range" class="cal-range" min="-1500" max="1500" step="50" value="${draft.kelvin_offset}" data-rcal="${eid}|kelvin_offset" aria-label="Weißton von ${name}, links wärmer, rechts kälter" />
         <span class="cal-val" data-rcal-val="${eid}|kelvin_offset">${offsetLabel(draft.kelvin_offset)}</span>
       </label>` : ""}
+      ${renderColorWay(cat, [lamp.target])}
       <div class="item-meta" data-rcal-sent="${eid}">${sentText(panel, lamp)}</div>
       <div class="card-actions">
         <button type="button" class="btn btn-sm btn-primary" data-rcal-save="${eid}" ${same(draft, saved) ? "hidden" : ""}><ha-icon icon="mdi:content-save"></ha-icon> Speichern</button>

@@ -74,6 +74,7 @@ class Look:
     kelvin: int | None = None
     xy: tuple[float, float] | None = None
     rgb: tuple[float, float, float] | None = None
+    rgbw: tuple[float, float, float, float] | None = None  # told or shown with its white channel
     # Only known for a real lamp:
     min_kelvin: int | None = None
     max_kelvin: int | None = None
@@ -102,6 +103,7 @@ def look_of(state: Any) -> Look | None:
         kelvin=attrs.get("color_temp_kelvin") if mode in (None, "color_temp") else None,
         xy=_tuple(attrs.get("xy_color"), 2),
         rgb=_tuple(attrs.get("rgb_color"), 3),
+        rgbw=_tuple(attrs.get("rgbw_color"), 4),
         min_kelvin=attrs.get("min_color_temp_kelvin"),
         max_kelvin=attrs.get("max_color_temp_kelvin"),
         white="color_temp" in (attrs.get("supported_color_modes") or ()),
@@ -129,11 +131,18 @@ def wanted_look(service: str, data: dict[str, Any]) -> Look:
         kelvin=data.get("color_temp_kelvin"),
         xy=_tuple(data.get("xy_color"), 2),
         rgb=rgb,
+        rgbw=_tuple(data.get("rgbw_color"), 4),
     )
 
 
 def _same_kelvin(one: float, other: float) -> bool:
     return abs(1_000_000 / one - 1_000_000 / other) <= MIRED_TOLERANCE
+
+
+def _same_channels(want: tuple[float, ...], shown: tuple[float, ...]) -> bool:
+    # Compare the colour alone: lamps report dimmed colours differently.
+    one, other = ([c * 255 / (max(color) or 255) for c in color] for color in (want, shown))
+    return all(abs(a - b) <= RGB_TOLERANCE for a, b in zip(one, other, strict=True))
 
 
 def _same_color(want: Look, shown: Look) -> bool | None:
@@ -146,12 +155,12 @@ def _same_color(want: Look, shown: Look) -> bool | None:
         if want.xy is None:
             # A command for white, but the lamp shows a colour.
             return False if shown.white and shown.xy is not None else None
+    if want.rgbw and shown.rgbw:
+        return _same_channels(want.rgbw, shown.rgbw)
     if want.xy and shown.xy:
         return all(abs(a - b) <= XY_TOLERANCE for a, b in zip(want.xy, shown.xy, strict=True))
     if want.rgb and shown.rgb:
-        # Compare the colour alone: lamps report dimmed colours differently.
-        one, other = ([c * 255 / (max(rgb) or 255) for c in rgb] for rgb in (want.rgb, shown.rgb))
-        return all(abs(a - b) <= RGB_TOLERANCE for a, b in zip(one, other, strict=True))
+        return _same_channels(want.rgb, shown.rgb)
     return None
 
 
@@ -624,6 +633,8 @@ class TargetCheck:
         if "color" in diff:
             if want.kelvin is not None:
                 data["color_temp_kelvin"] = want.kelvin
+            elif want.rgbw is not None:
+                data["rgbw_color"] = list(want.rgbw)
             elif want.xy is not None:
                 data["xy_color"] = list(want.xy)
             elif want.rgb is not None:

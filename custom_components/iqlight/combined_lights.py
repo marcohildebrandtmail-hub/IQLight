@@ -14,12 +14,14 @@ Multi-channel controllers like Shelly Plus RGBW PM expose separate brightness-on
 from __future__ import annotations
 
 import re
+from collections.abc import Collection
 from dataclasses import dataclass, field, replace
 from typing import Any
 
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
+from homeassistant.util.color import color_rgbw_to_rgb, color_temperature_to_rgb
 
 from .group_members import group_members
 from .room_models import _domain, _optional_entity, _slug
@@ -85,7 +87,7 @@ def new_combined_light_id(name: str, existing: set[str] | dict[str, Any]) -> str
 
 @dataclass
 class LightCalibration:
-    """Per-light kelvin shift and brightness correction.
+    """Per-light kelvin shift, brightness correction and use of the white channel.
 
     The values of the brightness mode that is not in use are kept, so nothing is lost
     when switching back and forth.
@@ -96,6 +98,9 @@ class LightCalibration:
     brightness_mode: str = "percent"
     brightness_low: int = LOW_POINT  # % on the lamp when the room is at LOW_POINT %
     brightness_high: int = HIGH_POINT  # % on the lamp when the room is at HIGH_POINT %
+    # The lamp reports a white channel, but no white LEDs are connected to it. Home
+    # Assistant would move the white part of every colour there, where it gets lost.
+    rgb_only: bool = False
 
     def keeps_brightness(self) -> bool:
         """True if the lamp simply gets the brightness of the room."""
@@ -104,7 +109,7 @@ class LightCalibration:
         return self.brightness_scale == 100
 
     def is_identity(self) -> bool:
-        return self.kelvin_offset == 0 and self.keeps_brightness()
+        return self.kelvin_offset == 0 and self.keeps_brightness() and not self.rgb_only
 
     def lamp_brightness(self, room: float, full: int = 255) -> int:
         """What the lamp gets when the room is at `room` (1..full)."""
@@ -142,6 +147,7 @@ class LightCalibration:
             "brightness_mode": self.brightness_mode,
             "brightness_low": self.brightness_low,
             "brightness_high": self.brightness_high,
+            **({"rgb_only": True} if self.rgb_only else {}),
         }
 
     @classmethod
@@ -161,11 +167,37 @@ class LightCalibration:
             brightness_high=_clamp_int(
                 raw.get("brightness_high"), HIGH_POINT, MIN_HIGH, MAX_HIGH
             ),
+            rgb_only=raw.get("rgb_only") is True,
         )
 
 
-def calibrate_profile_item(item: Any, cal: LightCalibration | None) -> Any:
-    """Return a copy of a ProfileItem with light calibration applied (never mutates)."""
+def white_without_white_channel(kelvin: float) -> list[int]:
+    """`rgbw_color` that shows this white with red, green and blue alone."""
+    return [*(round(value) for value in color_temperature_to_rgb(kelvin)), 0]
+
+
+def _without_white_channel(item: Any, modes: Collection[str]) -> Any:
+    """The same colour or white, with the white channel off."""
+    if item.color_temp_kelvin is not None:
+        if "color_temp" in modes:
+            return item  # the lamp mixes its white itself
+        rgbw = white_without_white_channel(item.color_temp_kelvin)
+    elif item.rgbw_color is not None:
+        rgbw = [*color_rgbw_to_rgb(*item.rgbw_color), 0]
+    elif item.rgb_color is not None:
+        rgbw = [*item.rgb_color, 0]
+    else:
+        return item
+    return replace(item, color_temp_kelvin=None, rgb_color=None, rgbw_color=rgbw)
+
+
+def calibrate_profile_item(
+    item: Any, cal: LightCalibration | None, modes: Collection[str] = ()
+) -> Any:
+    """Return a copy of a ProfileItem with light calibration applied (never mutates).
+
+    `modes`: the `supported_color_modes` of the lamp.
+    """
     if (
         cal is None
         or cal.is_identity()
@@ -180,7 +212,8 @@ def calibrate_profile_item(item: Any, cal: LightCalibration | None) -> Any:
         updates["color_temp_kelvin"] = max(
             1500, min(10000, int(round(item.color_temp_kelvin + cal.kelvin_offset)))
         )
-    return replace(item, **updates) if updates else item
+    item = replace(item, **updates) if updates else item
+    return _without_white_channel(item, modes) if cal.rgb_only else item
 
 
 def uncalibrate_profile_item(item: Any, cal: LightCalibration | None) -> Any:

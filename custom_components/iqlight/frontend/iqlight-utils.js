@@ -1,4 +1,4 @@
-/* IQLight 0.60.0 · pure frontend utilities · zero dependencies */
+/* IQLight 0.61.0 · pure frontend utilities · zero dependencies */
 
 export const PRESET_ICONS = [
   "mdi:lightbulb-group",
@@ -176,6 +176,7 @@ export function calibrationOf(raw) {
     brightness_mode: raw?.brightness_mode === "points" ? "points" : "percent",
     brightness_low: num(raw?.brightness_low, LOW_POINT),
     brightness_high: num(raw?.brightness_high, HIGH_POINT),
+    rgb_only: Boolean(raw?.rgb_only),
   };
 }
 

@@ -83,6 +83,13 @@ def _color_temperature_to_rgb(kelvin: float) -> tuple[float, float, float]:
     return 255.0, max(0.0, min(255.0, green)), max(0.0, min(255.0, blue))
 
 
+def _color_rgbw_to_rgb(r: int, g: int, b: int, w: int) -> tuple[int, ...]:
+    """Home Assistant's mix of a colour and its white channel."""
+    rgb = (r + w, g + w, b + w)
+    factor = max(r, g, b, w) / (max(rgb) or 1)
+    return tuple(round(value * factor) for value in rgb)
+
+
 def install_ha_stubs() -> None:
     if "homeassistant" in sys.modules:
         return
@@ -133,6 +140,7 @@ def install_ha_stubs() -> None:
     util.dt.now = datetime.now
     util.color = types.ModuleType("homeassistant.util.color")
     util.color.color_temperature_to_rgb = _color_temperature_to_rgb
+    util.color.color_rgbw_to_rgb = _color_rgbw_to_rgb
     util.yaml = types.ModuleType("homeassistant.util.yaml")
     util.yaml.load_yaml_dict = lambda path: yaml.safe_load(Path(path).read_text(encoding="utf-8"))
     const = types.ModuleType("homeassistant.const")

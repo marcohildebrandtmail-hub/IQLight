@@ -775,9 +775,8 @@ class RoomEngine:
         errors.extend(sw_errors)
 
         looks = {self._light_entity(target): look for target, look in (own or {}).items()}
-        online_lights: dict[
-            tuple[int | None, int | None, tuple[int, ...] | None], list[str]
-        ] = {}
+        # Lamps that get the same: brightness, white, rgb_color, rgbw_color.
+        online_lights: dict[tuple[Any, ...], list[str]] = {}
         onoff_lights: list[str] = []
         online_switches: list[str] = []
         offline_items: list[ProfileItem] = []
@@ -832,14 +831,16 @@ class RoomEngine:
             attrs = getattr(st, "attributes", None) or {}
             cal = calibrations.get(eid)
             is_combined = "iqlight_combined_id" in attrs or eid.startswith("light.iqlight_")
+            sent = item
             if cal is not None and not is_combined:
                 if target_pct is not None:
                     target_pct = cal.lamp_brightness(target_pct, full=100)
-                target_kelvin = calibrate_profile_item(item, cal).color_temp_kelvin
+                sent = calibrate_profile_item(item, cal, modes or ())
             if onoff:
                 onoff_lights.append(eid)
             else:
-                values = (target_pct, target_kelvin, tuple(target_rgb) if target_rgb else None)
+                colors = (tuple(c) if c else None for c in (sent.rgb_color, sent.rgbw_color))
+                values = (target_pct, sent.color_temp_kelvin, *colors)
                 online_lights.setdefault(values, []).append(eid)
             if power_switched_on:
                 waiting, check = self.delivery.after_power_on(item, set(lights))
@@ -866,7 +867,7 @@ class RoomEngine:
                 applied += len(onoff_lights)
 
         async def _turn_on(values: tuple[Any, ...], entities: list[str]) -> str | None:
-            names = ("brightness_pct", "color_temp_kelvin", "rgb_color")
+            names = ("brightness_pct", "color_temp_kelvin", "rgb_color", "rgbw_color")
             data = {k: v for k, v in zip(names, values, strict=True) if v is not None}
             return await self._call("light", service, {"entity_id": entities, **fade, **data})
 
@@ -3487,17 +3488,20 @@ class RoomEngine:
         ):
             return True
         rgb = attrs.get("rgb_color")
-        kelvin = want.color_temp_kelvin
-        if not rgb or not kelvin:
+        if not rgb or not item.color_temp_kelvin:
             return False
         # HA reports `rgb_color` for white light too, so this also notices a colour.
-        kelvin = max(kelvin, attrs.get("min_color_temp_kelvin") or kelvin)
-        kelvin = min(kelvin, attrs.get("max_color_temp_kelvin") or kelvin)
+        if kelvin := want.color_temp_kelvin:
+            kelvin = max(kelvin, attrs.get("min_color_temp_kelvin") or kelvin)
+            kelvin = min(kelvin, attrs.get("max_color_temp_kelvin") or kelvin)
+            white = color_temperature_to_rgb(kelvin)
+        else:
+            white = want.rgbw_color[:3]  # sent without the white channel
         # Lamps with two white channels report it darker, so compare the colour alone.
         scale = 255 / (max(rgb) or 255)
         return any(
             abs(is_ * scale - want_) > SCENE_COLOR_LIMIT
-            for is_, want_ in zip(rgb, color_temperature_to_rgb(kelvin), strict=False)
+            for is_, want_ in zip(rgb, white, strict=False)
         )
 
     def _follows_scene(self, group: Room, rs: RoomRuntimeState) -> bool:

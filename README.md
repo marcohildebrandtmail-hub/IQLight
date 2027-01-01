@@ -37,6 +37,15 @@ Bereits in IQLight angelegte Geräte und abweichende Zuordnungen bleiben erhalte
 
 IQLight übernimmt keine vorhandenen Home-Assistant-Automatisierungen für das Gerät. Falls eine Automatisierung bereits dieselbe Leuchte für dasselbe Gerät schaltet, deaktiviere sie vor dem Aktivieren der entsprechenden Regel, damit beide Steuerungen einander nicht stören.
 
+## Farbe als RGB oder RGBW weitergeben (v0.61.0)
+
+**Bei Leuchten mit Weißkanal (RGBW) wählst du jetzt direkt unter R, G und B, wie die Farbe bei der Leuchte ankommt.**
+
+- **RGB:** Es kommen genau die drei eingetippten Werte an, der Weißkanal bleibt aus. Das ist richtig, wenn am Controller nur ein RGB-Streifen ohne Weiß angeschlossen ist.
+- **RGBW:** Home Assistant nimmt den Weißanteil aus der Farbe und gibt ihn an den Weißkanal. So war es bisher immer, und so bleibt es, bis du umstellst. Aus 255, 91, 20 wird dabei 255, 77, 0 und Weiß 22. Ohne weiße LEDs stimmt dann die Farbe nicht, und reines Weiß bleibt ganz dunkel.
+
+Die Wahl gehört zur Leuchte und gilt sofort und überall, wo IQLight sie schaltet: in jedem Modus, bei Bewegung, beim Grundlicht und auch für Weißtöne und den Tagesverlauf. Ist die Leuchte gerade an, siehst du den Unterschied gleich. Du findest die Auswahl auch unter **Räume → ⋯ → Bearbeiten → Helligkeit je Lampe angleichen**. Szenen und WLED-Presets bringen ihre eigenen Werte mit und ändern sich nicht.
+
 ## Farbe als Zahlen eingeben (v0.60.0)
 
 **Neben jedem Farbfeld stehen jetzt R, G und B zum Eintippen**, jeweils von 0 bis 255. Die Helligkeit steht wie bisher als Prozentzahl daneben oder darüber. Das gilt beim Grundlicht und bei den Bewegungsmeldern, dort auch für einzelne Leuchten, außerdem in den Zustandsvarianten und bei „Licht einschalten“ beim Modus-Start. In den Listen mit einzelnen Leuchten beim Modus-Start gibt es weiter nur das Farbfeld.
@@ -44,7 +53,7 @@ IQLight übernimmt keine vorhandenen Home-Assistant-Automatisierungen für das G
 - Farbfeld und Zahlen zeigen immer dieselbe Farbe. Du kannst also grob antippen und dann die Zahlen anpassen.
 - Mit **„Grundlicht testen“** siehst du die Werte sofort an der Leuchte, auch vor dem Speichern.
 - R, G und B legen den Farbton fest, die Helligkeit in Prozent kommt dazu. Für schwaches Licht stellst du deshalb die Prozentzahl herunter, nicht die drei Farbwerte.
-- Hat eine Leuchte einen eigenen Weißkanal (RGBW), rechnet Home Assistant den Weißanteil selbst heraus. An den LEDs kommen dann andere Zahlen an, die Farbe bleibt gleich.
+- Hat eine Leuchte einen eigenen Weißkanal (RGBW), rechnet Home Assistant den Weißanteil heraus. Seit v0.61.0 kannst du das abschalten, siehe oben.
 
 ## Leuchten je Bewegungsmelder einstellen (v0.59.0)
 
