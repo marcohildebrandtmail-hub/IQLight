@@ -1,7 +1,7 @@
-/* IQLight 0.61.1 · brightness and white per lamp in the room editor · zero dependencies */
-import { HIGH_POINT, LOW_POINT, calibrationOf, escapeHtml, lampPercent } from "./iqlight-utils.js?v=0.61.1";
-import { formatCalibrationBadge } from "./iqlight-combined.js?v=0.61.1";
-import { findEntry, isRelayTarget, kindTagHtml, nameOf } from "./iqlight-rooms.js?v=0.61.1";
+/* IQLight 0.61.2 · brightness and white per lamp in the room editor · zero dependencies */
+import { HIGH_POINT, LOW_POINT, calibrationOf, escapeHtml, lampPercent } from "./iqlight-utils.js?v=0.61.2";
+import { formatCalibrationBadge } from "./iqlight-combined.js?v=0.61.2";
+import { findEntry, isRelayTarget, kindTagHtml, nameOf } from "./iqlight-rooms.js?v=0.61.2";
 
 const TEST_KELVINS = [2700, 3500, 4000, 5000, 6500];
 const TEST_LEVELS = [LOW_POINT, 40, 80, HIGH_POINT];
@@ -95,7 +95,7 @@ export function renderColorWay(cat, targets) {
       </div>`;
   };
   return `${lamps.map(row).join("")}
-      <div class="item-meta"><b>RGB:</b> genau diese Werte, der Weißkanal bleibt aus. <b>RGBW:</b> Home Assistant nutzt den Weißkanal mit. Gilt sofort und überall für die Leuchte, auch bei Weißtönen.</div>`;
+      <div class="item-meta"><b>RGB:</b> genau diese Werte, der Weißkanal bleibt aus. <b>RGBW:</b> Home Assistant nutzt den Weißkanal mit. Gilt sofort und nur für ${targets.length > 1 ? "die genannte" : "diese"} Leuchte, in jedem Modus und auch bei Weißtönen.</div>`;
 }
 
 /** The choice belongs to the lamp, not to the form around it, so it is saved at once. */

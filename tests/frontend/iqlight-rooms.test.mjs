@@ -49,7 +49,7 @@ import {
   windowActionHint,
   slotOptions,
 } from "../../custom_components/iqlight/frontend/iqlight-rooms.js";
-import { setLampContext } from "../../custom_components/iqlight/frontend/iqlight-match.js?v=0.61.1";
+import { setLampContext } from "../../custom_components/iqlight/frontend/iqlight-match.js?v=0.61.2";
 
 const catalog = {
   areas: [{ area_id: "kueche", name: "Küche" }],
@@ -1017,7 +1017,10 @@ test("Raum bearbeiten: RGB oder RGBW steht unter der Leuchte mit Weißkanal", ()
     [...editor.matchAll(/aria-pressed="(\w+)" data-color-way="([^"]+)"/g)].map((m) => [m[2], m[1]]),
     [["light.pergola|RGB", "true"], ["light.pergola|RGBW", "false"]]
   );
-  assert.match(editor, /data-room-rm="lights\|light\.pergola"[\s\S]*?<\/div><div class="device-entry-extra"><div class="color-way">/);
+  // One frame around the lamp and its choice, so that it does not look like one for all lamps.
+  assert.equal(editor.split('class="device-entry-box"').length, 2);
+  assert.match(editor, /<div class="device-entry-box"><div class="device-entry" title="light\.pergola">[\s\S]*?<\/div><div class="device-entry-extra"><div class="color-way">/);
+  assert.match(editor, /nur für diese Leuchte/);
 });
 
 test("Automatisierungsraum-Karte ohne Bewegungsmelder-Status und Pause", () => {

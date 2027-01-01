@@ -1,4 +1,4 @@
-/* IQLight 0.61.1 · rooms tab and per-mode room rules · zero dependencies */
+/* IQLight 0.61.2 · rooms tab and per-mode room rules · zero dependencies */
 import {
   LIGHT_KIND_META,
   bindIconPicker,
@@ -15,15 +15,15 @@ import {
   percentToBrightness,
   renderIconPicker,
   roomKindMeta,
-} from "./iqlight-utils.js?v=0.61.1";
+} from "./iqlight-utils.js?v=0.61.2";
 import {
   bindLampMatch,
   dropLampMatch,
   lampMatchChanged,
   renderColorWay,
   renderLampMatch,
-} from "./iqlight-match.js?v=0.61.1";
-import { bindCardDrag } from "./iqlight-sort.js?v=0.61.1";
+} from "./iqlight-match.js?v=0.61.2";
+import { bindCardDrag } from "./iqlight-sort.js?v=0.61.2";
 import {
   EMPTY_BASE_LIGHT,
   activeBaseLight,
@@ -44,7 +44,7 @@ import {
   renderSensorLamps,
   setLookField,
   usesGlobalBase,
-} from "./iqlight-base.js?v=0.61.1";
+} from "./iqlight-base.js?v=0.61.2";
 import {
   DEVICE_LIGHTS,
   activeDevices,
@@ -55,7 +55,7 @@ import {
   renderDeviceStatus,
   renderDeviceTargets,
   renderRoomDevices,
-} from "./iqlight-device.js?v=0.61.1";
+} from "./iqlight-device.js?v=0.61.2";
 
 export const SWITCH_ACTIONS = [
   ["ignore", "Nichts tun (Schalter gesperrt)"],
@@ -1350,10 +1350,10 @@ export function closeRoomEditor(panel) {
   panel._editRoom = null;
 }
 
-/** RGB or RGBW below a lamp in the list; it belongs to the lamp, not to the draft of the room. */
-function renderEntryColorWay(cat, eid) {
+/** RGB or RGBW in one frame with its lamp; it belongs to the lamp, not to the draft of the room. */
+function withColorWay(entry, cat, eid) {
   const way = renderColorWay(cat, [eid]);
-  return way && `<div class="device-entry-extra">${way}</div>`;
+  return way ? `<div class="device-entry-box">${entry}<div class="device-entry-extra">${way}</div></div>` : entry;
 }
 
 function calibrationRoom(panel) {
@@ -2212,9 +2212,8 @@ function renderRoomEditor(panel) {
               ${
                 selected.length
                   ? selected
-                      .map(
-                        (eid) =>
-                          `<div class="device-entry" title="${escapeHtml(eid)}">${
+                      .map((eid) => {
+                        const entry = `<div class="device-entry" title="${escapeHtml(eid)}">${
                             slot.key === "lights"
                               ? kindTagHtml(eid, cat)
                               : slot.key === "power_switches"
@@ -2231,8 +2230,9 @@ function renderRoomEditor(panel) {
                             <button class="device-remove" aria-label="${escapeHtml(nameOf(cat, eid))} entfernen" data-room-rm="${slot.key}|${escapeHtml(eid)}">
                               <ha-icon icon="mdi:close"></ha-icon>
                             </button>
-                          </div>${slot.key === "lights" ? renderEntryColorWay(cat, eid) : ""}`
-                      )
+                          </div>`;
+                        return slot.key === "lights" ? withColorWay(entry, cat, eid) : entry;
+                      })
                       .join("")
                   : `<span class="item-meta">Noch nichts zugeordnet</span>`
               }
