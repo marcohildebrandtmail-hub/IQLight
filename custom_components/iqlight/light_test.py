@@ -67,6 +67,8 @@ class LightTests:
             lamps -= last.before.keys()
         if (room := engine.effective_room(room_id)) is None:
             return
+        # Also those with an exception that is not saved yet, see `RoomEngine.with_lamps`.
+        room = engine.with_lamps(room, lamps)
         test = LightTest(
             action,
             engine._now() + TEST_SECONDS,
@@ -104,8 +106,8 @@ class LightTests:
         items = []
         for lamp in lamps:
             item = _state_to_item(hass.states.get(lamp)) or ProfileItem(lamp, state="off")
-            if item.state == "on" and entity in dimmed:
-                item.brightness = dimmed[entity]
+            if item.state == "on" and (bri := dimmed.get(entity, dimmed.get(lamp))):
+                item.brightness = bri
             if lamp not in engine.devices.stale:
                 engine.devices.remember(lamp, item)
             items.append(replace(item, name="", area_id=None))

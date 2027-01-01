@@ -41,6 +41,7 @@ import {
   motionExceptions,
   motionLamps,
   renderMotionLamps,
+  withGroupLamps,
   renderSensorLamps,
   setLookField,
   usesGlobalBase,
@@ -447,10 +448,10 @@ function motionByScene(defaults, rs, b, relay) {
 }
 
 /** What applies in the card „Bewegungsmelder“ on top of "Global". */
-function motionNotes({ room, rs, defaults, b, relay, global }) {
+function motionNotes({ room, rs, cat, defaults, b, relay, global }) {
   const own = global && rs?.motion_time_from && rs.motion_time_to;
   return [
-    b.motion_enabled && !motionByScene(defaults, rs, b, relay) ? exceptionCount(motionExceptions(room, rs).length) : "",
+    b.motion_enabled && !motionByScene(defaults, rs, b, relay) ? exceptionCount(motionExceptions(room, rs, cat).length) : "",
     variantCount((rs?.variants || []).length),
     b.motion_enabled && own ? `nur ${rs.motion_time_from}–${rs.motion_time_to} Uhr` : "",
   ].filter(Boolean).join(", ");
@@ -3631,9 +3632,11 @@ function renderMotionSensorRow(room, rs, eid, cat, openSubPanels, { effOffAction
   const lamps = sensorLamps(room, rs, eid);
   const looks = () => {
     const scenes = slotOptionsScenes(cat, room);
-    const scenesByLamp = new Map(lamps.map((lamp) => [lamp, scenesOfLamp(cat, lamp)]));
+    const all = withGroupLamps(room, cat, lamps);
+    const scenesByLamp = new Map(all.map((lamp) => [lamp, scenesOfLamp(cat, lamp)]));
     return renderSensorLamps(room, cat, eid, lamps, ov.light_overrides || {}, inherited === "Global",
-      (lamp) => scenes.filter((scene) => sensorSceneTargets(cat, scene, lamps, lamp, scenesByLamp).length)
+      (lamp) => scenes.filter((scene) => sensorSceneTargets(cat, scene, all, lamp, scenesByLamp).length),
+      openSubPanels
     );
   };
   return `<div class="motion-sensor">
@@ -3724,7 +3727,7 @@ export function renderSingleRoomModeBody(profile, room, cat, openSubPanels = nul
 
   // A scene for the whole room goes before the exceptions of single lamps.
   const byScene = motionByScene(defaults, rs, b, relay);
-  const exceptions = b.motion_enabled && !byScene ? motionExceptions(room, rs).length : 0;
+  const exceptions = b.motion_enabled && !byScene ? motionExceptions(room, rs, cat).length : 0;
 
   const globalLuxSensor = defaults.motion_lux_sensor || room.lux_sensor;
   // Say plainly where the lux sensor comes from: the global defaults may leave
@@ -4384,7 +4387,7 @@ export function renderModeRooms(panel) {
           const b = effectiveRoomBehavior(defaults, rs);
           const hasOwn =
             rs.off.length ||
-            motionExceptions(room, rs).length ||
+            motionExceptions(room, rs, cat).length ||
             ownTargetCount(room, rs) || Object.keys(rs.power_rules || {}).length ||
             Object.keys(rs.automation_actions || {}).length ||
             room.light_devices?.length || rs.device_lights.length ||
@@ -4924,7 +4927,8 @@ function bindSingleRoomModeEvents(panel, p, { onDirty = null, root = null } = {}
           const cat = panel._catalog || {};
           const scene = (cat.scenes || []).find((entry) => entry.entity_id === el.value);
           if (room && scene) {
-            const targets = sensorSceneTargets(cat, scene, sensorLamps(room, settingsFor(rid), eid), lamp);
+            const lamps = withGroupLamps(room, cat, sensorLamps(room, settingsFor(rid), eid));
+            const targets = sensorSceneTargets(cat, scene, lamps, lamp);
             for (const target of targets) if (target !== lamp) removeSensorLook(looks, target);
             for (const target of targets) {
               looks[target] = { ...draft };

@@ -145,14 +145,16 @@ function baseRoomsHtml(rooms) {
   return `<section class="section ov-base"><ha-icon icon="mdi:weather-night"></ha-icon> <b>Grundlicht an:</b> ${names.join(" ")}</section>`;
 }
 
-/** How many lights of all rooms exist and are on; a light in two rooms counts once. */
+/** How many lights of all rooms exist and are on; a light in two rooms counts once. So does a
+ *  light group, also if the rules treat some of its lamps on their own (`inside`). */
 export function lightTotals(state) {
   const all = new Set();
   const on = new Set();
   for (const room of state?.rooms || []) {
     for (const group of state.room_status?.[room.id]?.groups || []) {
-      (group.lights || []).forEach((id) => all.add(id));
-      (group.lights_on || []).forEach((id) => on.add(id));
+      const whole = (id) => group.inside?.[id] || id;
+      (group.lights || []).forEach((id) => all.add(whole(id)));
+      (group.lights_on || []).forEach((id) => on.add(whole(id)));
     }
   }
   return { on: on.size, total: all.size };
@@ -160,7 +162,12 @@ export function lightTotals(state) {
 
 /** Signature of all room lights' on/off and values, to re-render on hass changes. */
 export function lightSignature(state, hass) {
-  const ids = new Set((state?.rooms || []).flatMap((r) => r.lights || []));
+  const ids = new Set(
+    (state?.rooms || []).flatMap((r) => [
+      ...(r.lights || []),
+      ...(state.room_status?.[r.id]?.groups || []).flatMap((group) => Object.keys(group.inside || {})),
+    ])
+  );
   return [...ids]
     .sort()
     .map((id) => {

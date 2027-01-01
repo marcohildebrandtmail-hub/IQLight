@@ -1052,6 +1052,8 @@ details.room-box[open] > summary { margin-bottom: 10px; }
 }
 .seg-btn.seg-off.active { background: var(--iq-muted); color: var(--iq-surface); }
 .exception-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.group-choices { flex-basis: 100%; padding: 8px 0 8px 10px; border-left: 3px solid var(--iq-link); }
+.group-lamps { padding-left: 10px; border-left: 3px solid var(--iq-link); }
 .global-hint {
   font-size: 12px;
   color: var(--iq-muted);
