@@ -1,4 +1,4 @@
-/* IQLight 0.59.0 · rooms tab and per-mode room rules · zero dependencies */
+/* IQLight 0.59.1 · rooms tab and per-mode room rules · zero dependencies */
 import {
   LIGHT_KIND_META,
   bindIconPicker,
@@ -15,14 +15,14 @@ import {
   percentToBrightness,
   renderIconPicker,
   roomKindMeta,
-} from "./iqlight-utils.js?v=0.59.0";
+} from "./iqlight-utils.js?v=0.59.1";
 import {
   bindLampMatch,
   dropLampMatch,
   lampMatchChanged,
   renderLampMatch,
-} from "./iqlight-match.js?v=0.59.0";
-import { bindCardDrag } from "./iqlight-sort.js?v=0.59.0";
+} from "./iqlight-match.js?v=0.59.1";
+import { bindCardDrag } from "./iqlight-sort.js?v=0.59.1";
 import {
   EMPTY_BASE_LIGHT,
   activeBaseLight,
@@ -42,7 +42,7 @@ import {
   renderSensorLamps,
   setLookField,
   usesGlobalBase,
-} from "./iqlight-base.js?v=0.59.0";
+} from "./iqlight-base.js?v=0.59.1";
 import {
   DEVICE_LIGHTS,
   activeDevices,
@@ -53,7 +53,7 @@ import {
   renderDeviceStatus,
   renderDeviceTargets,
   renderRoomDevices,
-} from "./iqlight-device.js?v=0.59.0";
+} from "./iqlight-device.js?v=0.59.1";
 
 export const SWITCH_ACTIONS = [
   ["ignore", "Nichts tun (Schalter gesperrt)"],
@@ -3555,15 +3555,18 @@ function sensorLamps(room, rs, sensor) {
   return targetLights(room).filter((lamp) => !selected || selected.includes(lamp));
 }
 
-function sensorSceneTargets(cat, scene, lamps, scenesByLamp = new Map()) {
-  const scope = lamps.find((lamp) => (scenesByLamp.get(lamp) || scenesOfLamp(cat, lamp))
-    .some((entry) => entry.entity_id === scene.entity_id));
-  if (scope) return [scope];
+/** The lamps of a sensor that get `scene` when it is chosen for `lamp`, none if it does not suit. */
+function sensorSceneTargets(cat, scene, lamps, lamp, scenesByLamp = new Map()) {
+  const covers = (id) => (scenesByLamp.get(id) || scenesOfLamp(cat, id))
+    .some((entry) => entry.entity_id === scene.entity_id);
+  // A lamp keeps the scene of its own zone, also next to a group that contains it.
+  if (covers(lamp)) return [lamp];
+  if (lamps.some(covers)) return [];
   const group = cat.lights?.find((lamp) =>
     lamp.kind === "hue_group" && lamp.name?.trim().toLowerCase() === scene.group_name?.trim().toLowerCase()
   );
   const members = scene.members?.length ? scene.members : group?.members;
-  return members?.length && members.every((lamp) => lamps.includes(lamp)) ? members : [];
+  return members?.includes(lamp) && members.every((id) => lamps.includes(id)) ? members : [];
 }
 
 function renderMotionSensorRow(room, rs, eid, cat, openSubPanels, { effOffAction, effLuxSensor, inherited }) {
@@ -3575,16 +3578,13 @@ function renderMotionSensorRow(room, rs, eid, cat, openSubPanels, { effOffAction
   const status = sensorStatus(ov, inherited);
   const look = ov.rgb_color ? "color" : ov.scene != null ? "scene" : "";
   const lamps = sensorLamps(room, rs, eid);
-  const sceneOptions = () => {
+  const looks = () => {
+    const scenes = slotOptionsScenes(cat, room);
     const scenesByLamp = new Map(lamps.map((lamp) => [lamp, scenesOfLamp(cat, lamp)]));
-    return slotOptionsScenes(cat, room).map((scene) => [
-      scene, sensorSceneTargets(cat, scene, lamps, scenesByLamp),
-    ]);
+    return renderSensorLamps(room, cat, eid, lamps, ov.light_overrides || {}, inherited === "Global",
+      (lamp) => scenes.filter((scene) => sensorSceneTargets(cat, scene, lamps, lamp, scenesByLamp).length)
+    );
   };
-  const scenes = open && ov.enabled !== false ? sceneOptions() : [];
-  const looks = () => renderSensorLamps(room, cat, eid, lamps, ov.light_overrides || {}, inherited === "Global",
-    (lamp) => scenes.filter(([, targets]) => targets.includes(lamp)).map(([scene]) => scene)
-  );
   return `<div class="motion-sensor">
     <button type="button" class="subpanel-toggle motion-sensor-toggle" data-subpanel="${escapeHtml(key)}" data-default-open="0" aria-expanded="${open}">
       <span class="motion-sensor-name">${name}</span>
@@ -4873,7 +4873,7 @@ function bindSingleRoomModeEvents(panel, p, { onDirty = null, root = null } = {}
           const cat = panel._catalog || {};
           const scene = (cat.scenes || []).find((entry) => entry.entity_id === el.value);
           if (room && scene) {
-            const targets = sensorSceneTargets(cat, scene, sensorLamps(room, settingsFor(rid), eid));
+            const targets = sensorSceneTargets(cat, scene, sensorLamps(room, settingsFor(rid), eid), lamp);
             for (const target of targets) if (target !== lamp) removeSensorLook(looks, target);
             for (const target of targets) {
               looks[target] = { ...draft };

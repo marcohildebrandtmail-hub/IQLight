@@ -37,6 +37,17 @@ Bereits in IQLight angelegte Geräte und abweichende Zuordnungen bleiben erhalte
 
 IQLight übernimmt keine vorhandenen Home-Assistant-Automatisierungen für das Gerät. Falls eine Automatisierung bereits dieselbe Leuchte für dasselbe Gerät schaltet, deaktiviere sie vor dem Aktivieren der entsprechenden Regel, damit beide Steuerungen einander nicht stören.
 
+## Leuchten je Bewegungsmelder einstellen (v0.59.0)
+
+**Jeder Bewegungsmelder kann die Leuchten anders schalten.** Öffne **Räume → Modus-Regeln → Bewegungsmelder** und klappe den Melder auf.
+
+- Unter **„Eigene“** stehen alle Leuchten des Melders einzeln. „Wie im Raum“ heißt: Die Leuchte macht, was unter „Gemeinsame Einstellungen“ steht.
+- Unter **„Global“** wählst du nur die Leuchten aus, die eine Ausnahme bekommen. Alle anderen folgen den globalen Vorgaben.
+- Zur Wahl stehen **eigene Helligkeit und Farbe**, eine **Szene**, bei WLED ein **Preset** und **„Aus lassen“**. Relais können nur aus bleiben.
+- Eine Hue-Szene schaltet immer ihre ganze Zone. Wählst du sie für eine Leuchte, bekommen die anderen Leuchten der Zone sie auch. Gehört eine davon nicht zum Melder, steht die Szene nicht zur Wahl.
+
+**Seit v0.59.1 kennt IQLight die Lampen in Hue-Räumen und Hue-Zonen.** Vorher fehlten deren Szenen bei einzelnen Lampen, und eine ausgenommene Lampe ging trotzdem mit ihrer Hue-Gruppe an.
+
 ## Ausnahme für eine Leuchte beim Grundlicht (v0.53.0)
 
 **Ein Raum folgt beim Grundlicht „Global“, und eine einzelne Leuchte ist ausgenommen.** Bisher ging das nur unter „Eigene“, und dort musste man alles neu einstellen. Im Kasten **Grundlicht** gibt es dafür jetzt denselben Knopf wie bei den Bewegungsmeldern:

@@ -54,7 +54,7 @@ class Home:
         self.log = activity_log.ActivityLog(now=self.clock.now)
         for eid, name in ((SPOT, "Deckenlampe"), (CORNER, "Stehlampe")):
             self.states.set(eid, "off", friendly_name=name)
-        self.states.set(ZONE, "off", entity_id=[SPOT, CORNER], is_hue_group=True)
+        self.states.set(ZONE, "off", entity_id={SPOT, CORNER}, is_hue_group=True)
 
     async def async_call(
         self, domain: str, service: str, data: dict[str, Any], blocking=False, context=None

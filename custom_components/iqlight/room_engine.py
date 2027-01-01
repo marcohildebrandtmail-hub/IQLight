@@ -26,6 +26,7 @@ from .daylight import DaylightRoomPhase, DayMoment, moment_light_values
 from .delivery import PROFILE_SCOPE, SmartDelivery, is_available, needs_verify
 from .device_light import DeviceLightControl
 from .device_triggers import DEVICE_TRIGGER_DOMAIN
+from .group_members import group_members
 from .live_rules import LiveRules
 from .models import Configuration, ExecutionResult, LightProfile, ProfileItem
 from .quiet_lock import QuietLocks
@@ -932,10 +933,7 @@ class RoomEngine:
         """Include both selected light entities and members of any selected light groups."""
         allowed = set(lights)
         for eid in lights:
-            st = self.hass.states.get(eid)
-            members = (getattr(st, "attributes", None) or {}).get("entity_id")
-            if isinstance(members, (list, tuple)):
-                allowed.update(m for m in members if isinstance(m, str))
+            allowed.update(group_members(self.hass.states.get(eid)))
         return allowed
 
     def _scene_fits(self, lights: list[str], scene: str) -> bool:
@@ -943,8 +941,7 @@ class RoomEngine:
         state = self.hass.states.get(scene)
         attrs = getattr(state, "attributes", None) or {}
         allowed = self._expanded_light_set(lights)
-        members = attrs.get("entity_id")
-        if isinstance(members, (list, tuple)) and members:
+        if members := group_members(state):
             return all(e in allowed for e in members)
         # Philips Hue scenes omit `entity_id` and expose `group_name` matching their
         # Hue room/zone light entity (`is_hue_group: True`).
@@ -968,12 +965,11 @@ class RoomEngine:
                         continue
                     la = getattr(st, "attributes", None) or {}
                     fname = la.get("friendly_name")
-                    grp_members = la.get("entity_id")
+                    grp_members = group_members(st)
                     if (
                         la.get("is_hue_group")
                         and isinstance(fname, str)
                         and fname.strip().lower() == target_name
-                        and isinstance(grp_members, (list, tuple))
                         and grp_members
                         and all(m in allowed for m in grp_members)
                     ):
@@ -1747,7 +1743,9 @@ class RoomEngine:
         were switched.
         """
         total = ExecutionResult(profile_id=f"room:{room.id}")
-        for scene, lamps in scenes.items():
+        # The scene of a whole group first, or it would replace the one of a lamp inside.
+        size = {scene: len(self._scene_members(scene)) for scene in scenes}
+        for scene, lamps in sorted(scenes.items(), key=lambda entry: -size[entry[0]]):
             if any(
                 self._command_token(group) != token
                 for group, token in tokens
@@ -3193,11 +3191,9 @@ class RoomEngine:
 
     def _scene_members(self, scene: str) -> set[str]:
         """Light entities a scene sets (members, Hue room/zone light and its members)."""
-        attrs = getattr(self.hass.states.get(scene), "attributes", None) or {}
-        members = attrs.get("entity_id")
-        out: set[str] = set()
-        if isinstance(members, (list, tuple)):
-            out.update(m for m in members if isinstance(m, str))
+        state = self.hass.states.get(scene)
+        attrs = getattr(state, "attributes", None) or {}
+        out = set(group_members(state))
         group_name = attrs.get("group_name")
         async_all = getattr(self.hass.states, "async_all", None)
         if isinstance(group_name, str) and group_name.strip() and callable(async_all):

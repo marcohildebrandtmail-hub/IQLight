@@ -21,6 +21,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 
+from .group_members import group_members
 from .room_models import _domain, _optional_entity, _slug
 
 DEFAULT_MIN_KELVIN = 2700
@@ -402,7 +403,7 @@ def _parse_channel_index(unique_id: str | None, entity_id: str) -> int | None:
 
 def _is_brightness_only_light(state: Any, platform: str) -> bool:
     attrs = getattr(state, "attributes", None) or {}
-    if attrs.get("is_hue_group") or isinstance(attrs.get("entity_id"), (list, tuple)):
+    if attrs.get("is_hue_group") or group_members(state):
         return False
     modes_raw = attrs.get("supported_color_modes")
     if isinstance(modes_raw, (list, tuple)) and modes_raw:

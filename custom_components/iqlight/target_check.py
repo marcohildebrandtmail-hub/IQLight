@@ -34,6 +34,7 @@ from homeassistant.core import HomeAssistant
 
 from .activity_log import Action, async_switch, follow_up, record_failure
 from .const import DOMAIN
+from .group_members import group_members
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -200,10 +201,9 @@ def single_lamps(hass: HomeAssistant, entities: Iterable[str]) -> list[str]:
         state = hass.states.get(eid)
         if state is None:
             return
-        members = (getattr(state, "attributes", None) or {}).get("entity_id")
-        if isinstance(members, (list, tuple)) and members:
+        if members := group_members(state):
             for member in members:
-                _add(str(member))
+                _add(member)
         else:
             out[eid] = None
 
@@ -216,14 +216,13 @@ def scene_lamps(hass: HomeAssistant, scenes: Iterable[str]) -> list[str] | None:
     """Lamps of these scenes, None if one of them does not tell."""
     out: list[str] = []
     for scene in scenes:
-        attrs = getattr(hass.states.get(scene), "attributes", None) or {}
-        members = attrs.get("entity_id")
-        if not isinstance(members, (list, tuple)) or not members:
-            # Hue scenes only name their room or zone.
-            members = _hue_group(hass, attrs.get("group_name"))
+        state = hass.states.get(scene)
+        attrs = getattr(state, "attributes", None) or {}
+        # Hue scenes only name their room or zone.
+        members = group_members(state) or _hue_group(hass, attrs.get("group_name"))
         if not members:
             return None
-        out.extend(single_lamps(hass, (str(member) for member in members)))
+        out.extend(single_lamps(hass, members))
     return list(dict.fromkeys(out))
 
 
