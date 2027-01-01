@@ -124,11 +124,12 @@ class LivingRoom:
                 await asyncio.sleep(0)
             self.ticks.append(tick)
 
-    async def off(self) -> None:
+    async def off(self, *lamps: str) -> None:
         """The Grundlicht ends, and nobody touches anything for five minutes."""
         self.ticks: list[Any] = []
+        lights = list(lamps) or self.room.lights
         work = asyncio.ensure_future(
-            self.engine.base.async_switch_off(self.room, self.room.lights, "Grundlicht aus")
+            self.engine.base.async_switch_off(self.room, lights, "Grundlicht aus")
         )
         await asyncio.sleep(0)
         await self.wait(300)
@@ -194,6 +195,22 @@ class NoPowerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(home.items(), {"Decke": "off", "Gruppe": "ohne Strom"})
         self.assertEqual(len(home.log), 1)
         self.assertFalse(home.engine.lights_on(home.room))
+
+    async def test_lamp_of_a_light_group_with_an_exception(self) -> None:
+        """It is switched on its own, but the room only knows its group."""
+        for gone in (False, True):
+            with self.subTest(unavailable=gone):
+                home = LivingRoom(lights=[CEILING, GROUP])
+                home.room = home.engine.with_lamps(home.room, [CABINET])
+                self.assertEqual(home.room.lights, [CEILING, GROUP, CABINET])
+                home.cut()
+                if gone:
+                    for eid in (STRIP, CABINET, GROUP):  # the group forgets its lamps
+                        home.report(eid, "unavailable")
+                await home.off(CEILING, CABINET)
+                self.assertEqual(home.items(), {"Decke": "off", "Vitrine": "ohne Strom"})
+                self.assertEqual(len(home.log), 1)
+                self.assertFalse(home.engine._is_on(CABINET))
 
     async def test_with_power_it_stays_an_error(self) -> None:
         home = LivingRoom()

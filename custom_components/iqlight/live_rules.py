@@ -91,6 +91,17 @@ class LiveRules:
     def _entities(self, targets: list[str]) -> list[str]:
         return [eid for target in targets if (eid := self.engine._light_entity(target))]
 
+    def _singly(self, looks: dict[str, Look]) -> dict[str, Look]:
+        """`looks` plus what each lamp of a light group gets with its group: after an edit it
+        may have a look of its own, or no longer."""
+        out = dict(looks)
+        for eid, look in looks.items():
+            for lamp in self.engine.lamps_in(eid):
+                if lamp not in looks:
+                    single = isinstance(look, ProfileItem)
+                    out[lamp] = self.engine.single_item(look, lamp) if single else look
+        return out
+
     # ------------------------------------------------------- what motion gives
     def _look(
         self, lit: _Lit, mode: LightProfile
@@ -242,7 +253,7 @@ class LiveRules:
         mode = self.engine._get_mode()
         out: Looks = {}
         for lit in self._lit(mode):
-            out.setdefault(lit.room.id, {}).update(self._look(lit, mode)[0])
+            out.setdefault(lit.room.id, {}).update(self._singly(self._look(lit, mode)[0]))
         return out
 
     def changed(self, before: Looks) -> dict[str, set[str]]:
@@ -283,11 +294,14 @@ class LiveRules:
         jobs = []
         for lit in self._lit(mode):
             wanted = changed.get(lit.room.id, set())
-            looks, now = self._look(lit, mode)
+            given, now = self._look(lit, mode)
+            by_group = {
+                lamp for eid in wanted.intersection(given) for lamp in self.engine.lamps_in(eid)
+            }.difference(given)
             looks = {
                 eid: ProfileItem(entity_id=eid, state="on") if look is None else look
-                for eid, look in looks.items()
-                if eid in wanted and look != UNTOUCHED
+                for eid, look in self._singly(given).items()
+                if eid in wanted and eid not in by_group and look != UNTOUCHED
             }
             if looks:
                 self._remember_daylight(lit, looks, now)

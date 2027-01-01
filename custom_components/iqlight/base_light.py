@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterable
 from copy import deepcopy
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
@@ -102,9 +102,20 @@ class BaseLightControl:
     def _usable(self, room: Room, mode: LightProfile | None = None) -> BaseLight | None:
         """Like `config`, but the global default needs a lamp in the room it can dim."""
         cfg = self.config(room.id, mode)
-        if cfg is not None and cfg.dim_only and not self.targets(room, cfg):
+        if cfg is None:
             return None
-        return cfg
+        cfg = self.for_lamps(room, cfg)
+        return None if cfg.dim_only and not self.targets(room, cfg) else cfg
+
+    def for_lamps(self, room: Room, cfg: BaseLight) -> BaseLight:
+        """`cfg` with the look of a light group also for its lamps that `room` has apart."""
+        groups = self.engine.inside(room, room.lights)
+        looks = {
+            lamp: cfg.own[group]
+            for lamp, group in groups.items()
+            if lamp not in cfg.own and group in cfg.own
+        }
+        return replace(cfg, own={**cfg.own, **looks}) if looks else cfg
 
     def _dimmable(self, target: str) -> bool:
         entity = self.engine._light_entity(target)
@@ -183,7 +194,8 @@ class BaseLightControl:
             return [t for t in lamps if self.engine._light_entity(t) in covered] or lamps
         if cfg.dim_only:
             return [t for t in lamps if cfg.look(t).mode == "preset" or self._dimmable(t)]
-        return [t for t in lamps if not cfg.lights or t in cfg.lights]
+        groups = self.engine.inside(room, lamps)
+        return [t for t in lamps if not cfg.lights or groups.get(t, t) in cfg.lights]
 
     def exceptions(self, lamps: list[str], cfg: BaseLight) -> dict[str, LightChoice]:
         """What `own` says for these lamps, and which lamps of the room have no Grundlicht."""
@@ -230,7 +242,16 @@ class BaseLightControl:
         run = self.runs.get(room_id)
         if run is None or run.paused:
             return []
-        return [t for t in self._in(run, lamps, ON, CHECK) if self._state(t) == "on"]
+        mine = self._in(run, run.lamps, ON, CHECK)
+        return [t for t in lamps if self._state(t) == "on" and self._covered(t, mine)]
+
+    def _covered(self, target: str, mine: list[str]) -> bool:
+        """Is this one of `mine`, or a light group of which only such lamps are on?"""
+        if target in mine:
+            return True
+        entity = self.engine._light_entity(target)
+        lit = [lamp for lamp in self.engine.lamps_in(entity or "") if self._state(lamp) == "on"]
+        return bool(lit) and {self.engine._light_entity(t) for t in mine}.issuperset(lit)
 
     def leaves_traces(self, room: Room) -> dict[str, bool]:
         """Light entities whose last brightness was the base light's.
@@ -241,6 +262,7 @@ class BaseLightControl:
         cfg = self.config(room.id)
         if cfg is None or not self.engine.is_enabled(room.id):
             return {}
+        cfg = self.for_lamps(room, cfg)
         traces = {
             entity: "scene" in (cfg.light.mode, look.mode) or bool(look.kelvin or look.rgb)
             for target in self.targets(room, cfg)
@@ -249,7 +271,7 @@ class BaseLightControl:
         # The lamps of a light group may be switched on singly, see `split_groups`.
         apart = {self.engine._light_entity(target) for target in cfg.own}
         for entity, colour in list(traces.items()):
-            for lamp in self.engine.delivery.members(entity):
+            for lamp in self.engine.lamps_in(entity):
                 if lamp not in apart:
                     traces.setdefault(lamp, colour)
         return traces
@@ -258,13 +280,13 @@ class BaseLightControl:
         """Are all of these (lit) lamps base light, or will be with the next tick?"""
         run = self.runs.get(room.id)
         if run is not None:
-            return not run.paused and len(self._in(run, lamps, ON, CHECK)) == len(lamps)
+            mine = self._in(run, run.lamps, ON, CHECK)
+            return not run.paused and all(self._covered(t, mine) for t in lamps)
         cfg = self.config(room.id, mode)
-        return (
-            cfg is not None
-            and self._rule(cfg).state == DUE
-            and set(lamps) <= set(self.targets(room, cfg))
-        )
+        if cfg is None or self._rule(cfg).state != DUE:
+            return False
+        mine = self.targets(room, self.for_lamps(room, cfg))
+        return all(self._covered(t, mine) for t in lamps)
 
     def marked(self, room_id: str) -> set[str]:
         """Lamps that belong to the base light right now, even before it is sent."""
@@ -471,6 +493,8 @@ class BaseLightControl:
             await self.async_switch_off(room, lamps, f"Grundlicht aus ({why})")
 
     async def async_switch_off(self, room: Room, lamps: list[str], text: str) -> None:
+        # A lamp of a light group: perhaps the rules do not treat it on its own any more.
+        room = self.engine.with_lamps(room, lamps)
         with self.engine._action("base", room):
             await self.engine.lamps_off(room, lamps)
             self.engine._note(room, text)
@@ -503,7 +527,10 @@ class BaseLightControl:
         elif run is None or run.key != due.key:
             self._start(room, cfg, due.key)
             await self.async_send(room, "Grundlicht an")
-        elif run.config != cfg or (cfg.dim_only and run.targets != self.targets(room, cfg)):
+        elif run.config != cfg or (
+            (cfg.dim_only or self.engine.inside(room, room.lights))
+            and run.targets != self.targets(room, cfg)
+        ):
             # Also when a lamp turned up late and only now shows what it can do.
             await self._update(room, run, cfg)
         elif run.paused:
@@ -545,11 +572,28 @@ class BaseLightControl:
         run.config = deepcopy(cfg)
         run.targets = targets
         gone = [t for t in before if t not in run.targets]
-        dark = self._in(run, gone, ON)
+        # Lamps of a light group do what the group does, as long as they have no own rule.
+        groups = self.engine.inside(room, [*room.lights, *gone])
+        dark = [
+            t for t in self._in(run, gone, ON)
+            if t in room.lights or groups.get(t) not in targets
+        ]
+        dark += [
+            t for t in room.lights
+            if t not in targets
+            and t not in before
+            and run.lamps.get(groups.get(t)) == ON
+            and old.look(t).mode != "off"
+        ]
+        new = [t for t in run.targets if t not in before]
+        for target in [t for t in new if groups.get(t) in before]:
+            new.remove(target)
+            if (state := run.lamps.get(groups[target])) is not None:
+                run.lamps[target] = state
         self.drop(room.id, gone)
         if dark:
             await self.async_switch_off(room, dark, "Grundlicht aus (Leuchte abgewählt)")
-        new = self._claim(room, run, [t for t in run.targets if t not in before])
+        new = self._claim(room, run, new)
         if (old.light, old.own) != (run.config.light, run.config.own):
             await self.async_send(room, "Grundlicht angepasst")
         elif new:

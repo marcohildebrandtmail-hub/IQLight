@@ -1,6 +1,6 @@
-/* IQLight 0.62.0 · Tagesverlauf (day plan) tab · zero dependencies */
-import { callSave, draftBase, escapeHtml, openDraft } from "./iqlight-utils.js?v=0.62.0";
-import { DEFAULT_BEHAVIOR, effectiveRoomBehavior } from "./iqlight-rooms.js?v=0.62.0";
+/* IQLight 0.64.0 · Tagesverlauf (day plan) tab · zero dependencies */
+import { callSave, draftBase, escapeHtml, openDraft } from "./iqlight-utils.js?v=0.64.0";
+import { DEFAULT_BEHAVIOR, effectiveRoomBehavior } from "./iqlight-rooms.js?v=0.64.0";
 
 export const START_TYPES = [
   ["time", "Uhrzeit"],

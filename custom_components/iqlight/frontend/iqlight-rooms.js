@@ -1,4 +1,4 @@
-/* IQLight 0.62.0 · rooms tab and per-mode room rules · zero dependencies */
+/* IQLight 0.64.0 · rooms tab and per-mode room rules · zero dependencies */
 import {
   LIGHT_KIND_META,
   bindIconPicker,
@@ -15,15 +15,15 @@ import {
   percentToBrightness,
   renderIconPicker,
   roomKindMeta,
-} from "./iqlight-utils.js?v=0.62.0";
+} from "./iqlight-utils.js?v=0.64.0";
 import {
   bindLampMatch,
   dropLampMatch,
   lampMatchChanged,
   renderColorWay,
   renderLampMatch,
-} from "./iqlight-match.js?v=0.62.0";
-import { bindCardDrag } from "./iqlight-sort.js?v=0.62.0";
+} from "./iqlight-match.js?v=0.64.0";
+import { bindCardDrag } from "./iqlight-sort.js?v=0.64.0";
 import {
   EMPTY_BASE_LIGHT,
   activeBaseLight,
@@ -41,10 +41,11 @@ import {
   motionExceptions,
   motionLamps,
   renderMotionLamps,
+  withGroupLamps,
   renderSensorLamps,
   setLookField,
   usesGlobalBase,
-} from "./iqlight-base.js?v=0.62.0";
+} from "./iqlight-base.js?v=0.64.0";
 import {
   DEVICE_LIGHTS,
   activeDevices,
@@ -55,7 +56,7 @@ import {
   renderDeviceStatus,
   renderDeviceTargets,
   renderRoomDevices,
-} from "./iqlight-device.js?v=0.62.0";
+} from "./iqlight-device.js?v=0.64.0";
 
 export const SWITCH_ACTIONS = [
   ["ignore", "Nichts tun (Schalter gesperrt)"],
@@ -447,10 +448,10 @@ function motionByScene(defaults, rs, b, relay) {
 }
 
 /** What applies in the card „Bewegungsmelder“ on top of "Global". */
-function motionNotes({ room, rs, defaults, b, relay, global }) {
+function motionNotes({ room, rs, cat, defaults, b, relay, global }) {
   const own = global && rs?.motion_time_from && rs.motion_time_to;
   return [
-    b.motion_enabled && !motionByScene(defaults, rs, b, relay) ? exceptionCount(motionExceptions(room, rs).length) : "",
+    b.motion_enabled && !motionByScene(defaults, rs, b, relay) ? exceptionCount(motionExceptions(room, rs, cat).length) : "",
     variantCount((rs?.variants || []).length),
     b.motion_enabled && own ? `nur ${rs.motion_time_from}–${rs.motion_time_to} Uhr` : "",
   ].filter(Boolean).join(", ");
@@ -1213,9 +1214,10 @@ export function automationRoomSummary(room, cat, profiles = []) {
   for (const profile of profiles) {
     for (const eid of Object.keys(profile.rooms?.[room.id]?.automation_actions || {})) all.add(eid);
   }
-  const entries = [...all].map((eid) => [
-    eid, profiles.filter((p) => modeAutomationActions(room, p.rooms?.[room.id], p.id)[eid] === "on"),
-  ]);
+  const actions = profiles.map((p) => [p, modeAutomationActions(room, p.rooms?.[room.id], p.id)]);
+  const entries = [...all]
+    .filter((eid) => actions.some(([, own]) => eid in own)) // removed from every mode: gone
+    .map((eid) => [eid, actions.filter(([, own]) => own[eid] === "on").map(([p]) => p)]);
   if (!entries.length) return `<div class="item-meta" style="margin-top:8px;">Noch keine Automatisierung verknüpft.</div>`;
   return `<div class="room-automation-list" style="display:flex;flex-direction:column;gap:4px;margin-top:8px;">
     ${entries
@@ -1785,15 +1787,23 @@ function bindModeTargets(root, panel, settingsFor, markDirty) {
   bindDeviceTargets(root, panel, settingsFor, markDirty);
 }
 
-const AUTOMATION_ACTIONS = [["on", "Einschalten"], ["off", "Ausschalten"], ["keep", "Unverändert lassen"]];
+const AUTOMATION_ACTIONS = [["on", "Einschalten"], ["off", "Ausschalten"]];
 
+/** What this mode does with each automation. "keep" means removed: the mode leaves it alone. */
 function modeAutomationActions(room, rs, modeId) {
-  return {
+  const actions = {
     ...Object.fromEntries(Object.entries(room.automations || {}).map(([eid, modes]) =>
       [eid, modes.includes(modeId) ? "on" : "off"]
     )),
     ...rs?.automation_actions,
   };
+  return Object.fromEntries(Object.entries(actions).filter(([, action]) => action !== "keep"));
+}
+
+/** Takes an automation out of this mode. An older room-wide assignment needs the explicit "keep". */
+export function removeModeAutomation(room, rs, eid) {
+  if (eid in (room.automations || {})) (rs.automation_actions ||= {})[eid] = "keep";
+  else delete rs.automation_actions?.[eid];
 }
 
 function renderModeAutomations(room, rs, profile, cat, openSubPanels, queries) {
@@ -1801,18 +1811,25 @@ function renderModeAutomations(room, rs, profile, cat, openSubPanels, queries) {
   const actions = modeAutomationActions(room, rs, profile.id);
   const free = (cat.automations || []).filter((entry) => !(entry.entity_id in actions));
   const query = queries[`automation:${room.id}`] || "";
-  const rows = Object.entries(actions).map(([eid, action]) =>
-    `<label class="field">${escapeHtml(nameOf(cat, eid))}
-      <select data-mode-automation="${rid}|${escapeHtml(eid)}">${options(AUTOMATION_ACTIONS, action)}</select>
-    </label>`
-  ).join("");
+  const rows = Object.entries(actions).map(([eid, action]) => {
+    const name = escapeHtml(nameOf(cat, eid));
+    return `<div class="auto-row">
+      <label class="field">${name}
+        <select data-mode-automation="${rid}|${escapeHtml(eid)}">${options(AUTOMATION_ACTIONS, action)}</select>
+      </label>
+      <button type="button" class="device-remove" aria-label="${name} entfernen" title="Aus der Liste entfernen" data-mode-auto-rm="${escapeHtml(eid)}"><ha-icon icon="mdi:close"></ha-icon></button>
+    </div>`;
+  }).join("");
   return renderFoldCard({
     scope: room.id, part: "automations", openSubPanels, icon: "mdi:robot-outline",
     label: "Automatisierungen", info: Object.keys(actions).length ? String(Object.keys(actions).length) : "",
   }, `<div data-automation-editor="${rid}">
     <div class="form-grid compact">${rows}</div>
     <div class="device-picker" style="margin-top:8px;">
-      <input type="search" data-mode-auto-search value="${escapeHtml(query)}" aria-label="Automatisierungen durchsuchen" placeholder="Automatisierung suchen" />
+      <label class="search">
+        <ha-icon icon="mdi:magnify"></ha-icon>
+        <input type="search" data-mode-auto-search value="${escapeHtml(query)}" aria-label="Automatisierungen durchsuchen" placeholder="Automatisierung suchen" />
+      </label>
       <select data-mode-auto-choice aria-label="Automatisierung auswählen">${automationOptionsHtml(free, query)}</select>
       <button type="button" class="btn btn-primary" data-mode-auto-add disabled aria-label="Automatisierung hinzufügen"><ha-icon icon="mdi:plus"></ha-icon></button>
     </div>
@@ -1828,17 +1845,7 @@ function bindModeAutomations(root, panel, profile, settingsFor, markDirty) {
     const add = editor.querySelector("[data-mode-auto-add]");
     const key = `automation:${rid}`;
     const set = (eid, action) => {
-      const rs = settingsFor(rid);
-      // A new entry set to "unchanged" has no assignment. Keep explicit overrides
-      // for older room-wide assignments so this mode can opt out.
-      if (action === "keep" && !(eid in (room.automations || {}))) {
-        delete rs.automation_actions?.[eid];
-        markDirty();
-        panel._render();
-        return;
-      } else {
-        (rs.automation_actions ||= {})[eid] = action;
-      }
+      (settingsFor(rid).automation_actions ||= {})[eid] = action;
       markDirty();
     };
     editor.querySelector("[data-mode-auto-search]").addEventListener("input", (ev) => {
@@ -1857,6 +1864,13 @@ function bindModeAutomations(root, panel, profile, settingsFor, markDirty) {
     });
     editor.querySelectorAll("[data-mode-automation]").forEach((el) =>
       el.addEventListener("change", () => set(el.dataset.modeAutomation.split("|")[1], el.value))
+    );
+    editor.querySelectorAll("[data-mode-auto-rm]").forEach((el) =>
+      el.addEventListener("click", () => {
+        removeModeAutomation(room, settingsFor(rid), el.dataset.modeAutoRm);
+        markDirty();
+        panel._render();
+      })
     );
   }
 }
@@ -3631,9 +3645,11 @@ function renderMotionSensorRow(room, rs, eid, cat, openSubPanels, { effOffAction
   const lamps = sensorLamps(room, rs, eid);
   const looks = () => {
     const scenes = slotOptionsScenes(cat, room);
-    const scenesByLamp = new Map(lamps.map((lamp) => [lamp, scenesOfLamp(cat, lamp)]));
+    const all = withGroupLamps(room, cat, lamps);
+    const scenesByLamp = new Map(all.map((lamp) => [lamp, scenesOfLamp(cat, lamp)]));
     return renderSensorLamps(room, cat, eid, lamps, ov.light_overrides || {}, inherited === "Global",
-      (lamp) => scenes.filter((scene) => sensorSceneTargets(cat, scene, lamps, lamp, scenesByLamp).length)
+      (lamp) => scenes.filter((scene) => sensorSceneTargets(cat, scene, all, lamp, scenesByLamp).length),
+      openSubPanels
     );
   };
   return `<div class="motion-sensor">
@@ -3724,7 +3740,7 @@ export function renderSingleRoomModeBody(profile, room, cat, openSubPanels = nul
 
   // A scene for the whole room goes before the exceptions of single lamps.
   const byScene = motionByScene(defaults, rs, b, relay);
-  const exceptions = b.motion_enabled && !byScene ? motionExceptions(room, rs).length : 0;
+  const exceptions = b.motion_enabled && !byScene ? motionExceptions(room, rs, cat).length : 0;
 
   const globalLuxSensor = defaults.motion_lux_sensor || room.lux_sensor;
   // Say plainly where the lux sensor comes from: the global defaults may leave
@@ -4384,7 +4400,7 @@ export function renderModeRooms(panel) {
           const b = effectiveRoomBehavior(defaults, rs);
           const hasOwn =
             rs.off.length ||
-            motionExceptions(room, rs).length ||
+            motionExceptions(room, rs, cat).length ||
             ownTargetCount(room, rs) || Object.keys(rs.power_rules || {}).length ||
             Object.keys(rs.automation_actions || {}).length ||
             room.light_devices?.length || rs.device_lights.length ||
@@ -4924,7 +4940,8 @@ function bindSingleRoomModeEvents(panel, p, { onDirty = null, root = null } = {}
           const cat = panel._catalog || {};
           const scene = (cat.scenes || []).find((entry) => entry.entity_id === el.value);
           if (room && scene) {
-            const targets = sensorSceneTargets(cat, scene, sensorLamps(room, settingsFor(rid), eid), lamp);
+            const lamps = withGroupLamps(room, cat, sensorLamps(room, settingsFor(rid), eid));
+            const targets = sensorSceneTargets(cat, scene, lamps, lamp);
             for (const target of targets) if (target !== lamp) removeSensorLook(looks, target);
             for (const target of targets) {
               looks[target] = { ...draft };

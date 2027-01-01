@@ -263,6 +263,14 @@ class RuntimeTests(RuntimeCase):
             self.assertEqual(group["lights"], [led, inside])
             self.assertEqual(group["lights_on"], enabled)
 
+    def test_a_lamp_of_a_light_group_is_displayed_where_the_group_is(self) -> None:
+        group = {"lights": ["light.spot", "light.led"], "lights_on": ["light.spot", "light.led"],
+                 "base_lights": [], "can_shorten": True, "inside": {"light.spot": "light.hue"}}
+        status = {"garage": {"groups": [group]}, "yard": {"groups": []}}
+        runtime_mod._display_groups(status, {"light.hue": "yard"})
+        self.assertEqual(status["yard"]["display_lights_on"], ["light.spot"])
+        self.assertEqual(status["garage"]["display_lights_on"], ["light.led"])
+
     async def test_a_new_mode_ends_the_test_light(self) -> None:
         base = {"enabled": True, "always": True, "light": {"brightness_pct": 1}}
         for activate, brightness in (("keep", 200), ("light", 128)):

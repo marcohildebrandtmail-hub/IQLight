@@ -1481,6 +1481,15 @@ class ModeRoomSettings:
     # „Ausnahmen“ while the room follows the mode: lamps with another Grundlicht or none.
     base_light_overrides: dict[str, LightChoice] = field(default_factory=dict)
 
+    def lamps_apart(self) -> list[str]:
+        """Lamps that have something of their own on motion or as Grundlicht. The room may
+        only have them as part of a light group."""
+        base = self.base_light_overrides if self.use_global_base_light else self.base_light.own
+        sensors = (sensor.light_overrides for sensor in self.sensor_overrides.values())
+        return list(dict.fromkeys(
+            lamp for looks in (self.motion_light_overrides, base, *sensors) for lamp in looks
+        ))
+
     @property
     def has_base_light(self) -> bool:
         """A light the mode itself sets in this room goes before the Grundlicht."""

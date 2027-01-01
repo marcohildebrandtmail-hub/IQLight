@@ -34,10 +34,13 @@ class NoPower:
         hass: HomeAssistant,
         get_rooms: Callable[[], Iterable[Room]] = tuple,
         on_found: Callable[[], None] = lambda: None,
+        lamps_in: Callable[[str], list[str]] = lambda _light: [],
     ) -> None:
         self.hass = hass
         self._get_rooms = get_rooms
         self._on_found = on_found
+        # The lamps of a light group, also while it is unreachable and does not tell.
+        self._lamps_in = lamps_in
         # Lamp -> the states it got stuck with and the switches that were off then.
         self._stuck: dict[str, tuple[list[Any], set[str]]] = {}
 
@@ -49,9 +52,14 @@ class NoPower:
                 eid for eid in room.power_switches
                 if getattr(self.hass.states.get(eid), "state", None) == "off"
             ]
-            if off and lamp in single_lamps(self.hass, expand_targets(self.hass, room.lights)):
+            if off and lamp in self._lamps_of(room):
                 out.update(off)
         return out
+
+    def _lamps_of(self, room: Room) -> list[str]:
+        lights = expand_targets(self.hass, room.lights)
+        members = [lamp for light in lights for lamp in self._lamps_in(light)]
+        return single_lamps(self.hass, [*lights, *members])
 
     def lacks(self, entity_id: str) -> bool:
         """Is this lamp without power? For a group: every lamp in it that is not off."""

@@ -123,7 +123,9 @@ def _display_groups(status: dict[str, dict[str, Any]], overrides: dict[str, str]
     affected = set(overrides.values())
     for rid, data in status.items():
         for group in data["groups"]:
-            if not any(light in overrides for light in group["lights"]):
+            inside = group.get("inside", {})
+            # A lamp of a light group goes where the group goes.
+            if not any(inside.get(light, light) in overrides for light in group["lights"]):
                 shown.setdefault(rid, []).append(group)
                 continue
             affected.add(rid)
@@ -133,7 +135,8 @@ def _display_groups(status: dict[str, dict[str, Any]], overrides: dict[str, str]
                     continue
                 if light in overrides:
                     assigned.add(light)
-                by_room.setdefault(overrides.get(light, rid), []).append(light)
+                home = overrides.get(inside.get(light, light), rid)
+                by_room.setdefault(home, []).append(light)
             for dest, lights in by_room.items():
                 shown.setdefault(dest, []).append({
                     **group,
