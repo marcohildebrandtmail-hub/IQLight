@@ -1,5 +1,5 @@
-/* IQLight 0.61.2 · Grundlicht: weak light instead of "off", per room and mode */
-import { escapeHtml } from "./iqlight-utils.js?v=0.61.2";
+/* IQLight 0.61.3 · Grundlicht: weak light instead of "off", per room and mode */
+import { escapeHtml } from "./iqlight-utils.js?v=0.61.3";
 import {
   CONDITION_STATES,
   automationOptionsHtml,
@@ -25,8 +25,8 @@ import {
   slotOptionsScenes,
   switchedOffHint,
   targetLights,
-} from "./iqlight-rooms.js?v=0.61.2";
-import { renderColorWay } from "./iqlight-match.js?v=0.61.2";
+} from "./iqlight-rooms.js?v=0.61.3";
+import { renderColorWay } from "./iqlight-match.js?v=0.61.3";
 
 export const EMPTY_BASE_LIGHT = {
   enabled: false,
@@ -958,7 +958,7 @@ export function bindBaseLight(root, panel, { settingsFor, markDirty, profile = n
       });
       if (res.state) panel._state = res.state;
       const failed = res.result?.errors?.length ? ` (${res.result.errors.length} Hinweise)` : "";
-      panel._showToast(`Test ausgeführt · ${res.result?.applied || 0} geschaltet${failed}`);
+      panel._showToast(`Test läuft 30 Sekunden · ${res.result?.applied || 0} geschaltet${failed}`);
     } catch (err) {
       panel._showToast(`Test fehlgeschlagen: ${err?.message || err}`, true);
     }

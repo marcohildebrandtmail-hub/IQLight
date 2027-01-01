@@ -1,4 +1,4 @@
-/* IQLight 0.61.2 · rooms tab and per-mode room rules · zero dependencies */
+/* IQLight 0.61.3 · rooms tab and per-mode room rules · zero dependencies */
 import {
   LIGHT_KIND_META,
   bindIconPicker,
@@ -15,15 +15,15 @@ import {
   percentToBrightness,
   renderIconPicker,
   roomKindMeta,
-} from "./iqlight-utils.js?v=0.61.2";
+} from "./iqlight-utils.js?v=0.61.3";
 import {
   bindLampMatch,
   dropLampMatch,
   lampMatchChanged,
   renderColorWay,
   renderLampMatch,
-} from "./iqlight-match.js?v=0.61.2";
-import { bindCardDrag } from "./iqlight-sort.js?v=0.61.2";
+} from "./iqlight-match.js?v=0.61.3";
+import { bindCardDrag } from "./iqlight-sort.js?v=0.61.3";
 import {
   EMPTY_BASE_LIGHT,
   activeBaseLight,
@@ -44,7 +44,7 @@ import {
   renderSensorLamps,
   setLookField,
   usesGlobalBase,
-} from "./iqlight-base.js?v=0.61.2";
+} from "./iqlight-base.js?v=0.61.3";
 import {
   DEVICE_LIGHTS,
   activeDevices,
@@ -55,7 +55,7 @@ import {
   renderDeviceStatus,
   renderDeviceTargets,
   renderRoomDevices,
-} from "./iqlight-device.js?v=0.61.2";
+} from "./iqlight-device.js?v=0.61.3";
 
 export const SWITCH_ACTIONS = [
   ["ignore", "Nichts tun (Schalter gesperrt)"],

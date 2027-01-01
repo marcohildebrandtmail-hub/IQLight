@@ -27,6 +27,7 @@ from .delivery import PROFILE_SCOPE, SmartDelivery, is_available, needs_verify
 from .device_light import DeviceLightControl
 from .device_triggers import DEVICE_TRIGGER_DOMAIN
 from .group_members import group_members
+from .light_test import LightTests
 from .live_rules import LiveRules
 from .models import Configuration, ExecutionResult, LightProfile, ProfileItem
 from .quiet_lock import QuietLocks
@@ -248,6 +249,7 @@ class RoomEngine:
         self.quiet = QuietLocks(self)
         self.auto = AutoOff(now, self._is_on)
         self.live = LiveRules(self)
+        self.tests = LightTests(self)
         self.devices = DeviceLightControl(self, hass, self.delivery)
         # From here on the rooms see lamps with a Gerätelicht as if there was no device.
         self.hass = self.delivery.hass = self.devices.view
@@ -416,6 +418,7 @@ class RoomEngine:
         return self._commands.get(group.id, 0), self._commands.get(self._scope(group), 0)
 
     def _cancel_room_delivery(self, room_id: str) -> None:
+        self.tests.taken(room_id)
         self._commands[room_id] = self._commands.get(room_id, 0) + 1
         for scope in self._room_scopes(room_id):
             self.delivery.cancel_scope(scope, notify=False)
@@ -427,6 +430,7 @@ class RoomEngine:
 
     def _prepare_delivery(self, room: Room, *, grouped: bool) -> str:
         if grouped and room.has_targets:
+            self.tests.taken(room.id, room.lights)
             # Supersede only these lights in any pending room-wide mode command.
             self.delivery.cancel_items(room.id, expand_targets(self.hass, room.lights))
             scope = self._scope(room)
@@ -1159,7 +1163,9 @@ class RoomEngine:
 
     def shows_test_light(self, room_id: str) -> bool:
         tested_at = self._tested_at.get(room_id)
-        return tested_at is not None and self._now() - tested_at < TEST_LIGHT_SECONDS
+        return self.tests.running(room_id) or (
+            tested_at is not None and self._now() - tested_at < TEST_LIGHT_SECONDS
+        )
 
     async def async_test_light(
         self, room: Room, brightness_pct: int, kelvin: int
@@ -1192,20 +1198,29 @@ class RoomEngine:
     async def async_preview_base(
         self, room: Room, settings: ModeRoomSettings, part: str
     ) -> ExecutionResult:
-        """Live-test the Grundlicht ("light") or what motion gives ("motion")."""
+        """Live-test the Grundlicht ("light") or what motion gives ("motion").
+
+        Only for a few seconds, see light_test.py.
+        """
         room = room.with_mode_targets(settings)
         base = settings.base_light
-        with self._action("manual", room):
+        with self._action("manual", room) as action:
             if part == "motion":
-                return await self._preview_motion(room, settings)
-            lamps = self.base.targets(room, base)
-            return await self.apply_choice(
-                room,
-                lamps,
-                base.light,
-                "Vorschau Grundlicht",
-                own=self.base.exceptions(lamps, base),
-            )
+                lamps = [t for group in self._motion_groups(room) for t in group.lights]
+                self.tests.start(room.id, lamps, action)
+                res = await self._preview_motion(room, settings)
+            else:
+                lamps = self.base.targets(room, base)
+                self.tests.start(room.id, lamps, action)
+                res = await self.apply_choice(
+                    room,
+                    lamps,
+                    base.light,
+                    "Vorschau Grundlicht",
+                    own=self.base.exceptions(lamps, base),
+                )
+            self.tests.light_is_on(room.id)
+        return res
 
     async def _preview_motion(self, room: Room, settings: ModeRoomSettings) -> ExecutionResult:
         # A light the mode itself sets would keep the motion light of the Grundlicht away.
@@ -1982,7 +1997,14 @@ class RoomEngine:
         if rs.off_soon:
             self._note(room, "Bewegung → Timer wieder normal")
         self._cancel_off(rs)
-        if self.lights_on(room) and not self.base.showing(room.id, room.lights):
+        if self.tests.holds_motion(room, sensor):
+            self._note(room, "Bewegung während des Tests → zählt danach")
+            return False
+        if (
+            self.lights_on(room)
+            and not self.base.showing(room.id, room.lights)
+            and not self.tests.only_light(room)
+        ):
             changes_look = (
                 override is not None
                 and (override.rgb_color is not None or override.scene or override.light_overrides)
@@ -2274,6 +2296,11 @@ class RoomEngine:
         async def _run_off() -> None:
             rs.off_cancel = None
             rs.off_at = None
+            if (left := self.tests.seconds_left(room)) is not None:
+                # After the test the normal light is back, and then it goes off.
+                rs.off_cancel = self._call_later(left + OFF_SOON_SECONDS, _off)
+                rs.off_at = self._now() + left + OFF_SOON_SECONDS
+                return
             if (
                 not self.is_enabled(room.id)
                 or not rs.auto_on
@@ -3935,6 +3962,7 @@ class RoomEngine:
         self.delivery.stop()
         self.devices.stop()
         self.quiet.clear()
+        self.tests.clear()
         for rs in self.states.values():
             self._cancel_off(rs)
             self._cancel_pause(rs)
@@ -3955,6 +3983,7 @@ class RoomEngine:
     def forget_room(self, room_id: str) -> None:
         """The room was deleted: also drop contacts still waiting for their delay."""
         self.reset_room(room_id)
+        self.tests.clear(room_id)
         self.base.clear(room_id)
         self._forget_contacts(room_id)
         for key in [k for k in self._window_pending if k[0] == room_id]:

@@ -55,6 +55,7 @@ class FakeHass:
     def __init__(self) -> None:
         self.states = FakeStates()
         self.services = FakeServices(self.states)
+        self._ent_reg = None
 
 
 class Clock:

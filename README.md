@@ -37,6 +37,15 @@ Bereits in IQLight angelegte Geräte und abweichende Zuordnungen bleiben erhalte
 
 IQLight übernimmt keine vorhandenen Home-Assistant-Automatisierungen für das Gerät. Falls eine Automatisierung bereits dieselbe Leuchte für dasselbe Gerät schaltet, deaktiviere sie vor dem Aktivieren der entsprechenden Regel, damit beide Steuerungen einander nicht stören.
 
+## Testlicht endet von selbst (v0.61.3)
+
+**„Grundlicht testen“ und „Licht bei Bewegung testen“ halten das Testlicht höchstens 30 Sekunden.** Danach läuft der Raum normal weiter. Vorher blieb nach dem Test zum Beispiel 1 % stehen, auch wenn sich jemand bewegte.
+
+- Nach dem Test zeigen die Leuchten wieder, was sie vorher gezeigt haben. War das Licht durch Bewegung an, ist es wieder das Licht bei Bewegung. War es aus, geht es wieder aus.
+- Bewegung während des Tests ändert das Testlicht nicht, sie zählt direkt danach.
+- Lichtschalter, Fensterregeln und ein neuer Modus beenden den Test sofort.
+- Jeder weitere Druck auf einen der beiden Knöpfe startet neue 30 Sekunden.
+
 ## RGB oder RGBW direkt bei den Lichtern des Raums (v0.61.1)
 
 Die Auswahl **Farbe weitergeben als RGB | RGBW** steht jetzt auch unter **Räume → ⋯ → Bearbeiten → Lichter, WLED & Presets**, direkt bei jeder Leuchte mit Weißkanal. Seit v0.61.2 liegt um beide ein gemeinsamer Rahmen, denn die Auswahl gilt nur für diese eine Leuchte. Es ist dieselbe Einstellung wie bei den Farben im nächsten Abschnitt. Sie erscheint gleich nach dem Hinzufügen einer Leuchte und gilt sofort. Auf **Speichern** musst du nur tippen, wenn du sonst etwas am Raum geändert hast, zum Beispiel eine neue Leuchte.
@@ -55,7 +64,7 @@ Die Wahl gehört zur Leuchte und gilt sofort und überall, wo IQLight sie schalt
 **Neben jedem Farbfeld stehen jetzt R, G und B zum Eintippen**, jeweils von 0 bis 255. Die Helligkeit steht wie bisher als Prozentzahl daneben oder darüber. Das gilt beim Grundlicht und bei den Bewegungsmeldern, dort auch für einzelne Leuchten, außerdem in den Zustandsvarianten und bei „Licht einschalten“ beim Modus-Start. In den Listen mit einzelnen Leuchten beim Modus-Start gibt es weiter nur das Farbfeld.
 
 - Farbfeld und Zahlen zeigen immer dieselbe Farbe. Du kannst also grob antippen und dann die Zahlen anpassen.
-- Mit **„Grundlicht testen“** siehst du die Werte sofort an der Leuchte, auch vor dem Speichern.
+- Mit **„Grundlicht testen“** siehst du die Werte 30 Sekunden lang an der Leuchte, auch vor dem Speichern.
 - R, G und B legen den Farbton fest, die Helligkeit in Prozent kommt dazu. Für schwaches Licht stellst du deshalb die Prozentzahl herunter, nicht die drei Farbwerte.
 - Hat eine Leuchte einen eigenen Weißkanal (RGBW), rechnet Home Assistant den Weißanteil heraus. Seit v0.61.0 kannst du das abschalten, siehe oben.
 
@@ -158,7 +167,7 @@ Beim Grundlicht ging es schon, jetzt geht es auch bei Bewegung: Jede dimmbare La
 - Wähle eine Lampe und stelle Helligkeit und Lichtfarbe ein. Alle anderen bekommen weiter das normale Licht bei Bewegung.
 - Mit der Lichtfarbe **„Wie die anderen Lampen“** ändert sich nur die Helligkeit. Folgt der Raum dem Tagesverlauf, wandert der Weißton weiter mit.
 - Im Tagesverlauf hat eine abweichende Lampe zu jeder Tageszeit dieselbe Helligkeit. Feste Werte und Szenen einer einzelnen Tagesphase gehen vor.
-- **Licht bei Bewegung testen** zeigt das Ergebnis sofort, auch vor dem Speichern.
+- **Licht bei Bewegung testen** zeigt das Ergebnis 30 Sekunden lang, auch vor dem Speichern.
 - Schaltet der Raum bei Bewegung eine Szene, bestimmt sie weiter alle ihre Lampen. Relais gehen nur an oder aus.
 
 ## Modus „Geburtstag“ (v0.45.2)

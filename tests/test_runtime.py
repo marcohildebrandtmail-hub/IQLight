@@ -263,6 +263,21 @@ class RuntimeTests(RuntimeCase):
             self.assertEqual(group["lights"], [led, inside])
             self.assertEqual(group["lights_on"], enabled)
 
+    async def test_a_new_mode_ends_the_test_light(self) -> None:
+        base = {"enabled": True, "always": True, "light": {"brightness_pct": 1}}
+        for activate, brightness in (("keep", 200), ("light", 128)):
+            self._add_mode("abend", {
+                "use_global_activate": False,
+                "on_activate": activate,
+                "behavior": {"activate_brightness_pct": 50},
+            })
+            self.hass.states.set(LIGHT, "on", brightness=200)
+            await self.rt.preview_room_mode(self.room.id, {"base_light": base}, base_part="light")
+            self.assertEqual(self.hass.states.get(LIGHT).attributes["brightness"], 3)
+            await self.rt.activate_profile("abend")
+            self.assertEqual(self.hass.states.get(LIGHT).attributes["brightness"], brightness)
+            self.assertFalse(self.rt.rooms.tests.running(self.room.id))
+
     async def test_deleting_the_active_mode_hands_its_light_to_motion(self) -> None:
         self._add_mode(
             "party",
