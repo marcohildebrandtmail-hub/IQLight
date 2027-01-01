@@ -728,6 +728,8 @@ class IQLightRuntime:
 
         @callback
         def _on_service(event: Event) -> None:
+            if check.is_own(event.context):
+                return
             call = (
                 event.data.get("domain", ""),
                 event.data.get("service", ""),

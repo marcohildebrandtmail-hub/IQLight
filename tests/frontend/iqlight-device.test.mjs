@@ -241,6 +241,65 @@ test("the fields of a device", () => {
   assert.match(editor(device("r", "R", { lights: [] })), /data-dv-test="kueche\|0" disabled/);
 });
 
+const STRIPS = {
+  ...cat,
+  lights: [
+    { entity_id: "light.alles", name: "Alles", members: ["light.links", "light.segment"] },
+    { entity_id: "light.segment", name: "Segment 0", supported_color_modes: ["rgb"] },
+    ...cat.lights,
+  ],
+  wled_devices: [
+    { entity_id: "wled_device.tv", name: "TV-Streifen", light_entity_id: "light.master", light_entity_ids: ["light.master", "light.segment"],
+      preset_entity_id: "select.tv", options: ["TV <an>", "Abend"] },
+    { entity_id: "wled_device.regal", name: "Regal", light_entity_id: "light.regal", preset_entity_id: "select.regal", options: ["Abend"] },
+    { entity_id: "wled_device.ohne", name: "Ohne", light_entity_id: "light.ohne", preset_entity_id: null, options: [] },
+  ],
+};
+const stripEditor = (more) => {
+  const rule = device("tv", "TV", more);
+  return renderDeviceLights(ROOM, rules(rule), STRIPS, new Set(["card:kueche:device_lights:open", "device:kueche:tv:open"]));
+};
+
+test("a WLED strip can load a preset", () => {
+  const plain = stripEditor({ lights: ["wled_device.tv"] });
+  assert.match(plain, /<select data-dv="kueche\|0\|preset"><option value="" selected>Helligkeit und Farbe/);
+  assert.match(plain, /<option value="TV &lt;an&gt;" *>Preset TV &lt;an&gt;</);
+  assert.match(plain, /brightness_pct/);
+  // The strip is the same one, whichever of its lamps has been chosen and is active now.
+  for (const id of ["wled_device.tv", "light.master", "light.segment"]) {
+    const html = stripEditor({ lights: [id], preset: "TV <an>" });
+    assert.match(html, /<option value="TV &lt;an&gt;" selected>/);
+    assert.match(html, /lädt das Preset einmal/);
+    assert.doesNotMatch(html, /brightness_pct|kelvin/);
+  }
+  const group = stripEditor({ lights: ["light.alles"], preset: "Abend" });
+  assert.match(group, /Für die übrigen Leuchten:[^]*brightness_pct/);
+  const several = stripEditor({ lights: ["wled_device.tv", "wled_device.regal"], preset: "TV <an>" });
+  assert.match(several, /WLED-Streifen zeigen/);
+  assert.match(several, /<option value="Abend" *>Preset Abend</);
+  assert.match(several, /selected>Preset TV &lt;an&gt; \(gerade nicht gefunden\)/);
+  for (const lights of [["light.links"], ["wled_device.ohne"], ["light.relais"]]) {
+    assert.doesNotMatch(stripEditor({ lights, preset: "Abend" }), /\|preset"|lädt das Preset/);
+  }
+});
+
+test("the summary names the preset", () => {
+  const text = (more) => deviceSummary(device("tv", "TV", more), STRIPS).split(" · ")[1];
+  const bright = "100\u00a0%, Kaltweiß 6500 K";
+  assert.equal(text({ lights: ["wled_device.tv"], preset: "Abend" }), "Preset Abend");
+  assert.equal(text({ lights: ["wled_device.tv"] }), bright);
+  assert.equal(text({ lights: ["light.alles"], preset: "Abend" }), `Preset Abend, sonst ${bright}`);
+  assert.equal(text({ lights: ["light.segment", "light.relais"], preset: "Abend" }), "Preset Abend, sonst an");
+  assert.equal(text({ lights: ["light.links"], preset: "Abend" }), bright);
+});
+
+test("off when the device is finished", () => {
+  const html = editor(device("o", "Ofen", { after: "off" }));
+  assert.match(html, /<option value="off" selected>Ausschalten/);
+  assert.match(html, /auch wenn im Raum Grundlicht gilt/);
+  assert.doesNotMatch(editor(device("o", "Ofen")), /gehen danach aus/);
+});
+
 test("a time window or the sun", () => {
   const times = { time_from: "20:00", time_to: "07:00" };
   const html = editor(device("o", "Ofen", times));
@@ -295,6 +354,10 @@ test("typed values stay in their limits", () => {
   assert.equal(rule.kelvin, null);
   set("color", "kelvin");
   assert.equal(rule.kelvin, 6500);
+  set("preset", "Abend");
+  assert.equal(rule.preset, "Abend");
+  set("preset", "");
+  assert.equal(rule.preset, null);
   set("max_minutes", "30");
   set("time_from", "20:00");
   set("time_to", "");

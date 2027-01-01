@@ -20,7 +20,7 @@ from .const import DOMAIN
 from .device_triggers import async_discover_device_triggers
 from .group_members import group_members
 from .models import ProfileItem, entity_domain
-from .wled_devices import WLED_DEVICE_PREFIX, device_light, device_preset
+from .wled_devices import WLED_DEVICE_PREFIX, device_entities, device_light, device_preset
 
 _UNAVAILABLE_STATES = {"unavailable", "unknown", "none", ""}
 
@@ -568,6 +568,12 @@ def _wled_devices(
                 "platform": "wled",
                 "state": state.state if state else "unavailable",
                 "light_entity_id": light,
+                # Which of them is `light` depends on what the strip shows right now.
+                "light_entity_ids": sorted(
+                    entry.entity_id
+                    for entry in device_entities(hass, target)
+                    if entry.entity_id.startswith("light.")
+                ),
                 "preset_entity_id": preset,
                 "options": (
                     list(preset_state.attributes.get("options") or []) if preset_state else []

@@ -1,5 +1,5 @@
-/* IQLight 0.64.0 · Gerätelicht: lamps that are bright while a device is running or open */
-import { clone, escapeHtml } from "./iqlight-utils.js?v=0.64.0";
+/* IQLight 0.65.0 · Gerätelicht: lamps that are bright while a device is running or open */
+import { clone, escapeHtml } from "./iqlight-utils.js?v=0.65.0";
 import {
   automationOptionsHtml,
   findEntry,
@@ -14,7 +14,7 @@ import {
   setSubPanelOpen,
   targetChoice,
   targetLights,
-} from "./iqlight-rooms.js?v=0.64.0";
+} from "./iqlight-rooms.js?v=0.65.0";
 
 /** Not a flag like those of the other cards: there is no global Gerätelicht. */
 export const DEVICE_LIGHTS = "device_lights";
@@ -27,6 +27,7 @@ export const EMPTY_DEVICE_LIGHT = {
   lights: [],
   brightness_pct: 100,
   kelvin: 6500,
+  preset: null,
   follow_seconds: 2,
   max_minutes: null,
   after: "room",
@@ -43,7 +44,13 @@ const KINDS = [
 const AFTER = [
   ["room", "Aktuelles Raumlicht"],
   ["before", "Vorheriger Zustand"],
+  ["off", "Ausschalten"],
 ];
+const AFTER_HINT = {
+  room: "Die Leuchten zeigen danach, was im Raum inzwischen gilt, zum Beispiel Grundlicht, Licht durch Bewegung oder aus.",
+  before: "Die Leuchten zeigen danach wieder, was sie vor dem Gerät gezeigt haben.",
+  off: "Die Leuchten gehen danach aus, auch wenn im Raum Grundlicht gilt. Sie bleiben aus, bis Bewegung oder der Lichtschalter das Licht im Raum wieder einschaltet.",
+};
 const SUN = [
   ["down", "Sonne ist untergegangen"],
   ["up", "Sonne ist aufgegangen"],
@@ -162,14 +169,16 @@ function triggerText(trigger, cat, hass) {
 export function deviceSummary(rule, cat, hass = null) {
   const missing = missingIn(rule);
   if (missing) return missing;
-  const relays = rule.lights.every((id) => isRelayTarget(cat, id));
+  const { strips, others } = splitStrips(cat, rule.lights);
+  const preset = rule.preset && strips.length ? `Preset ${rule.preset}` : "";
   const color = rule.kelvin ? `, ${kelvinLabel(rule.kelvin)}` : "";
+  const light = needsValues(cat, strips, others, preset) ? `${rule.brightness_pct}\u00a0%${color}` : "an";
   const time = rule.sun
     ? ` · nur ${rule.sun === "up" ? "nach Sonnenaufgang" : "nach Sonnenuntergang"}`
     : rule.time_from && rule.time_to ? ` · ${rule.time_from} bis ${rule.time_to}` : "";
   return `${rule.triggers.map((t) => triggerText(t, cat, hass)).join(" oder ")} → ${rule.lights
     .map((id) => nameOf(cat, id))
-    .join(", ")} · ${relays ? "an" : `${rule.brightness_pct}\u00a0%${color}`}${time}`;
+    .join(", ")} · ${preset && !others.length ? preset : [preset, light].filter(Boolean).join(", sonst ")}${time}`;
 }
 
 const splitStates = (text) => String(text || "").split(",").map((s) => s.trim()).filter(Boolean);
@@ -194,6 +203,20 @@ function lampTree(cat, roots, excluded = []) {
   roots.forEach(add);
   return lamps;
 }
+
+const isPartOf = (strip, id) =>
+  id === strip.entity_id || id === strip.light_entity_id || Boolean(strip.light_entity_ids?.includes(id));
+
+/** The WLED strips with presets among these lights, also those in groups, and all other lamps. */
+export function splitStrips(cat, lights) {
+  const lamps = [...lampTree(cat, lights)].filter(([, group]) => !group).map(([id]) => id);
+  const strips = (cat?.wled_devices || []).filter((d) => d.preset_entity_id && lamps.some((id) => isPartOf(d, id)));
+  return { strips, others: lamps.filter((id) => !strips.some((strip) => isPartOf(strip, id))) };
+}
+
+/** Brightness and colour count for every lamp that is neither a relay nor shows the preset. */
+const needsValues = (cat, strips, others, preset) =>
+  others.some((id) => !isRelayTarget(cat, id)) || (strips.length > 0 && !preset);
 
 /** The room's lamps and individual members, then lamps chosen from elsewhere. */
 export function lampChoices(room, cat, chosen = []) {
@@ -404,9 +427,42 @@ function renderWindow(ref, rule) {
     }`;
 }
 
+/** „Licht“: a preset for WLED strips, brightness and colour for everything else. */
+function renderLight(ref, rule, cat) {
+  const attr = `data-dv="${ref}`;
+  const { strips, others } = splitStrips(cat, rule.lights);
+  const preset = strips.length ? rule.preset || "" : "";
+  const dimmable = !rule.lights.length || needsValues(cat, strips, others, preset);
+  if (!dimmable && !strips.length) return "";
+  // With several strips only the presets that all of them have.
+  const known = (strips[0]?.options || []).filter((name) => strips.every((strip) => strip.options?.includes(name)));
+  const choices = [["", "Helligkeit und Farbe"], ...known.map((name) => [name, `Preset ${name}`])];
+  if (preset && !known.includes(preset)) choices.push([preset, `Preset ${preset} (gerade nicht gefunden)`]);
+  return `<h4>Licht</h4>
+    ${strips.length
+      ? `<label class="field">${strips.length > 1 ? "WLED-Streifen zeigen" : "WLED-Streifen zeigt"}
+          <select ${attr}|preset">${options(choices, preset)}</select>
+        </label>
+        ${preset
+          ? `<div class="item-meta" style="margin-top:4px;">IQLight lädt das Preset einmal, wenn das Gerät startet, und rührt den Streifen dann nicht mehr an, bis das Gerät fertig ist. Eine Automatisierung darf ihn in dieser Zeit also verändern.</div>`
+          : ""}`
+      : ""}
+    ${dimmable
+      ? `${preset ? `<div class="item-meta" style="margin-top:8px;">Für die übrigen Leuchten:</div>` : ""}
+        <div class="form-grid compact">
+          <label class="field">Helligkeit (%)
+            <input type="number" min="1" max="100" step="1" value="${rule.brightness_pct}" ${attr}|brightness_pct" />
+          </label>
+          <label class="field">Lichtfarbe
+            <select ${attr}|color">${options(COLORS, rule.kelvin ? "kelvin" : "")}</select>
+          </label>
+          ${rule.kelvin ? `<div class="field kelvin-field" style="grid-column:1 / -1;">${renderKelvinSlider(ref, "kelvin", rule.kelvin, "data-dv")}</div>` : ""}
+        </div>`
+      : ""}`;
+}
+
 function renderEditor(ref, rule, cat, ctx) {
   const attr = `data-dv="${ref}`;
-  const dimmable = !rule.lights.length || rule.lights.some((id) => !isRelayTarget(cat, id));
   const power = rule.triggers.some((t) => t.kind === "power");
   const missing = missingIn(rule);
   return `<label class="check-row" style="margin-top:8px;"><input type="checkbox" ${attr}|enabled" ${rule.enabled ? "checked" : ""} /> Aktiv in diesem Modus</label>
@@ -415,20 +471,7 @@ function renderEditor(ref, rule, cat, ctx) {
     ${rule.triggers.length ? `<h4>Wann soll das Licht angehen?</h4>` : ""}
     ${rule.triggers.length > 1 ? `<div class="item-meta">Eine der Bedingungen reicht aus.</div>` : ""}
     ${rule.triggers.map((t, i) => renderTrigger(ref, t, i, cat, ctx.hass)).join("")}
-    ${
-      dimmable
-        ? `<h4>Licht</h4>
-          <div class="form-grid compact">
-            <label class="field">Helligkeit (%)
-              <input type="number" min="1" max="100" step="1" value="${rule.brightness_pct}" ${attr}|brightness_pct" />
-            </label>
-            <label class="field">Lichtfarbe
-              <select ${attr}|color">${options(COLORS, rule.kelvin ? "kelvin" : "")}</select>
-            </label>
-            ${rule.kelvin ? `<div class="field kelvin-field" style="grid-column:1 / -1;">${renderKelvinSlider(ref, "kelvin", rule.kelvin, "data-dv")}</div>` : ""}
-          </div>`
-        : ""
-    }
+    ${renderLight(ref, rule, cat)}
     <h4>Dauer</h4>
     <div class="form-grid compact">
       <label class="field">Nachlaufzeit (Sekunden)
@@ -441,11 +484,7 @@ function renderEditor(ref, rule, cat, ctx) {
         <select ${attr}|after">${options(AFTER, rule.after)}</select>
       </label>
     </div>
-    <div class="item-meta" style="margin-top:4px;">${
-      rule.after === "before"
-        ? "Die Leuchten zeigen danach wieder, was sie vor dem Gerät gezeigt haben."
-        : "Die Leuchten zeigen danach, was im Raum inzwischen gilt, zum Beispiel Grundlicht, Licht durch Bewegung oder aus."
-    }${power ? " Macht das Gerät zwischendurch Pausen, zum Beispiel ein Kochfeld, hilft eine Nachlaufzeit von 60 Sekunden." : ""}</div>
+    <div class="item-meta" style="margin-top:4px;">${AFTER_HINT[rule.after] || AFTER_HINT.room}${power ? " Macht das Gerät zwischendurch Pausen, zum Beispiel ein Kochfeld, hilft eine Nachlaufzeit von 60 Sekunden." : ""}</div>
     ${renderWindow(ref, rule)}
     <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:12px;">
       <button type="button" class="btn btn-sm" data-dv-test="${ref}" ${rule.lights.length ? "" : "disabled"}><ha-icon icon="mdi:play"></ha-icon> Licht 10 Sekunden testen</button>
@@ -501,7 +540,7 @@ export function renderDeviceLights(room, rs, cat, openSubPanels = null, { live =
   const body = off
     ? `<div class="global-hint" style="flex-direction:column;align-items:flex-start;gap:2px;"><span>Das Gerätelicht ist in diesem Modus ausgeschaltet.</span><span>Deine Geräte bleiben gespeichert.</span></div>${edit}`
     : `<div class="item-meta">${rules.length
-        ? "Lege fest, wann das Gerätelicht in diesem Modus angeht. Es hat Vorrang vor Grundlicht, Bewegung und Lichtschaltern."
+        ? "Lege fest, wann das Gerätelicht in diesem Modus angeht. Es hat Vorrang vor Grundlicht, Bewegung und Lichtschaltern. Änderst du die Leuchte danach selbst, zum Beispiel in der Hue-App, bleibt es dabei."
         : "Lege zuerst unter „Raum bearbeiten → Gerätelicht“ ein Gerät mit Sensor an und wähle unter „Leuchten zuweisen“ seine Leuchten."}</div>
       ${rules.map((rule, index) => renderDevice(room, rule, index, cat, ctx)).join("")}
       <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:10px;">
@@ -542,7 +581,7 @@ export function setDeviceField(rule, path, el) {
   else if (field === "brightness_pct") rule.brightness_pct = limit(Math.round(parseFloat(el.value)), 1, 100, 100);
   else if (field === "follow_seconds") rule.follow_seconds = limit(parseFloat(el.value), 0, 3600, 2);
   else if (field === "max_minutes") rule.max_minutes = limit(parseFloat(el.value), 0.5, 1440, null);
-  else if (field === "time_from" || field === "time_to") rule[field] = el.value || null;
+  else if (["time_from", "time_to", "preset"].includes(field)) rule[field] = el.value || null;
   else rule[field] = el.value;
 }
 

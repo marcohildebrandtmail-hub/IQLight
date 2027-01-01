@@ -1,7 +1,9 @@
 """Gerätelicht: lamps that are bright while a device is running or its door is open.
 
 It goes before everything else IQLight does in a room (Grundlicht, motion, wall switches,
-a new mode), but only for its own lamps. The rooms do not have to know about it:
+a new mode), but only for its own lamps. Like every light of IQLight it is switched once
+and checked by target_check.py. What others do with the lamp afterwards stays, e.g. the Hue
+app or an automation. The rooms do not have to know about it:
 
 - Every command of IQLight passes `DeviceLightControl.route`. What it says about a held
   lamp is only remembered, all other lamps get it as always. A light group or Hue room is
@@ -10,9 +12,14 @@ a new mode), but only for its own lamps. The rooms do not have to know about it:
   still toggles the other lamps, and motion does not take the oven light for room light.
 
 Once the last device that needs a lamp is finished, the lamp shows what the room wanted
-last, or what it showed before. „Alle Leuchten“ aus ends every Gerätelicht. So does
-someone who switches just such a lamp off outside IQLight, but only for this lamp. Both hold
-until the device has been off once. Switching off a whole room is not meant for the device.
+last, or what it showed before, or it goes off. „Alle Leuchten“ aus ends every Gerätelicht.
+So does whoever switches such a lamp off outside IQLight, but only for this lamp: from then
+on it is a normal lamp of the room. Both hold until the device has been off once.
+
+A WLED strip can load a preset instead. It is held as a whole (`Hold.strip`), because
+presets add and remove segments and with them lamps in Home Assistant. Until the device is
+finished IQLight does not touch it again, also if it goes off: an automation may use it as
+a progress bar.
 """
 
 from __future__ import annotations
@@ -25,8 +32,9 @@ from copy import deepcopy
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any
 
-from .activity_log import async_switch
+from .activity_log import async_switch, current_action
 from .engine import service_for
+from .group_members import group_members
 from .models import ProfileItem
 from .room_models import DeviceLight, DeviceTrigger, Room
 from .snapshot import _state_to_item
@@ -38,7 +46,14 @@ from .target_check import (
     single_lamps,
     wanted_look,
 )
-from .wled_devices import expand_targets
+from .wled_devices import (
+    WLED_DEVICE_PREFIX,
+    device_light,
+    device_preset,
+    expand_targets,
+    strip_of,
+    target_preset,
+)
 
 if TYPE_CHECKING:
     from .delivery import SmartDelivery
@@ -53,16 +68,14 @@ BOOT_SECONDS = 120.0
 # A device that cannot be reached for this long counts as finished. A finished light waits
 # this long for a lamp that cannot be reached.
 GONE_SECONDS = 600.0
-# Some other automation has switched a held lamp: look at it after this time ...
+# A scene of the room that does not tell its lamps: look at the held ones after this time.
 RECHECK_SECONDS = 3.0
-# ... but do not fight with it for ever.
-MAX_AGAIN = 5
-# Lamps that go off within this time have been switched off together.
-TOGETHER_SECONDS = 1.5
 BACK_TRANSITION = 1.0
 TEST_SECONDS = 10.0
 
 _UNREACHABLE = ("unavailable", "unknown")
+# Services of these domains can change a lamp.
+_SWITCHING = ("light", "switch", "select", "scene", "homeassistant")
 _COLOURS = (
     "color_temp_kelvin", "rgb_color", "rgbw_color", "rgbww_color", "hs_color", "xy_color",
 )
@@ -81,8 +94,17 @@ def _reachable(state: Any) -> bool:
     return state is not None and str(state.state) not in _UNREACHABLE
 
 
+def _gone(state: Any) -> bool:
+    """Like "not reachable", but `unknown` only says that a strip shows no preset."""
+    return state is None or str(state.state) == "unavailable"
+
+
 def _off(lamp: str) -> ProfileItem:
     return ProfileItem(entity_id=lamp, state="off")
+
+
+def _is_preset(item: ProfileItem) -> bool:
+    return item.domain == "select" and item.state != "off"
 
 
 class SeenState:
@@ -136,6 +158,8 @@ class DeviceRun:
     # Lamps someone has switched off meanwhile.
     let_go: set[str] = field(default_factory=set)
     test: bool = False
+    resumed: bool = False  # the device was already running when IQLight started
+    cut: bool = False  # ended by the rules while the device goes on
 
     @property
     def name(self) -> str:
@@ -152,13 +176,23 @@ class Hold:
     room: ProfileItem | None = None  # what the room has wanted of it since then
     after: str = "room"
     sent_at: float = 0.0
-    seen_on: bool = False
-    again: int = 0
+    taken: bool = False  # it has shown the light of the device, so it is left alone
     over_at: float | None = None  # finished, but the lamp could not be reached
+    strip: str | None = None  # the WLED device that shows a preset
+    resume: ProfileItem | None = None  # what the strip showed before a scene of the room
+    # It was lit already when IQLight found the device running: `before` is no real light.
+    unsure: bool = False
 
     @property
     def wanted(self) -> ProfileItem:
         return self.room or self.before
+
+    @property
+    def next(self) -> ProfileItem:
+        """What it shows when the device is finished."""
+        if self.after == "off" or (self.unsure and self.room is None):
+            return _off(self.before.entity_id)
+        return self.before if self.after == "before" and not self.unsure else self.wanted
 
 
 @dataclass
@@ -199,10 +233,12 @@ class DeviceLightControl:
         # Power triggers that are on: between the two limits nothing changes.
         self._level: dict[str, bool] = {}
         self._gone: dict[str, float] = {}
-        # Lamps another automation has switched, not a person.
-        self._automated: dict[str, float] = {}
         # The lamps of all devices.
         self._watched: set[str] = set()
+        # Devices that may have been running before IQLight started.
+        self._running_before: set[str] | None = None
+        # Went off with their device („Ausschalten“), until somebody wants light again.
+        self._dark: set[str] = set()
         self._cancel: Callable[[], None] | None = None
 
     # ----------------------------------------------------------------- storage
@@ -228,6 +264,9 @@ class DeviceLightControl:
                     "before": hold.before.to_dict(),
                     "room": hold.room.to_dict() if hold.room else None,
                     "after": hold.after,
+                    "taken": hold.taken,
+                    "strip": hold.strip,
+                    "unsure": hold.unsure,
                 }
                 for lamp, hold in self.holds.items()
             },
@@ -277,6 +316,9 @@ class DeviceLightControl:
                 before=ProfileItem.from_dict(raw["before"]),
                 room=ProfileItem.from_dict(raw["room"]) if raw.get("room") else None,
                 after=str(raw.get("after") or "room"),
+                taken=bool(raw.get("taken", True)),
+                strip=raw.get("strip"),
+                unsure=bool(raw.get("unsure")),
             )
         for name in ("looks", "stale"):
             getattr(self, name).update(
@@ -295,19 +337,45 @@ class DeviceLightControl:
                     setattr(hold, name, replace(item, entity_id=new))
         self.on_changed()
 
+    # ------------------------------------------------------------ held strips
+    def _key(self, entity_id: str) -> str:
+        """The name in `holds`: a strip with a preset has one for all its entities."""
+        if entity_id in self.holds or all(hold.strip is None for hold in self.holds.values()):
+            return entity_id
+        if (strip := strip_of(self.hass, entity_id)) is None:
+            return entity_id
+        held = (lamp for lamp, hold in self.holds.items() if hold.strip == strip)
+        return next(held, entity_id)
+
+    def _entity(self, lamp: str, hold: Hold | None = None) -> str:
+        """The light entity that switches this held lamp right now."""
+        hold = hold or self.holds.get(lamp)
+        found = device_light(self.hass, hold.strip) if hold and hold.strip else None
+        return found or lamp
+
+    def _state(self, lamp: str) -> Any:
+        """What this held lamp really shows."""
+        return self.hass.states.get(self._entity(lamp))
+
     # ---------------------------------------------------- what the rooms see
     def seen(self, entity_id: str, state: Any) -> Any:
         """`state`, or what it would be if no device held this lamp (or a part of it)."""
-        if not self.holds or not entity_id.startswith(("light.", "switch.")):
+        if not self.holds or not entity_id.startswith(("light.", "switch.", "select.")):
             return state
+        hold = self.holds.get(self._key(entity_id))
+        if entity_id.startswith("select."):
+            if hold is None or _gone(state):
+                return state
+            mine = hold.wanted.entity_id == entity_id
+            return SeenState(state, hold.wanted.option if mine else "unknown", state.attributes)
         if not _reachable(state):
             return state
-        if (hold := self.holds.get(entity_id)) is not None:
+        if hold is not None:
             return self._without_device(state, hold.wanted)
         if not (getattr(state, "attributes", None) or {}).get("entity_id"):
             return state
         lamps = single_lamps(self.hass, [entity_id])
-        if self.holds.keys().isdisjoint(lamps):
+        if self.holds.keys().isdisjoint(map(self._key, lamps)):
             return state
         shown = [(eid, self.seen(eid, self.hass.states.get(eid))) for eid in lamps]
         lit = [(eid, st) for eid, st in shown if _is_on(st)]
@@ -318,7 +386,7 @@ class DeviceLightControl:
         if levels:
             attrs["brightness"] = round(sum(levels) / len(levels))
         # The colour of a lamp that really shows it.
-        _eid, sample = min(lit, key=lambda pair: pair[0] in self.holds)
+        _eid, sample = min(lit, key=lambda pair: self._key(pair[0]) in self.holds)
         attrs.update(
             (key, sample.attributes[key])
             for key in ("color_mode", *_COLOURS)
@@ -349,9 +417,11 @@ class DeviceLightControl:
         """IQLight is about to call this service. None: as it is."""
         if domain == "scene" and service == "turn_on":
             return self._route_scene(data)
+        if domain == "select" and service == "select_option":
+            return self._route_preset(data)
         if domain not in ("light", "switch") or service not in ("turn_on", "turn_off"):
             return None
-        now, on = self.engine._now(), service == "turn_on"
+        now, on, dark = self.engine._now(), service == "turn_on", False
         rest: list[str] = []
         kept: list[str] = []
         own: list[ProfileItem] = []  # they would come on with the light of the device
@@ -360,10 +430,13 @@ class DeviceLightControl:
             others = []
             for lamp in lamps:
                 item = self._item_of(lamp, on, data)
-                if (hold := self.holds.get(lamp)) is not None:
+                if (hold := self.holds.get(key := self._key(lamp))) is not None:
                     hold.room = self._complete(lamp, item)
                     self.remember(lamp, hold.room)
-                    kept.append(lamp)
+                    kept.append(key)
+                    continue
+                if on and self._stays_dark(lamp):
+                    dark = True
                     continue
                 if on and lamp in self.stale:
                     full = self._complete(lamp, item)
@@ -379,10 +452,50 @@ class DeviceLightControl:
             rest.extend([eid] if len(others) == len(lamps) else others)
         if kept or own:
             self.on_changed()
-        if len(rest) == len(entity_ids(data)) and not kept and not own:
+        if len(rest) == len(entity_ids(data)) and not (kept or own or dark):
             return None
         calls = [(domain, service, {**data, "entity_id": rest})] if rest else []
         return Route([*calls, *self._bundled(own)], kept=kept)
+
+    def _route_preset(self, data: dict[str, Any]) -> Route | None:
+        """The room wants a preset on a strip."""
+        kept: list[str] = []
+        rest: list[str] = []
+        dark = False
+        for eid in entity_ids(data):
+            strip = strip_of(self.hass, eid)
+            lamp = device_light(self.hass, strip) if strip else None
+            if lamp is None:
+                rest.append(eid)
+                continue
+            item = ProfileItem(entity_id=eid, state="option", option=str(data.get("option")))
+            if (hold := self.holds.get(key := self._key(lamp))) is not None:
+                hold.room = item
+                kept.append(key)
+                continue
+            if self._stays_dark(lamp):
+                dark = True
+                continue
+            self._recent[lamp] = (self.engine._now(), item)
+            self.stale.pop(lamp, None)
+            rest.append(eid)
+        if not kept and not dark:
+            return None
+        self.on_changed()
+        calls = [("select", "select_option", {**data, "entity_id": rest})] if rest else []
+        return Route(calls, kept=kept)
+
+    def _stays_dark(self, lamp: str) -> bool:
+        """It went off with its device, and this command only adjusts the light of the room
+        (Tagesverlauf). Whoever switches light on gets this lamp as well."""
+        key = strip_of(self.hass, lamp) or lamp
+        if key not in self._dark:
+            return False
+        action = current_action()
+        if action is not None and action.adjusts and not _is_on(self.hass.states.get(lamp)):
+            return True
+        self._dark.discard(key)
+        return False
 
     def _route_scene(self, data: dict[str, Any]) -> Route | None:
         """A scene cannot leave out a lamp."""
@@ -391,14 +504,19 @@ class DeviceLightControl:
         for scene in entity_ids(data):
             lamps = scene_lamps(self.hass, [scene])
             if lamps is None:
-                if self.holds:
-                    self._recheck(list(self.holds))
+                self._look_after_scene()
                 continue
             item = ProfileItem(entity_id=scene, state="activate")
-            for lamp in lamps:
+            # A scene may also list the preset of a strip.
+            presets = [
+                eid for eid in group_members(self.hass.states.get(scene))
+                if eid.startswith("select.")
+            ]
+            for lamp in dict.fromkeys(map(self._key, [*lamps, *presets])):
                 self._recent[lamp] = (now, item)
                 self.stale.pop(lamp, None)
                 if (hold := self.holds.get(lamp)) is not None:
+                    hold.resume = self._showing(lamp, hold) if hold.strip else None
                     hold.room = item
                     hold.sent_at = now
                     again.append(lamp)
@@ -406,6 +524,39 @@ class DeviceLightControl:
             return None
         self.on_changed()
         return Route([("scene", "turn_on", data)], again=again, kept=again)
+
+    def _showing(self, lamp: str, hold: Hold) -> ProfileItem:
+        """What a held strip shows right now, perhaps no longer the preset of the device."""
+        if not _is_on(state := self._state(lamp)) and _reachable(state):
+            return _off(self._entity(lamp))
+        selector = self.hass.states.get(hold.shown.entity_id)
+        if selector is None or str(selector.state) in _UNREACHABLE:
+            return hold.shown
+        return replace(hold.shown, option=str(selector.state))
+
+    def _look_after_scene(self) -> None:
+        """This scene does not tell its lamps: perhaps it switches held ones as well."""
+        before = {
+            lamp: look
+            for lamp, hold in self.holds.items()
+            if not hold.strip and (look := look_of(self.hass.states.get(lamp))) is not None
+        }
+        if not before:
+            return
+        for lamp in before:
+            self.holds[lamp].sent_at = self.engine._now()
+
+        async def _compare() -> None:
+            await self.async_show_again(
+                [
+                    lamp
+                    for lamp, look in before.items()
+                    if (now := look_of(self.hass.states.get(lamp))) is not None
+                    and differences(look, now)
+                ]
+            )
+
+        self.engine._call_later(RECHECK_SECONDS, _compare)
 
     def names(self, lamps: Iterable[str]) -> str:
         """The devices these lamps are bright for."""
@@ -437,7 +588,7 @@ class DeviceLightControl:
         if set(attrs.get("supported_color_modes") or ()) == {"onoff"}:
             return item
         last: ProfileItem | None = None
-        if (hold := self.holds.get(lamp)) is not None:
+        if (hold := self.holds.get(self._key(lamp))) is not None:
             last = hold.wanted
         elif _is_on(state) and lamp not in self.stale:
             last = _state_to_item(state)
@@ -462,7 +613,8 @@ class DeviceLightControl:
         must not bring it back, no matter who sends it."""
         for lamp in self._lamps_of(targets):
             _sent_at, item = self._recent.get(lamp, (0.0, None))
-            if item is None or lamp in self.holds or not lamp.startswith("light."):
+            held = self._key(lamp) in self.holds
+            if item is None or held or _is_preset(item) or not lamp.startswith("light."):
                 continue
             values = (item.brightness, *(getattr(item, key) for key in _COLOURS))
             if item.domain == "scene" or any(value is not None for value in values):
@@ -570,6 +722,8 @@ class DeviceLightControl:
         `state`: what `entity_id` has just reported, it may already show something else.
         """
         rules = self.rules()
+        if self._running_before is None:
+            self._running_before = {_block_key(key[0], rule) for key, rule in rules.items()}
         self._watched = {
             lamp for (rid, _), rule in rules.items() for lamp in self._lamps(rid, rule)
         }
@@ -586,13 +740,18 @@ class DeviceLightControl:
         for key, rule in rules.items():
             running, trigger = self._running(rule, event)
             run, block = self.runs.get(key), _block_key(key[0], rule)
-            if not self._in_time(rule):
+            in_time = self._in_time(rule)
+            if running is False or not in_time:
+                self._running_before.discard(block)
+            if not in_time:
                 if run is not None:
                     why = {"down": "Sonne ist aufgegangen", "up": "Sonne ist untergegangen"}
                     ended.append((run, why.get(rule.sun or "", "Zeit vorbei")))
             elif run is None:
                 if running and block not in self.blocked:
                     run = self.runs[key] = DeviceRun(key, deepcopy(rule), now, trigger)
+                    run.resumed = block in self._running_before
+                    self._running_before.discard(block)
                     begun.append(run)
             else:
                 ended += self._follow(run, rule, running, block, now)
@@ -601,6 +760,7 @@ class DeviceLightControl:
                 if now >= (run.until or 0):
                     ended.append((run, "Test beendet"))
             elif key not in rules:
+                run.cut = True
                 off = not self.engine.is_enabled(key[0])
                 ended.append((run, "IQLight ist hier aus" if off else "Regel gilt nicht mehr"))
         for run, _why in ended:
@@ -644,10 +804,29 @@ class DeviceLightControl:
             if booting and len(lamps) < len(run.rule.lights):
                 # A lamp or its group is not there yet.
                 lamps += [lamp for lamp, hold in self.holds.items() if hold.run == run.key]
+            lamps = [self._claimed(run.rule, lamp) for lamp in lamps]
             claims.update((lamp, run) for lamp in lamps if lamp not in run.let_go)
         return claims
 
+    def _claimed(self, rule: DeviceLight, lamp: str) -> str:
+        """`lamp`, or the strip as a whole if it loads a preset."""
+        key = self._key(lamp)
+        if key not in self.holds and self._selector(rule, lamp):
+            key = device_light(self.hass, strip_of(self.hass, lamp)) or lamp
+        return key
+
+    def _strip(self, lamp: str) -> str | None:
+        hold = self.holds.get(lamp)
+        return hold.strip if hold and hold.strip else strip_of(self.hass, lamp)
+
+    def _selector(self, rule: DeviceLight, lamp: str) -> str | None:
+        """Where this lamp gets the preset of the rule, None if it gets a light."""
+        strip = self._strip(lamp) if rule.preset else None
+        return device_preset(self.hass, strip) if strip else None
+
     def _look(self, rule: DeviceLight, lamp: str) -> ProfileItem:
+        if selector := self._selector(rule, lamp):
+            return ProfileItem(entity_id=selector, state="option", option=rule.preset)
         attrs = getattr(self.hass.states.get(lamp), "attributes", None) or {}
         if self.engine._is_relay(lamp):
             return ProfileItem(entity_id=lamp, state="on")
@@ -675,8 +854,20 @@ class DeviceLightControl:
                 shown = replace(self.looks.get(lamp) or shown, entity_id=lamp)
         shown = replace(shown or _off(lamp), name="", area_id=None, transition=None)
         self.remember(lamp, shown)
+        if shown.state == "on" and lamp not in self.stale:
+            shown = self._preset_of(lamp, state, item) or shown
         self.stale.pop(lamp, None)
-        return Hold(run.key, look, shown, after=run.rule.after)
+        return Hold(run.key, look, shown)
+
+    def _preset_of(self, lamp: str, state: Any, told: ProfileItem | None) -> ProfileItem | None:
+        """The preset a strip shows, it says more than the brightness and colour. WLED goes
+        on reporting it if only the brightness changes: what IQLight has set counts then."""
+        selector = self.hass.states.get(target_preset(self.hass, lamp) or "")
+        preset = _state_to_item(selector) if selector is not None else None
+        as_told = told is not None and told.domain == "light" and told.brightness is not None
+        if preset is None or (as_told and not self._differs(told, state)):
+            return None
+        return replace(preset, name="", area_id=None)
 
     async def _apply(
         self, begun: list[DeviceRun], ended: list[tuple[DeviceRun, str]]
@@ -688,21 +879,38 @@ class DeviceLightControl:
         back: dict[RunKey, dict[str, Hold]] = {}
         for lamp, run in claims.items():
             look = self._look(run.rule, lamp)
+            # „Ausschalten“ is for the end of the device, not for the end of a test.
+            after = "room" if run.test and run.rule.after == "off" else run.rule.after
             hold = self.holds.get(lamp)
             if hold is None:
                 hold = self.holds[lamp] = self._take(lamp, run, look)
-            elif hold.shown == look and hold.over_at is None:
-                if (hold.run, hold.after) != (run.key, run.rule.after):
-                    hold.run, hold.after = run.key, run.rule.after
+                state = self.hass.states.get(lamp)
+                if run.resumed and _is_preset(look) and (_is_on(state) or not _reachable(state)):
+                    # A lit strip has had its preset before IQLight started, and by now it
+                    # may show something else. Otherwise `_back_online` decides.
+                    hold.after, hold.strip = after, self._strip(lamp)
+                    hold.sent_at, hold.taken, hold.unsure = now, _is_on(state), True
+                    continue
+            elif hold.over_at is None and _same_look(hold.shown, look):
+                if (hold.run, hold.after) != (run.key, after):
+                    hold.run, hold.after = run.key, after
                     self.on_changed()
+                hold.shown = look  # the preset selector may have got a new ID
                 continue
-            hold.run, hold.shown, hold.after = run.key, look, run.rule.after
+            hold.strip = self._strip(lamp) if _is_preset(look) else None
+            hold.run, hold.shown, hold.after = run.key, look, after
             hold.over_at = None
             show.setdefault(run.key, []).append(lamp)
+        done = {run.key for run, _why in ended if not (run.test or run.cut)}
         for lamp, hold in list(self.holds.items()):
             if lamp in claims:
                 continue
-            reachable = _reachable(self.hass.states.get(lamp))
+            state = self._state(lamp)
+            if state is None and hold.strip and hold.run in self.runs:
+                continue  # WLED is being reloaded: the strip goes on showing its light
+            if hold.over_at is None and hold.after == "off" and hold.run not in done:
+                hold.after = "room"
+            reachable = _reachable(state)
             if not reachable:
                 hold.over_at = now if hold.over_at is None else hold.over_at
                 if now - hold.over_at < GONE_SECONDS:
@@ -727,12 +935,16 @@ class DeviceLightControl:
         self.engine.update_power()
         self.engine._on_change()
 
-    def _release(self, lamp: str) -> None:
+    def _release(self, lamp: str) -> str:
+        """Returns the light entity the rooms switch this lamp with."""
+        entity = self._entity(lamp)
         hold = self.holds.pop(lamp)
-        self.delivery.drop([lamp])
-        self._automated.pop(lamp, None)
-        self.stale[lamp] = hold.shown
+        self.delivery.drop([lamp, entity, hold.shown.entity_id])
+        if entity != lamp and (look := self.looks.get(lamp)) is not None:
+            self.looks[entity] = replace(look, entity_id=entity)
+        self.stale[entity] = hold.shown
         self.on_changed()
+        return entity
 
     def _action(self, key: RunKey, **kwargs: Any) -> Any:
         """One entry in the Protokoll, also if the room has been deleted meanwhile."""
@@ -753,7 +965,7 @@ class DeviceLightControl:
                 for room in self._rooms()
                 if room.power_switches
                 and self.engine.is_enabled(room.id)
-                and not set(lamps).isdisjoint(self._lamps_of(room.lights))
+                and not set(lamps).isdisjoint(map(self._key, self._lamps_of(room.lights)))
                 for eid in room.power_switches
             )
         )
@@ -768,17 +980,19 @@ class DeviceLightControl:
         """Give these held lamps the light of the device."""
         now = self.engine._now()
         lamps = [lamp for lamp in lamps if lamp in self.holds]
-        looks = {lamp: self.holds[lamp].shown for lamp in lamps}
+        looks: dict[str, ProfileItem] = {}
         for lamp in lamps:
             hold = self.holds[lamp]
+            looks[lamp], hold.resume = hold.resume or hold.shown, None
             hold.sent_at = now
-            hold.seen_on = _is_on(self.hass.states.get(lamp))
+            hold.taken = False
+        selectors = [look.entity_id for look in looks.values() if _is_preset(look)]
         items: list[ProfileItem] = []
         for target in run.rule.lights:
             # A group that belongs to the device as a whole gets one command.
             eid = self.engine._light_entity(target)
             members = single_lamps(self.hass, [eid]) if eid else []
-            mine = [looks[lamp] for lamp in members if lamp in looks]
+            mine = [looks[m] for m in members if m in looks and not _is_preset(looks[m])]
             if len(members) > 1 and len(mine) == len(members) and _same_values(mine):
                 items.append(replace(mine[0], entity_id=eid))
                 for lamp in members:
@@ -788,9 +1002,9 @@ class DeviceLightControl:
             self._note(run.key, text)
             if not items:
                 return
-            self.delivery.drop(lamps)
+            self.delivery.drop([*lamps, *selectors])
             await self.delivery.deliver_items(
-                f"{run.key[0]}:device:{run.key[1]}",
+                _scope(run.key),
                 items,
                 power_switches=self._power_for(lamps),
                 transition=0.0,
@@ -800,7 +1014,8 @@ class DeviceLightControl:
     async def _finish(self, run: DeviceRun, why: str, lamps: dict[str, Hold]) -> None:
         with self._action(run.key, trigger=run.trigger, keep=True):
             text = f"{run.name}: {why}"
-            others = [lamp for lamp in self._lamps(run.key[0], run.rule) if lamp in self.holds]
+            mine = map(self._key, self._lamps(run.key[0], run.rule))
+            others = [lamp for lamp in dict.fromkeys(mine) if lamp in self.holds]
             if lamps:
                 text += f" → {_back_text(lamps)}"
             elif others and (names := self.names(others)):
@@ -815,17 +1030,28 @@ class DeviceLightControl:
 
     async def _bring_back(self, lamps: dict[str, Hold]) -> None:
         """Nobody needs these lamps any more."""
+        dark = {self._entity(lamp, hold) for lamp, hold in lamps.items() if hold.after == "off"}
+        self._dark.update(strip_of(self.hass, lamp) or lamp for lamp in dark)
+        for room in self._rooms() if dark else ():
+            # Like after a person: the Grundlicht only returns after motion or a switch.
+            mine = [
+                target for target in room.lights
+                if (eid := self.engine._light_entity(target))
+                and dark.issuperset(single_lamps(self.hass, [eid]) or [eid])
+            ]
+            self.engine.base.drop(room.id, mine)
         items: list[ProfileItem] = []
         scenes: dict[str, list[str]] = {}
         for lamp, hold in lamps.items():
-            item = hold.before if hold.after == "before" else hold.wanted
+            item, entity = hold.next, self._entity(lamp, hold)
             if item.domain == "scene":
-                scenes.setdefault(item.entity_id, []).append(lamp)
-            elif item.state != "off" or _is_on(self.hass.states.get(lamp)):
-                items.append(item)
+                scenes.setdefault(item.entity_id, []).append(entity)
+            elif item.state != "off" or _is_on(self.hass.states.get(entity)):
+                items.append(item if _is_preset(item) else replace(item, entity_id=entity))
         calls: list[Call] = []
         for scene, mine in scenes.items():
             others = {*(scene_lamps(self.hass, [scene]) or [])} - {*mine, *self.holds}
+            others = {eid for eid in others if self._key(eid) not in self.holds}
             if others and not any(_is_on(self.hass.states.get(lamp)) for lamp in others):
                 # Meanwhile the room is dark: the scene would switch it on again.
                 items += [_off(lamp) for lamp in mine]
@@ -855,28 +1081,67 @@ class DeviceLightControl:
     # -------------------------------------------- what others do with the lamps
     def follows_lamp(self, entity_id: str) -> bool:
         """Cheap filter for the state changes of the whole house."""
-        return entity_id in self.holds or entity_id in self.stale or entity_id in self._watched
+        return (
+            entity_id in self.holds
+            or entity_id in self.stale
+            or entity_id in self._watched
+            or (entity_id.startswith(("light.", "select.")) and self._key(entity_id) in self.holds)
+        )
 
     async def async_lamp_changed(self, entity_id: str, old: Any, new: Any) -> None:
-        if not _reachable(new):
+        lamp = self._key(entity_id)
+        hold = self.holds.get(lamp)
+        if hold is not None and hold.strip:
+            await self._strip_changed(lamp, hold, entity_id, old, new)
+        elif not _reachable(new):
             return
-        hold = self.holds.get(entity_id)
-        if hold is None:
+        elif hold is None:
             self._other_light(entity_id, old, new)
         elif not _reachable(old):
-            if hold.over_at is not None:
-                await self.async_update()
-            else:
-                await self.async_ensure([entity_id])
+            await self._back_online(lamp, hold)
         elif _is_on(new):
-            hold.seen_on = True
-        elif _is_on(old) and self.engine._now() - hold.sent_at >= SETTLE_SECONDS:
-            await self._switched_off(entity_id, getattr(new, "context", None))
+            self._note_taken(hold, new)
+        elif _is_on(old) and self._settled(hold):
+            await self._let_go(lamp)
+
+    async def _strip_changed(
+        self, lamp: str, hold: Hold, entity_id: str, old: Any, new: Any
+    ) -> None:
+        """Its lamps come and go with the presets."""
+        selector = hold.shown.entity_id
+        if entity_id == selector and str(getattr(new, "state", "")) == hold.shown.option:
+            self.delivery.drop([selector])  # whatever it shows later is the work of others
+        if _gone(old) and not _gone(new):
+            if _reachable(self._state(lamp)) and not _gone(self.hass.states.get(selector)):
+                await self._back_online(lamp, hold)
+        elif entity_id != selector and _is_on(new):
+            self._note_taken(hold, new)
+
+    async def _back_online(self, lamp: str, hold: Hold) -> None:
+        cared_for = self.delivery.takes_care_of(_scope(hold.run))
+        if hold.over_at is not None:
+            await self.async_update()
+        elif hold.unsure and _is_on(self._state(lamp)):
+            hold.taken = True
+        elif not hold.taken and cared_for.isdisjoint((lamp, hold.shown.entity_id)):
+            # It was away all the time since the device began.
+            await self.async_show_again([lamp], "nachgeholt")
+
+    def _settled(self, hold: Hold) -> bool:
+        return self.engine._now() - hold.sent_at >= SETTLE_SECONDS
+
+    def _note_taken(self, hold: Hold, state: Any) -> None:
+        """The lamp is on: does it show the light of the device?"""
+        if not hold.taken and (self._settled(hold) or not self._differs(hold.shown, state)):
+            hold.taken = True
+            self.on_changed()
 
     def _other_light(self, lamp: str, old: Any, new: Any) -> None:
         """Remember the light a lamp had last, as long as it was not that of a device."""
         if (shown := self.stale.get(lamp)) is not None:
-            if _is_on(new) and self._differs(shown, new):
+            # Whatever a strip shows now may still come from the device, e.g. the last
+            # position of a progress bar.
+            if _is_on(new) and not _is_preset(shown) and self._differs(shown, new):
                 del self.stale[lamp]
                 self.on_changed()
         elif _is_on(old) and not _is_on(new):
@@ -884,46 +1149,19 @@ class DeviceLightControl:
 
     def _differs(self, item: ProfileItem, state: Any) -> bool:
         """Does the lamp show something else than this light? Unreachable: no."""
+        if _is_preset(item):
+            selector = self.hass.states.get(item.entity_id)
+            return selector is None or str(selector.state) != item.option
         call = service_for(self.delivery.calibrated(item), 0.0)
         look = look_of(state)
         return bool(call and look and differences(wanted_look(call[1], call[2]), look))
 
-    async def _switched_off(self, lamp: str, context: Any = None) -> None:
-        """A held lamp went off without IQLight: another automation or a person."""
-        marked = self.engine._now() - self._automated.get(lamp, -SETTLE_SECONDS) < SETTLE_SECONDS
-        if marked or self._by_automation(context):
-            await self.async_ensure([lamp])
-        else:
-            # The other lamps of the room may be about to report the same.
-            self.engine._call_later(TOGETHER_SECONDS, lambda: self._off_by_hand(lamp))
-
-    async def _off_by_hand(self, lamp: str) -> None:
-        state = self.hass.states.get(lamp)
-        if lamp not in self.holds or not _reachable(state) or _is_on(state):
-            return
-        if self._went_off_with_others(lamp, state):
-            await self.async_ensure([lamp])
-        else:
-            await self._let_go(lamp, "von Hand ausgeschaltet")
-
-    def _went_off_with_others(self, lamp: str, state: Any) -> bool:
-        """Somebody switched off the whole room, e.g. in the Hue app, not just this lamp."""
-        rooms = (single_lamps(self.hass, room.lights) for room in self._rooms())
-        others = {eid for lamps in rooms if lamp in lamps for eid in lamps} - self.holds.keys()
-        since = getattr(state, "last_changed", None)
-        for eid in others if since else ():
-            other = self.hass.states.get(eid)
-            if _reachable(other) and not _is_on(other):
-                gap = abs((other.last_changed - since).total_seconds())
-                if gap <= TOGETHER_SECONDS:
-                    return True
-        return False
-
     def _rooms(self) -> list[Room]:
         return self.engine._get_config().ordered_rooms()
 
-    async def _let_go(self, lamp: str, why: str) -> None:
-        """Leave this lamp alone until its devices have been off."""
+    async def _let_go(self, lamp: str) -> None:
+        """Somebody else has switched this lamp off: leave it alone until its devices have
+        been off."""
         hold = self.holds[lamp]
         runs = [
             run for run in self.runs.values() if lamp in self._lamps(run.key[0], run.rule)
@@ -932,88 +1170,68 @@ class DeviceLightControl:
         for run in runs:
             run.let_go.add(lamp)
         self._release(lamp)
-        text = f"{name or 'Gerätelicht'}: {why} → bleibt so, bis das Gerät aus war"
+        text = f"{name or 'Gerätelicht'}: Leuchte wurde woanders ausgeschaltet"
         with self._action(hold.run, trigger=lamp, keep=True):
-            self._note(hold.run, text)
+            self._note(hold.run, f"{text} → bleibt so, bis das Gerät aus war")
         self.engine._on_change()
 
-    def _by_automation(self, context: Any) -> bool:
-        """Did an automation or script do this, and not a person?"""
-        if context is None or getattr(context, "user_id", None):
-            return False
-        ids = {getattr(context, "id", None), getattr(context, "parent_id", None)} - {None}
-        async_all = getattr(self.hass.states, "async_all", None)
-        return callable(async_all) and any(
-            getattr(getattr(state, "context", None), "id", None) in ids
-            for state in async_all(("automation", "script"))
-        )
-
     def service_called(self, domain: str, service: str, data: dict[str, Any], context: Any) -> None:
-        """Any service call in Home Assistant. The device goes before other automations, and
-        before what people do with a whole room. Its lamp alone or everything is up to them."""
-        if not self.holds or domain not in ("light", "switch", "scene", "homeassistant"):
+        """Somebody else switches held lamps: what still waits for them is out of date.
+
+        A lamp that is not reachable yet does not get the command of the others either.
+        """
+        if not self.holds or service == "update_entity" or domain not in _SWITCHING:
             return
         ids = entity_ids(data)
-        lamps: list[str] | None = single_lamps(self.hass, ids)
-        if any(data.get(key) for key in ("area_id", "device_id", "floor_id", "label_id")):
-            lamps = None
-        elif scenes := [eid for eid in ids if eid.startswith("scene.")]:
-            lamps = scene_lamps(self.hass, scenes)
-        if self._by_automation(context):
-            lamps = None if "all" in ids else lamps
-        elif "all" in ids or (lamps is not None and self.holds.keys() >= set(lamps)):
-            return
-        self._recheck(list(self.holds if lamps is None else self.holds.keys() & set(lamps)))
+        ids += [member for eid in ids for member in group_members(self.hass.states.get(eid))]
+        devices = entity_ids({"entity_id": data.get("device_id")})
+        strips = {WLED_DEVICE_PREFIX + device for device in devices}
+        named = {self._key(eid) for eid in [*ids, *single_lamps(self.hass, ids)]}
+        mine = [
+            lamp
+            for lamp, hold in self.holds.items()
+            if (lamp in named or "all" in ids or hold.strip in strips)
+            and _reachable(self._state(lamp))
+        ]
+        if mine:
+            self.delivery.drop([*mine, *(self.holds[lamp].shown.entity_id for lamp in mine)])
 
-    def _recheck(self, lamps: list[str]) -> None:
-        """Something else may switch these held lamps right now: look at them soon."""
-        if lamps:
-            self._automated.update(dict.fromkeys(lamps, self.engine._now()))
-            self.engine._call_later(RECHECK_SECONDS, lambda: self.async_ensure(lamps))
-
-    async def async_ensure(self, lamps: Iterable[str], text: str = "") -> None:
-        """Held lamps that show something else get the light of the device again."""
-        again: dict[RunKey, list[str]] = {}
-        for lamp in lamps:
-            hold = self.holds.get(lamp)
-            state = self.hass.states.get(lamp)
-            if hold is None or hold.run not in self.runs or not _reachable(state):
-                continue
-            if not self._differs(hold.shown, state):
-                hold.seen_on = _is_on(state)
-            elif hold.again >= MAX_AGAIN:
-                await self._let_go(lamp, "wird immer wieder anders geschaltet")
-            else:
-                hold.again += 1
-                again.setdefault(hold.run, []).append(lamp)
-        for key, mine in again.items():
-            run = self.runs[key]
-            await self._show(run, mine, text or f"{run.name} → Gerätelicht wiederhergestellt")
-
-    async def async_show_again(self, lamps: list[str]) -> None:
-        """A scene of the room has just overwritten these held lamps."""
+    async def async_show_again(self, lamps: list[str], what: str = "bleibt an") -> None:
+        """A scene of the room has overwritten these held lamps, or they have missed the
+        light of the device."""
         by_run: dict[RunKey, list[str]] = {}
         for lamp in lamps:
             if (hold := self.holds.get(lamp)) is not None and hold.run in self.runs:
                 by_run.setdefault(hold.run, []).append(lamp)
         for key, mine in by_run.items():
             run = self.runs[key]
-            await self._show(run, mine, f"{run.name} → Gerätelicht bleibt an")
+            await self._show(run, mine, f"{run.name} → Gerätelicht {what}")
 
     async def async_tick(self) -> None:
         """Every minute, and when IQLight starts."""
         fresh = [lamp for lamp, hold in self.holds.items() if not hold.sent_at]
         await self.async_update()
         now = self.engine._now()
+        missed: list[str] = []
         for lamp in fresh:  # held since before the restart
-            if (hold := self.holds.get(lamp)) is not None:
-                hold.sent_at = hold.sent_at or now
-        await self.async_ensure(fresh)
+            if (hold := self.holds.get(lamp)) is None or hold.sent_at:
+                continue
+            hold.sent_at = now
+            state = self._state(lamp)
+            if not hold.taken and _reachable(state):
+                if (hold.strip and _is_on(state)) or not self._differs(hold.shown, state):
+                    hold.taken = True
+                else:
+                    missed.append(lamp)
+        await self.async_show_again(missed, "nachgeholt")
         for lamp, hold in list(self.holds.items()):
-            state = self.hass.states.get(lamp)
-            settled = now - hold.sent_at >= SETTLE_SECONDS
-            if hold.seen_on and settled and _reachable(state) and not _is_on(state):
-                await self._switched_off(lamp)
+            state = self._state(lamp)
+            if not self._settled(hold) or not _reachable(state):
+                continue
+            if _is_on(state):
+                self._note_taken(hold, state)
+            elif hold.taken and not hold.strip:
+                await self._let_go(lamp)
 
     # ------------------------------------------------------------- the engine
     def mode_changed(self) -> None:
@@ -1032,9 +1250,7 @@ class DeviceLightControl:
             if not run.test and run.until is None:
                 self.blocked[_block_key(run.key[0], run.rule)] = (run.key[0], run.rule)
         self.runs.clear()
-        lamps = list(self.holds)
-        for lamp in lamps:
-            self._release(lamp)
+        lamps = [self._release(lamp) for lamp in list(self.holds)]
         self._arm()
         self.on_changed()
         return lamps
@@ -1057,14 +1273,17 @@ class DeviceLightControl:
         self.delivery.stop()
 
     # ------------------------------------------------------------------ status
+    def _held(self, targets: Iterable[str]) -> set[str]:
+        """The held lamps among these targets."""
+        return {self._key(e) for e in self._lamps_of(targets)} & self.holds.keys()
+
     def holds_any(self, targets: Iterable[str]) -> bool:
         """Does a device need one of these lamps right now?"""
-        return bool(self.holds) and not self.holds.keys().isdisjoint(self._lamps_of(targets))
+        return bool(self.holds) and bool(self._held(targets))
 
     def lights_up(self, targets: Iterable[str]) -> bool:
         """Is one of these lamps on for a device?"""
-        mine = self.holds.keys() & self._lamps_of(targets) if self.holds else ()
-        return any(_is_on(self.hass.states.get(lamp)) for lamp in mine)
+        return bool(self.holds) and any(_is_on(self._state(lamp)) for lamp in self._held(targets))
 
     def shown(self, targets: Iterable[str]) -> list[str]:
         """Those of `targets` that are only on, or completely, because of a device."""
@@ -1072,7 +1291,7 @@ class DeviceLightControl:
         for target in targets if self.holds else ():
             eid = self.engine._light_entity(target) or ""
             lamps = single_lamps(self.hass, [eid])
-            held = [lamp for lamp in lamps if lamp in self.holds]
+            held = [lamp for lamp in lamps if self._key(lamp) in self.holds]
             if held and any(_is_on(self.hass.states.get(lamp)) for lamp in held):
                 if len(held) == len(lamps) or not self.engine._is_on(target):
                     out.append(target)
@@ -1104,7 +1323,7 @@ class DeviceLightControl:
                     "lights": [
                         lamp
                         for lamp, hold in self.holds.items()
-                        if hold.run == key and _is_on(self.hass.states.get(lamp))
+                        if hold.run == key and _is_on(self._state(lamp))
                     ],
                 }
             )
@@ -1119,11 +1338,24 @@ def _signature(trigger: DeviceTrigger) -> str:
     return f"{trigger.kind}:{trigger.entity_id}:{detail}"
 
 
+def _scope(key: RunKey) -> str:
+    """For the delivery."""
+    return f"{key[0]}:device:{key[1]}"
+
+
+def _same_look(one: ProfileItem, other: ProfileItem) -> bool:
+    if _is_preset(one) and _is_preset(other):
+        return one.option == other.option
+    return one == other
+
+
 def _block_key(room_id: str, rule: DeviceLight) -> str:
     """The same device in every mode, whatever its rule is called there."""
     return "|".join([str(room_id), *sorted(_signature(t) for t in rule.triggers)])
 
 
 def _back_text(lamps: dict[str, Hold]) -> str:
-    before = all(hold.after == "before" for hold in lamps.values())
-    return "zurück zum vorherigen Licht" if before else "zurück zum Raumlicht"
+    after = {hold.after for hold in lamps.values()}
+    if after == {"off"}:
+        return "Licht aus"
+    return "zurück zum vorherigen Licht" if after == {"before"} else "zurück zum Raumlicht"

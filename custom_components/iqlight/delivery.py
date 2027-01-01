@@ -373,6 +373,11 @@ class SmartDelivery:
             return []
         return sorted(sc.waiting)
 
+    def takes_care_of(self, scope: str) -> set[str]:
+        """The entities that wait for a command of `scope`, or have got it a moment late."""
+        sc = self._scopes.get(scope)
+        return {*sc.waiting, *sc.late, *sc.verify_items} if sc is not None else set()
+
     async def turn_on_power_switches(
         self,
         power_switches: list[str],

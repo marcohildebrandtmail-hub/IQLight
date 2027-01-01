@@ -98,6 +98,7 @@ class Action:
         self.mode = mode
         self.started_at = log.now()
         self.closed = False
+        self.adjusts = False  # only changes light that is on already
         self._texts: list[str] = []
         self._entry: dict[str, Any] | None = None
 
