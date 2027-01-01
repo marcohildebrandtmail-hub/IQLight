@@ -20,7 +20,11 @@ from homeassistant.util.color import color_temperature_to_rgb
 from .activity_log import ActivityLog, async_switch, current_action
 from .auto_off import AutoOff
 from .base_light import BaseLightControl, DayClock
-from .combined_lights import calibrate_profile_item, uncalibrate_profile_item
+from .combined_lights import (
+    LightCalibration,
+    calibrate_profile_item,
+    uncalibrate_profile_item,
+)
 from .const import FREE_DESIGN_PROFILE_ID, NORMAL_PROFILE_ID
 from .daylight import DaylightRoomPhase, DayMoment, moment_light_values
 from .delivery import PROFILE_SCOPE, SmartDelivery, is_available, needs_verify
@@ -243,6 +247,8 @@ class RoomEngine:
         self._power_off: dict[str, tuple[Callable[[], None], float]] = {}
         # Counts the commands per room and light group, see `_command_token`.
         self._commands: dict[str, int] = {}
+        # Light group -> its lamps, see `lamps_in`.
+        self._lamps_in: dict[str, list[str]] = {}
         # Room -> last step of a comparison with the test light, see `hold_test_light`.
         self._tested_at: dict[str, float] = {}
         self.base = BaseLightControl(self, get_day or (lambda: None), started_at=now())
@@ -262,7 +268,8 @@ class RoomEngine:
         the room switch only those lights.
         """
         mode = mode or self._get_mode()
-        room = room.with_mode_targets(mode.rooms.get(room.id))
+        settings = mode.rooms.get(room.id)
+        room = room.with_mode_targets(settings)
         variant = self.active_variant(room, mode)
         if variant is not None and variant.lights and room.motion_sensors:
             lights = [e for e in variant.lights if e in room.lights]
@@ -273,7 +280,52 @@ class RoomEngine:
                     **{s: list(lights) for s in room.motion_sensors},
                 },
             )
-        return room
+        return room if settings is None else self.with_lamps(room, settings.lamps_apart())
+
+    def lamps_in(self, light: str) -> list[str]:
+        """Single lamps of a light group; while it is unreachable those it had before."""
+        if members := self.delivery.members(light):
+            self._lamps_in[light] = members
+        elif is_available(self.hass.states.get(light)):
+            self._lamps_in.pop(light, None)
+        return list(self._lamps_in.get(light, ()))
+
+    def inside(self, room: Room, names: Iterable[str]) -> dict[str, str]:
+        """Lamp -> light group, for those of `names` the room only has as part of a group."""
+        raw = self._get_config().rooms.get(room.id) or room
+        known = {*raw.lights, *room.power_switches}
+        if not (names := [name for name in names if name not in known]):
+            return {}
+        found: dict[str, str] = {}
+        for light in raw.lights:
+            for lamp in self.lamps_in(light):
+                if lamp in names:
+                    found.setdefault(lamp, light)
+        return found
+
+    def with_lamps(self, room: Room, names: Iterable[str]) -> Room:
+        """`room` with those of `names` that it only has as part of a light group.
+
+        They are controlled by the same sensors and switches as their group, right after it
+        in every list, so the first light of a control group stays the same (`_scope`).
+        """
+        if not (inside := self.inside(room, names)):
+            return room
+
+        def _spread(lights: list[str]) -> list[str]:
+            out: list[str] = []
+            for light in lights:
+                out.append(light)
+                out += [lamp for lamp, group in inside.items()
+                        if group == light and lamp not in lights]
+            return out
+
+        return replace(
+            room,
+            lights=_spread(room.lights),
+            motion_targets={k: _spread(v) for k, v in room.motion_targets.items()},
+            switch_targets={k: _spread(v) for k, v in room.switch_targets.items()},
+        )
 
     def _condition_holds(
         self,
@@ -691,7 +743,7 @@ class RoomEngine:
             {
                 eid
                 for room in self._get_config().rooms.values()
-                for target in room.lights
+                for target in self._eff(room).lights
                 if (eid := self._light_entity(target))
             }
         )
@@ -745,9 +797,13 @@ class RoomEngine:
             entity for target in targets
             if (entity := self._light_entity(target)) and entity.startswith("light.")
         ))
+        from_group: dict[str, LightCalibration] = {}
         if on and own:
             items = [ProfileItem(entity_id=eid, state="on") for eid in lights]
-            lights = [item.entity_id for item in self.split_groups(items, own)]
+            groups, lights = lights, [i.entity_id for i in self.split_groups(items, own)]
+            from_group = self._group_calibrations(groups, lights)
+        elif not on:
+            lights = self._spare_lamps(room, lights)
         switches = [e for e in targets if e.startswith("switch.")]
         service = "turn_on" if on else "turn_off"
         applied = 0
@@ -778,7 +834,8 @@ class RoomEngine:
         applied += sw_applied
         errors.extend(sw_errors)
 
-        looks = {self._light_entity(target): look for target, look in (own or {}).items()}
+        own = own or {}
+        looks = self._looks_of_groups(own) | {self._light_entity(t): own[t] for t in own}
         # Lamps that get the same: brightness, white, rgb_color, rgbw_color.
         online_lights: dict[tuple[Any, ...], list[str]] = {}
         onoff_lights: list[str] = []
@@ -829,6 +886,10 @@ class RoomEngine:
                 # Keep "ohne Fade" for lights delivered later.
                 transition=0.0 if transition == 0 else None,
             )
+            if (cal := from_group.get(eid)) is not None:
+                item = calibrate_profile_item(item, cal, modes or ())
+                if target_pct is not None:
+                    target_pct = cal.lamp_brightness(target_pct, full=100)
             if st is not None and not is_available(st):
                 offline_items.append(item)
                 continue
@@ -1202,8 +1263,8 @@ class RoomEngine:
 
         Only for a few seconds, see light_test.py.
         """
-        room = room.with_mode_targets(settings)
-        base = settings.base_light
+        room = self.with_lamps(room.with_mode_targets(settings), settings.lamps_apart())
+        base = self.base.for_lamps(room, settings.base_light)
         with self._action("manual", room) as action:
             if part == "motion":
                 lamps = [t for group in self._motion_groups(room) for t in group.lights]
@@ -1287,9 +1348,10 @@ class RoomEngine:
     ) -> None:
         """The new mode has no Grundlicht here: without this its lamps would stay on."""
         lamps = [t for t in lamps if t not in self.base.marked(room.id)]
+        room = self.with_lamps(self._eff(room, mode), lamps)
         if lamps := [t for t in lamps if t not in self.set_by_mode(room, mode)]:
             await self.base.async_switch_off(
-                self._eff(room, mode), lamps, f"Modus „{mode.name}“ → Grundlicht aus"
+                room, lamps, f"Modus „{mode.name}“ → Grundlicht aus"
             )
 
     def set_by_mode(self, room: Room, mode: LightProfile) -> set[str]:
@@ -1706,6 +1768,7 @@ class RoomEngine:
         its lamps have it as their exception, otherwise the lamp does what the others do.
         `taken`: entities a phase of the Tagesverlauf decides about.
         """
+        own = {**self._looks_of_groups(own), **own}
         looks = {t: own[t] for t in lamps if t in own and self._light_entity(t) not in taken}
         for scene, members in self._lamps_by_scene(looks).items():
             entities = [eid for t in members if (eid := self._light_entity(t))]
@@ -1713,6 +1776,10 @@ class RoomEngine:
                 for target in members:
                     del looks[target]
         return looks
+
+    def _looks_of_groups(self, own: dict[str, LightChoice]) -> dict[str, LightChoice]:
+        """The exception of a light group also holds for its lamps without one of their own."""
+        return {lamp: look for target, look in own.items() for lamp in self.lamps_in(target)}
 
     @staticmethod
     def _stands_out(own: dict[str, LightChoice], target: str) -> bool:
@@ -1735,16 +1802,70 @@ class RoomEngine:
         known = {item.entity_id for item in items} | apart
         out: list[ProfileItem] = []
         for item in items:
-            members = self.delivery.members(item.entity_id) if item.state == "on" else []
+            members = self.lamps_in(item.entity_id)
             if apart.isdisjoint(members):
                 out.append(item)
                 continue
             for eid in members:
                 if eid not in known:
                     known.add(eid)
-                    white = item.color_temp_kelvin if self.supports_kelvin(eid) else None
-                    out.append(replace(item, entity_id=eid, color_temp_kelvin=white))
+                    out.append(self.single_item(item, eid))
         return out
+
+    def single_item(self, item: ProfileItem, lamp: str) -> ProfileItem:
+        """What `lamp` gets on its own if its light group is to show `item`."""
+        if item.domain != "light":
+            return item
+        white = item.color_temp_kelvin if self.supports_kelvin(lamp) else None
+        cal = self._group_calibrations([item.entity_id], [lamp]).get(lamp)
+        attrs = getattr(self.hass.states.get(lamp), "attributes", None) or {}
+        return calibrate_profile_item(
+            replace(item, entity_id=lamp, color_temp_kelvin=white),
+            cal,
+            attrs.get("supported_color_modes") or (),
+        )
+
+    def _group_calibrations(
+        self, groups: list[str], lamps: list[str]
+    ) -> dict[str, LightCalibration]:
+        """The correction of a light group, for its `lamps` that are switched singly now.
+
+        Not for lamps that have their own one or are switched on their own anyway.
+        """
+        calibrations = self._get_config().light_calibrations
+        return {
+            lamp: cal
+            for group in groups
+            if (cal := calibrations.get(group)) is not None
+            for lamp in self.lamps_in(group)
+            if lamp in lamps and lamp not in calibrations and lamp not in groups
+        }
+
+    def _spare_lamps(self, room: Room, lights: list[str]) -> list[str]:
+        """Before "off": a light group may contain a lamp of the room that stays on."""
+        stays = {
+            eid for target in room.lights
+            if (eid := self._light_entity(target)) and eid not in lights and self._is_on(eid)
+        }
+        out: list[str] = []
+        for eid in lights:
+            members = self.lamps_in(eid) if stays else []
+            if stays.isdisjoint(members):
+                out.append(eid)
+            else:
+                out += [lamp for lamp in members if lamp not in stays]
+        return list(dict.fromkeys(out))
+
+    def _single_lights(self, room: Room) -> list[str]:
+        """The light entities of `room`. A light group with a lamp that the room also has on
+        its own is replaced by its lamps, they may show different light."""
+        lights = [eid for target in room.lights if (eid := self._light_entity(target))]
+        known = set(lights)
+        out: list[str] = []
+        for eid in lights:
+            members = self.lamps_in(eid)
+            out += [eid] if known.isdisjoint(members) else members
+        return list(dict.fromkeys(out))
 
     async def _own_scenes(
         self,
@@ -1898,7 +2019,8 @@ class RoomEngine:
             await self._own_scenes(room, scope, self._lamps_by_scene(sensor_looks), tokens)
             return
         for group in ready:
-            items = [i for i in plain or [] if self.has_light(group, i.entity_id)]
+            mine = self._single_lights(group)
+            items = [i for i in plain or [] if i.entity_id in mine]
             if items:
                 await self._restore_items(group, items)
             else:
@@ -2385,9 +2507,8 @@ class RoomEngine:
         """Dim the room's lights by `percent` (like Hue) and remember their brightness."""
         restore: dict[str, int] = {}
         targets: list[tuple[str, int]] = []
-        for target in room.lights:
-            eid = self._light_entity(target)
-            if not eid or not eid.startswith("light."):
+        for eid in self._single_lights(room):
+            if not eid.startswith("light."):
                 continue
             st = self.hass.states.get(eid)
             if _state(st) != "on":
@@ -2499,7 +2620,9 @@ class RoomEngine:
             room.lights,
             moment,
             settings,
-            own={t: look for t, look in own.items() if look.mode == "light"},
+            own=self.own_looks(
+                room.lights, {t: look for t, look in own.items() if look.mode == "light"}
+            ),
         )
         res = await self.delivery.deliver_items(
             self._prepare_delivery(room, grouped=False),
@@ -2784,9 +2907,8 @@ class RoomEngine:
             return []
         calibrations = self._get_config().light_calibrations
         items = []
-        for target in group.lights:
-            eid = self._light_entity(target)
-            st = self.hass.states.get(eid) if eid else None
+        for eid in self._single_lights(group):
+            st = self.hass.states.get(eid)
             if st is None or not eid.startswith(("light.", "switch.")):
                 continue
             item = _state_to_item(st)
@@ -3659,6 +3781,7 @@ class RoomEngine:
         self, room: Room, settings: ModeRoomSettings, moment: DayMoment
     ) -> ExecutionResult:
         """Test a phase/moment in one room (whole room, independent of the active mode)."""
+        room = self.with_lamps(room, settings.lamps_apart())
         with self._action("manual", room):
             return await self._apply_daylight(
                 room,
@@ -4058,6 +4181,23 @@ class RoomEngine:
             "learned": self._learned_status(room, mode) if enabled else [],
         }
 
+    def _named_twice(
+        self, inside: dict[str, str], lights_on: list[str], *kinds: list[str]
+    ) -> set[str]:
+        """What the panel leaves out, so that it does not name a light group and its lamps
+        for the same light. `kinds`: lists that tell why a light is on."""
+        out: set[str] = set()
+        for group in set(inside.values()).intersection(lights_on):
+            members = self.lamps_in(group)
+            lit = {lamp for lamp in members if self._is_on(lamp)}
+            mine = {t for t, whole in inside.items() if whole == group and t in lights_on}
+            same = {t for t in mine if all((t in kind) == (group in kind) for kind in kinds)}
+            if lit <= mine and (len(lit) < len(members) or same != mine):
+                out.add(group)  # not the group is on, only these lamps
+            else:
+                out |= same
+        return out
+
     def _learned_status(self, room: Room, mode: LightProfile) -> list[dict[str, Any]]:
         """What „Automatisch“ has learned, one entry for each group of motion sensors."""
         return [
@@ -4096,15 +4236,23 @@ class RoomEngine:
             bri, kelvin, phase = rs.daylight_sent
             daylight = {"brightness_pct": bri, "kelvin": kelvin, "phase": phase}
         by_device = self.devices.shown(group.lights)
+        base_lights = [t for t in self.base.shown(room.id, group.lights) if t not in by_device]
+        lights_on = [t for t in group.lights if t in by_device or self._is_on(t)]
+        inside = self.inside(room, group.lights)
+        twice = self._named_twice(inside, lights_on, base_lights, by_device)
+        lights, lights_on, base_lights, by_device = (
+            [t for t in kind if t not in twice]
+            for kind in (group.lights, lights_on, base_lights, by_device)
+        )
         off_action = rule.action if rule else None
         if off_action not in (None, "keep") and self.base.returning(room.id, group.lights):
             off_action = "base"
         return {
-            "lights": list(group.lights),
-            "lights_on": [t for t in group.lights if t in by_device or self._is_on(t)],
-            "base_lights": [
-                t for t in self.base.shown(room.id, group.lights) if t not in by_device
-            ],
+            "lights": lights,
+            "lights_on": lights_on,
+            "base_lights": base_lights,
+            # Lamp -> light group it belongs to in this room.
+            **({"inside": inside} if inside else {}),
             # On because of a Gerätelicht, whatever `source` says about the group.
             "device_lights": by_device,
             "motion_sensors": list(group.motion_sensors),
