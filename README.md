@@ -39,7 +39,7 @@ IQLight übernimmt keine vorhandenen Home-Assistant-Automatisierungen für das G
 
 ## RGB oder RGBW direkt bei den Lichtern des Raums (v0.61.1)
 
-Die Auswahl **Farbe weitergeben als RGB | RGBW** steht jetzt auch unter **Räume → ⋯ → Bearbeiten → Lichter, WLED & Presets**, direkt unter jeder Leuchte mit Weißkanal. Es ist dieselbe Einstellung wie bei den Farben im nächsten Abschnitt. Sie erscheint gleich nach dem Hinzufügen einer Leuchte und gilt sofort. Auf **Speichern** musst du nur tippen, wenn du sonst etwas am Raum geändert hast, zum Beispiel eine neue Leuchte.
+Die Auswahl **Farbe weitergeben als RGB | RGBW** steht jetzt auch unter **Räume → ⋯ → Bearbeiten → Lichter, WLED & Presets**, direkt bei jeder Leuchte mit Weißkanal. Seit v0.61.2 liegt um beide ein gemeinsamer Rahmen, denn die Auswahl gilt nur für diese eine Leuchte. Es ist dieselbe Einstellung wie bei den Farben im nächsten Abschnitt. Sie erscheint gleich nach dem Hinzufügen einer Leuchte und gilt sofort. Auf **Speichern** musst du nur tippen, wenn du sonst etwas am Raum geändert hast, zum Beispiel eine neue Leuchte.
 
 ## Farbe als RGB oder RGBW weitergeben (v0.61.0)
 
