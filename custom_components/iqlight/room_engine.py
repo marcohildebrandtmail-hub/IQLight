@@ -197,6 +197,9 @@ class RoomRuntimeState:
     bright_off_motion_sensor: str | None = None
     bright_off_rule: tuple[str, float, int] | None = None
     bright_off_cancel: Callable[[], None] | None = field(default=None, repr=False)
+    # Lamps that are not on by motion because it is bright enough, while those with an
+    # „Ausnahme“ from that are. Only counts as long as `auto_on` is set.
+    held_back: frozenset[str] = frozenset()
     last_event: str = ""
     last_event_at: float | None = None
     off_cancel: Callable[[], None] | None = field(default=None, repr=False)
@@ -390,6 +393,8 @@ class RoomEngine:
     @staticmethod
     def _scope(group: Room) -> str:
         """Groups are disjoint, so the first light identifies the group's timers."""
+        if group.part_of:
+            return group.part_of
         return f"{group.id}:{group.lights[0]}" if group.has_targets else group.id
 
     def _room_scopes(self, room_id: str) -> list[str]:
@@ -397,6 +402,10 @@ class RoomEngine:
 
     def _control(self, group: Room) -> RoomRuntimeState:
         return self._rs(self._scope(group))
+
+    def _part(self, group: Room, lamps: list[str]) -> Room:
+        """Only these lamps of a light group. What they get leaves the others alone."""
+        return replace(group, lights=lamps, part_of=self._scope(group))
 
     def _orphan_groups(self, room: Room) -> list[Room]:
         """Groups motion switched on before the room was split differently.
@@ -481,6 +490,13 @@ class RoomEngine:
         self.delivery.cancel_items(PROFILE_SCOPE, expand_targets(self.hass, lights))
 
     def _prepare_delivery(self, room: Room, *, grouped: bool) -> str:
+        if grouped and room.part_of:
+            self.tests.taken(room.id, room.lights)
+            lamps = expand_targets(self.hass, room.lights)
+            for scope in self._room_scopes(room.id):
+                self.delivery.cancel_items(scope, lamps)
+            self._commands[room.part_of] = self._commands.get(room.part_of, 0) + 1
+            return room.part_of
         if grouped and room.has_targets:
             self.tests.taken(room.id, room.lights)
             # Supersede only these lights in any pending room-wide mode command.
@@ -1433,6 +1449,8 @@ class RoomEngine:
         if self.base.keeps(room, [t for t in room.lights if self._is_on(t)], mode):
             return  # so does the Grundlicht
         rs.off_soon = False
+        bright = self._motion_brightness_reason(room, behavior, None)
+        rs.held_back = self._kept_dark(room, mode, bright, lit=True)
         rs.auto_on = True
         rs.motion_group = room
         rs.off_rule = rule
@@ -1546,6 +1564,7 @@ class RoomEngine:
                 rs.scene_items = None
                 rs.switch_on = False
                 rs.mode_on = False
+                rs.held_back = frozenset()
                 self._follow_motion_rule(group, mode, variant_applied=True)
 
             source = f"Zustand ({variant.name})"
@@ -1597,12 +1616,13 @@ class RoomEngine:
         if groups:
             with self._action("motion", room, trigger=entity_id):
                 source = f"Zustand beendet ({variant.name})"
-                unrestricted = not room.has_targets and len(groups) == len(room.control_groups())
+                lit = [self._lit_by_motion(group) for group in groups]
+                unrestricted = not room.has_targets and lit == room.control_groups()
                 if not await self._normal_motion_light(
-                    room, groups, mode, source, unrestricted=unrestricted
+                    room, lit, mode, source, unrestricted=unrestricted
                 ):
                     self._note(room, f"{source} → Normalbetrieb")
-                    for group in groups:
+                    for group in lit:
                         own = self.own_looks(
                             group.lights, mode.room_settings(room.id).motion_light_overrides
                         )
@@ -1641,6 +1661,8 @@ class RoomEngine:
         """From now on the light of `group` goes off like after motion."""
         rs = self._control(group)
         self._cancel_off(rs)
+        if not rs.auto_on:
+            rs.held_back = frozenset()
         rs.auto_on = True
         rs.variant_applied = variant_applied
         rs.motion_group = group
@@ -1912,12 +1934,14 @@ class RoomEngine:
     ) -> None:
         room = self._eff(room)
         groups = room.control_groups()
-        ready = []
+        ready: list[Room] = []  # what is switched on now
+        taken: list[Room] = []  # the light groups it belongs to
         for group in groups:
             if not door and sensor not in group.motion_sensors:
                 continue
-            if self._prepare_motion(group, sensor):
-                ready.append(group)
+            if (lamps := self._prepare_motion(group, sensor)) is not None:
+                ready.append(lamps)
+                taken.append(group)
             else:
                 rs = self._control(group)
                 if rs.dim_restore and rs.auto_on and rs.off_cancel is None:
@@ -1931,11 +1955,11 @@ class RoomEngine:
             ready,
             sensor,
             source="Tür/Fenster auf" if door else "Bewegung",
-            unrestricted=sensor not in room.motion_targets and len(ready) == len(groups),
+            unrestricted=sensor not in room.motion_targets and ready == groups,
             door_scene=door_scene,
         )
         if not door:
-            for group in ready:
+            for group in taken:
                 self._refresh_bright_off(group, self._control(group))
 
     async def _motion_light(
@@ -2100,10 +2124,13 @@ class RoomEngine:
             return "Fenster offen"
         return self._motion_window_reason(behavior, variant)
 
-    def _prepare_motion(self, room: Room, sensor: str) -> bool:
-        """Update ownership/timers and tell the caller whether to switch this group on."""
+    def _prepare_motion(self, room: Room, sensor: str) -> Room | None:
+        """Update ownership/timers of this group and return it if it has to go on now.
+
+        While it is bright enough, only its lamps with an „Ausnahme“ from that are returned.
+        """
         if not self.is_enabled(room.id):
-            return False
+            return None
         mode = self._get_mode()
         behavior = self._behavior(mode, room)
         override = mode.room_settings(room.id).sensor_overrides.get(sensor)
@@ -2111,7 +2138,7 @@ class RoomEngine:
 
         if (reason := self._motion_ignored(room, mode, sensor)) is not None:
             self._note(room, f"Bewegung ignoriert ({reason})")
-            return False
+            return None
 
         rule = self._motion_off_rule(room, mode, override)
 
@@ -2121,22 +2148,29 @@ class RoomEngine:
         self._cancel_off(rs)
         if self.tests.holds_motion(room, sensor):
             self._note(room, "Bewegung während des Tests → zählt danach")
-            return False
-        if (
-            self.lights_on(room)
-            and not self.base.showing(room.id, room.lights)
+            return None
+        bright = self._motion_brightness_reason(room, behavior, override)
+        wanted = room if bright is None else self._despite_brightness(room, mode)
+        shown = self._lit_by_motion(room)
+        lit = (
+            self.lights_on(shown)
+            and not self.base.showing(room.id, shown.lights)
             and not self.tests.only_light(room)
-        ):
+        )
+        held = self._kept_dark(room, mode, bright, lit=lit)
+        if lit:
             changes_look = (
                 override is not None
                 and (override.rgb_color is not None or override.scene or override.light_overrides)
                 and rs.lit_by != sensor
             )
-            if rs.auto_on and not changes_look:
+            # It was too bright for some lamps before, now they come on too.
+            more = wanted is not None and not set(wanted.lights) <= set(shown.lights)
+            if rs.auto_on and not changes_look and not more:
                 rs.off_rule = self._longer_rule(rs.off_rule, rule)
-                return False
+                return None
             if rs.switch_on:
-                return False
+                return None
             if rs.auto_on or rule.action in ("scene", "restore"):
                 # A sensor with its own look can take over motion lighting. A
                 # scene or boost-and-restore can also start on an already lit group.
@@ -2144,23 +2178,24 @@ class RoomEngine:
             elif not rs.mode_on:
                 # Light was on without IQLight (app, voice, HA restart): from now on
                 # motion controls it, so it switches off once the room is empty.
+                rs.held_back = held
                 rs.auto_on = True
                 rs.motion_group = room
                 rs.lit_by = sensor
                 rs.off_rule = rule
                 self._note(room, "Bewegung erkannt, Licht war schon an → Bewegung übernimmt")
-                return False
+                return None
             else:
-                return False
-        reason = self._motion_brightness_reason(room, behavior, override)
-        if reason is not None:
-            self._note(room, f"Bewegung ignoriert ({reason})")
-            return False
+                return None
+        if wanted is None:
+            self._note(room, f"Bewegung ignoriert ({bright})")
+            return None
 
-        self.base.yield_to(room.id, room.lights)
+        self.base.yield_to(room.id, wanted.lights)
         self._own_by_motion(room, rule)
+        rs.held_back = held
         rs.bright_off_motion_sensor = sensor if sensor in room.motion_sensors else None
-        return True
+        return wanted
 
     @staticmethod
     def _longer_rule(before: OffRule | None, rule: OffRule) -> OffRule:
@@ -2179,6 +2214,7 @@ class RoomEngine:
         self._cancel_bright_off(rs, release=True)
         rs.off_soon = False
         rs.auto_on = True
+        rs.held_back = frozenset()
         rs.motion_group = group
         rs.scene_items = None
         rs.dim_restore = None
@@ -2275,6 +2311,62 @@ class RoomEngine:
             return False
         return math.isfinite(lux) and lux > limit
 
+    def _despite_brightness(self, group: Room, mode: LightProfile) -> Room | None:
+        """The lamps of this group that are on by motion however bright it is, None without."""
+        always = self._always(group, mode)
+        lamps = [t for t in group.lights if t in always]
+        if not lamps:
+            return None
+        return self._part(group, lamps) if self._by_brightness(group, mode) else group
+
+    def _by_brightness(
+        self, group: Room, mode: LightProfile, lamps: list[str] | None = None
+    ) -> list[str]:
+        """Those of `lamps` (default: of the whole group) that stay dark while it is bright.
+
+        A light group with an „Ausnahme“ inside is replaced by its other lamps.
+        """
+        always = self._always(group, mode)
+        out: list[str] = []
+        for target in group.lights if lamps is None else lamps:
+            members = [] if target in always else self.lamps_in(target)
+            out += [target] if always.isdisjoint(members) else members
+        return [t for t in dict.fromkeys(out) if t not in always]
+
+    def _kept_dark(
+        self, group: Room, mode: LightProfile, bright: str | None, *, lit: bool
+    ) -> frozenset[str]:
+        """For `held_back`: what motion does not switch on now although it does others.
+
+        `bright`: why it is bright enough. `lit`: the group is on already, then its lamps
+        that are on belong to motion too.
+        """
+        if bright is None or self._despite_brightness(group, mode) is None:
+            return frozenset()
+        rs = self._control(group)
+        before = rs.held_back if rs.auto_on else frozenset()
+        return self._with_members(
+            t for t in self._by_brightness(group, mode)
+            if not lit or t in before or not self._is_on(t)
+        )
+
+    def _always(self, group: Room, mode: LightProfile) -> frozenset[str]:
+        """Lamps with an „Ausnahme“ from the brightness rules."""
+        return self._with_members(mode.room_settings(group.id).brightness_overrides)
+
+    def _with_members(self, lamps: Iterable[str]) -> frozenset[str]:
+        """`lamps` and, for a light group, the lamps in it."""
+        return frozenset(e for lamp in lamps for e in (lamp, *self.lamps_in(lamp)))
+
+    def _lit_by_motion(self, group: Room) -> Room:
+        """This group without the lamps motion did not switch on, because it is bright."""
+        rs = self.states.get(self._scope(group))
+        if rs is None or not rs.auto_on or not rs.held_back:
+            return group
+        return self._part(group, [
+            t for t in group.lights if rs.held_back.isdisjoint((t, *self.lamps_in(t)))
+        ])
+
     def _bright_off_rule(self, room: Room, rs: RoomRuntimeState) -> tuple[str, float, int] | None:
         if (
             not self.is_enabled(room.id)
@@ -2285,6 +2377,8 @@ class RoomEngine:
         ):
             return None
         mode = self._get_mode()
+        if rs.held_back.issuperset(self._by_brightness(room, mode)):
+            return None  # only lamps with an „Ausnahme“ are on
         behavior = self._behavior(mode, room)
         override = mode.room_settings(room.id).sensor_overrides.get(rs.bright_off_motion_sensor)
         lux_sensor, max_lux = self._motion_lux_limit(room, behavior, override)
@@ -2313,7 +2407,7 @@ class RoomEngine:
         self._cancel_bright_off(rs)
         lux_sensor, max_lux, seconds = rule
 
-        async def _off_when_bright() -> None:
+        async def _due() -> None:
             if rs.bright_off_cancel is not cancel:
                 return
             rs.bright_off_cancel = None
@@ -2323,22 +2417,32 @@ class RoomEngine:
                 or not self._above_lux(self.hass.states.get(lux_sensor), max_lux)
             ):
                 return
-            targets = self._own_lights(room)
-            back = self.base.returning(room.id, targets)
-            targets = [t for t in targets if t not in back]
-            self._take_over(room, switch_on=False)
-            self._supersede_mode_items(targets)
-            source = f"Helligkeit {seconds} s über {max_lux:g} lx"
             with self._action("motion", room, trigger=lux_sensor):
-                if targets:
-                    await self._lights(room, on=False, targets=targets)
-                    self._note(room, f"{source} → Licht aus")
-                if back:
-                    await self.base.async_return(room.id, back, f"{source} → Grundlicht")
+                await self._off_when_bright(room, f"Helligkeit {seconds} s über {max_lux:g} lx")
 
-        cancel = self._call_later(seconds, _off_when_bright)
+        cancel = self._call_later(seconds, _due)
         rs.bright_off_cancel = cancel
         rs.bright_off_rule = rule
+
+    async def _off_when_bright(self, group: Room, source: str) -> None:
+        """It is bright enough: light off, except for the lamps with an „Ausnahme“."""
+        mode = self._get_mode()
+        targets = self._by_brightness(group, mode, self._own_lights(group))
+        back = self.base.returning(group.id, targets)
+        off = [t for t in targets if t not in back]
+        always = self._despite_brightness(group, mode)
+        if stays := always is not None and self.lights_on(always):
+            # Motion goes on for them, with the same timer.
+            self._control(group).held_back = self._with_members(targets)
+            self._prepare_delivery(self._part(group, off), grouped=True)
+        else:
+            self._take_over(group, switch_on=False)
+        self._supersede_mode_items(off)
+        if off:
+            await self._lights(group, on=False, targets=off, prepared=stays)
+            self._note(group, f"{source} → Licht aus{', Ausnahmen bleiben an' if stays else ''}")
+        if back:
+            await self.base.async_return(group.id, back, f"{source} → Grundlicht")
 
     async def async_motion_cleared(self, room: Room, sensor: str | None = None) -> None:
         room = self._eff(room)
@@ -2553,6 +2657,7 @@ class RoomEngine:
         rs.dim_restore = None
         rs.bright_over = None
         rs.auto_on = False
+        rs.held_back = frozenset()
         rs.variant_applied = False
         rs.switch_on = switch_on
         rs.mode_on = mode_on
@@ -3195,6 +3300,7 @@ class RoomEngine:
                 self._cancel_bright_off(rs, release=True)
                 if (
                     (rs.auto_on or rs.switch_on or rs.mode_on)
+                    and self._lit_by_motion(group) is group
                     and self.lights_on(group)
                     and not self.base.showing(room.id, group.lights)
                 ):
@@ -3235,8 +3341,7 @@ class RoomEngine:
                 rs = self._control(group)
                 if rs.mode_on or (rs.switch_on and not by_rule):
                     continue
-                if self.lights_on(group) and self._leave_to_motion(group, mode):
-                    self._note(room, "Tür/Fenster zu, noch Bewegung → Licht bleibt an")
+                if self.lights_on(group) and await self._leave_to_motion(group, mode):
                     continue
                 off.append(group)
             lamps = [eid for group in off for eid in group.lights]
@@ -3256,23 +3361,28 @@ class RoomEngine:
             if back:
                 await self.base.async_return(room.id, back, "Tür/Fenster zu → Grundlicht")
 
-    def _leave_to_motion(self, group: Room, mode: LightProfile) -> bool:
+    async def _leave_to_motion(self, group: Room, mode: LightProfile) -> bool:
         """Hand this lit group to a motion sensor that still sees someone, if there is one."""
         sensor = self._active_motion_sensor(group, mode)
         if sensor is None:
             return False
         rs = self._control(group)
+        stays = "Tür/Fenster zu, noch Bewegung → Licht bleibt an"
         if rs.switch_on and self.group_paused(group):
+            self._note(group, stays)
             return True  # motion takes over by itself when the pause ends
         override = mode.room_settings(group.id).sensor_overrides.get(sensor)
-        if (
-            self._motion_ignored(group, mode, sensor) is not None
-            or self._motion_brightness_reason(group, self._behavior(mode, group), override)
-            is not None
-        ):
+        if self._motion_ignored(group, mode, sensor) is not None:
+            return False
+        bright = self._motion_brightness_reason(group, self._behavior(mode, group), override)
+        if bright is not None and self._despite_brightness(group, mode) is None:
             return False
         self._own_by_motion(group, self._motion_off_rule(group, mode, override))
         rs.bright_off_motion_sensor = sensor
+        if bright is None:
+            self._note(group, stays)
+        else:
+            await self._off_when_bright(group, f"Tür/Fenster zu, {bright}")
         self._refresh_bright_off(group, rs)
         return True
 
@@ -3594,6 +3704,7 @@ class RoomEngine:
         for group in groups:
             rs = self._control(group)
             self._cancel_bright_off(rs, release=True)
+            rs.held_back = frozenset()
             if not self.lights_on(group):
                 # Whoever switched this light on last has no say any more.
                 self._take_over(group, switch_on=False)
@@ -3702,7 +3813,7 @@ class RoomEngine:
             )
             new_phase: list[Room] = []
             nudge: list[Room] = []
-            for g in room.control_groups():
+            for g in map(self._lit_by_motion, room.control_groups()):
                 rs = self.states.get(self._scope(g))
                 if rs is None or rs.dim_restore:
                     continue
@@ -3768,7 +3879,7 @@ class RoomEngine:
                         groups,
                         moment,
                         settings,
-                        unrestricted=not room.has_targets,
+                        unrestricted=not room.has_targets and not groups[0].part_of,
                         source="Neue Tagesphase",
                         transition=fade,
                         values_only=values_only,

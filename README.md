@@ -38,6 +38,16 @@ Bereits in IQLight angelegte Geräte und abweichende Zuordnungen bleiben erhalte
 
 IQLight übernimmt keine vorhandenen Home-Assistant-Automatisierungen für das Gerät. Falls eine Automatisierung bereits dieselbe Leuchte für dasselbe Gerät schaltet, deaktiviere sie vor dem Aktivieren der entsprechenden Regel, damit beide Steuerungen einander nicht stören.
 
+## Ausnahme für eine Leuchte bei der Helligkeit (v0.66.0)
+
+**Eine einzelne Leuchte kann sich jetzt von der Helligkeit ausnehmen lassen.** In den Regeln des Raums steht dafür im Kasten **Helligkeit** der Knopf **Ausnahme für eine Leuchte**, unter **Global** genauso wie unter **Eigene**. Alle anderen Leuchten im Raum richten sich weiter nach der Lux-Grenze.
+
+- **Bei Bewegung immer an:** Die Leuchte geht an, egal wie hell es ist. Ist es zu hell, bleiben die anderen aus.
+- **Bleibt an:** Wird es hell, während das Licht an ist, gehen nur die anderen aus oder zurück auf ihr Grundlicht. Die Leuchte mit Ausnahme geht erst aus, wenn die Zeit nach der letzten Bewegung vorbei ist.
+- **Wird es wieder dunkel**, schaltet die nächste Bewegung die anderen dazu.
+- **Lichtgruppen:** Ein Tipp auf eine Gruppe öffnet ihre Leuchten, so geht die Ausnahme auch für eine einzelne Leuchte darin.
+- Die Ausnahme gilt je Raum und Modus und erscheint nur, wenn es in dem Raum überhaupt eine Helligkeitsgrenze gibt. Helligkeit und Farbe der Leuchte ändern sich dadurch nicht.
+
 ## WLED-Preset beim Gerätelicht und „Ausschalten“ (v0.65.0)
 
 **Ein WLED-Streifen kann beim Gerätelicht jetzt ein Preset laden**, zum Beispiel sobald der Fernseher läuft. Die Auswahl steht beim Gerät unter **Licht**. Andere Leuchten desselben Geräts bekommen weiter Helligkeit und Weißton.

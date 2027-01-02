@@ -1,4 +1,4 @@
-/* IQLight 0.65.0 · rooms tab and per-mode room rules · zero dependencies */
+/* IQLight 0.66.0 · rooms tab and per-mode room rules · zero dependencies */
 import {
   LIGHT_KIND_META,
   bindIconPicker,
@@ -15,15 +15,15 @@ import {
   percentToBrightness,
   renderIconPicker,
   roomKindMeta,
-} from "./iqlight-utils.js?v=0.65.0";
+} from "./iqlight-utils.js?v=0.66.0";
 import {
   bindLampMatch,
   dropLampMatch,
   lampMatchChanged,
   renderColorWay,
   renderLampMatch,
-} from "./iqlight-match.js?v=0.65.0";
-import { bindCardDrag } from "./iqlight-sort.js?v=0.65.0";
+} from "./iqlight-match.js?v=0.66.0";
+import { bindCardDrag } from "./iqlight-sort.js?v=0.66.0";
 import {
   EMPTY_BASE_LIGHT,
   activeBaseLight,
@@ -32,11 +32,13 @@ import {
   baseMotionLight,
   baseSummary,
   bindBaseLight,
+  brightnessExceptions,
   choiceSummary,
   newMotionLook,
   ownBaseLight,
   renderBaseLight,
   renderBaseStatus,
+  renderBrightnessLamps,
   renderGlobalBaseLight,
   motionExceptions,
   motionLamps,
@@ -45,7 +47,7 @@ import {
   renderSensorLamps,
   setLookField,
   usesGlobalBase,
-} from "./iqlight-base.js?v=0.65.0";
+} from "./iqlight-base.js?v=0.66.0";
 import {
   DEVICE_LIGHTS,
   activeDevices,
@@ -56,7 +58,7 @@ import {
   renderDeviceStatus,
   renderDeviceTargets,
   renderRoomDevices,
-} from "./iqlight-device.js?v=0.65.0";
+} from "./iqlight-device.js?v=0.66.0";
 
 export const SWITCH_ACTIONS = [
   ["ignore", "Nichts tun (Schalter gesperrt)"],
@@ -457,6 +459,15 @@ function motionNotes({ room, rs, cat, defaults, b, relay, global }) {
   ].filter(Boolean).join(", ");
 }
 
+/** Does it depend on the brightness whether motion switches the light? */
+const hasBrightnessLimit = (b, rs) =>
+  b.motion_only_when_dark ||
+  b.motion_max_lux != null ||
+  Object.values(rs?.sensor_overrides || {}).some((own) => own.max_lux != null || own.only_when_dark);
+
+const brightnessNotes = ({ room, rs, cat, b }) =>
+  hasBrightnessLimit(b, rs) ? exceptionCount(brightnessExceptions(room, rs, cat).length) : "";
+
 const baseNotes = ({ profile, room, rs, cat }) => exceptionCount(baseExceptions(profile, room, rs, cat).length);
 
 /** Every card with Global | Eigene | Aus in the mode rules of a room, in their order. The room
@@ -495,6 +506,7 @@ const ROOM_RULES = [
     shortLabel: "Helligkeit",
     icon: "mdi:brightness-6",
     used: ({ room, b }) => room.motion_sensors?.length > 0 && b.motion_enabled,
+    note: brightnessNotes,
   },
   { flag: "use_global_switch", label: "Lichtschalter", shortLabel: "Lichtschalter", icon: "mdi:light-switch", used: ({ room }) => room.switches?.length > 0 },
   { flag: "use_global_window", label: "Fenster", shortLabel: "Fenster", icon: "mdi:window-open-variant", used: ({ room }) => room.windows?.length > 0 },
@@ -924,6 +936,7 @@ export function emptyRoomSettings(defaults) {
     device_lights: [],
     device_targets: {},
     base_light_overrides: {},
+    brightness_overrides: {},
   };
 }
 
@@ -4166,7 +4179,9 @@ export function renderSingleRoomModeBody(profile, room, cat, openSubPanels = nul
               openSubPanels,
               icon: "mdi:brightness-6",
               label: "Helligkeit",
-              info: off("use_global_brightness") ? "" : brightnessInfo(b, Boolean(effLuxSensor)),
+              info: off("use_global_brightness")
+                ? ""
+                : [brightnessInfo(b, Boolean(effLuxSensor)), brightnessNotes({ room, rs, cat, b })].filter(Boolean).join(" · "),
               right: renderSegToggle(room.id, "use_global_brightness", gBright, off("use_global_brightness")),
             },
             off("use_global_brightness")
@@ -4214,7 +4229,8 @@ export function renderSingleRoomModeBody(profile, room, cat, openSubPanels = nul
                             : ""
                         }`
                   }`
-            }`
+            }
+            ${renderBrightnessLamps(room, rs, cat, openSubPanels, { limit: hasBrightnessLimit(b, rs), global: gBright })}`
           )
         : ""
     }
@@ -4401,6 +4417,7 @@ export function renderModeRooms(panel) {
           const hasOwn =
             rs.off.length ||
             motionExceptions(room, rs, cat).length ||
+            brightnessExceptions(room, rs, cat).length ||
             ownTargetCount(room, rs) || Object.keys(rs.power_rules || {}).length ||
             Object.keys(rs.automation_actions || {}).length ||
             room.light_devices?.length || rs.device_lights.length ||

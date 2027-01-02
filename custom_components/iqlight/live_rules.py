@@ -52,8 +52,9 @@ class _Lit:
 
     @property
     def whole_room(self) -> bool:
-        return self.source not in self.room.motion_targets and len(self.groups) == len(
-            self.room.control_groups()
+        return (
+            self.source not in self.room.motion_targets
+            and self.groups == self.room.control_groups()
         )
 
 
@@ -74,7 +75,7 @@ class LiveRules:
             ):
                 continue
             found: dict[str, _Lit] = {}
-            for group in room.control_groups():
+            for group in map(engine._lit_by_motion, room.control_groups()):
                 rs = engine.states.get(engine._scope(group))
                 if (
                     rs is None
