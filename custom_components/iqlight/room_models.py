@@ -213,6 +213,9 @@ class Room:
     # Appliances are assigned once. An empty selection never means every room lamp.
     light_devices: list[RoomDevice] = field(default_factory=list)
     device_targets: dict[str, list[str] | str] = field(default_factory=dict)
+    # Never stored. Set if `lights` are only some lamps of a light group: the group whose
+    # timers and commands they share, see `RoomEngine._part`.
+    part_of: str = ""
 
     def automation_states(
         self, mode_id: str, settings: ModeRoomSettings | None = None
@@ -1019,6 +1022,9 @@ LIGHT_CHOICE_MODES = ("light", "scene", "rule")
 LAMP_CHOICE_MODES = ("light", "scene", "off")
 BASE_LAMP_CHOICE_MODES = (*LAMP_CHOICE_MODES, "preset")
 BASE_LIGHT_KELVIN = 2200  # the warmest white most lamps can do
+# „Ausnahme für eine Leuchte“ of the card „Helligkeit“. "always": however bright it is, motion
+# switches it on and it stays on.
+BRIGHTNESS_CHOICES = ("always",)
 
 
 @dataclass
@@ -1490,15 +1496,17 @@ class ModeRoomSettings:
     device_targets: dict[str, list[str] | str] = field(default_factory=dict)
     # „Ausnahmen“ while the room follows the mode: lamps with another Grundlicht or none.
     base_light_overrides: dict[str, LightChoice] = field(default_factory=dict)
+    # „Ausnahmen“ of the brightness rules, under "Global" and "Eigene" alike: lamp -> one of
+    # BRIGHTNESS_CHOICES.
+    brightness_overrides: dict[str, str] = field(default_factory=dict)
 
     def lamps_apart(self) -> list[str]:
-        """Lamps that have something of their own on motion or as Grundlicht. The room may
-        only have them as part of a light group."""
+        """Lamps that have something of their own on motion, as Grundlicht or when it is
+        bright. The room may only have them as part of a light group."""
         base = self.base_light_overrides if self.use_global_base_light else self.base_light.own
         sensors = (sensor.light_overrides for sensor in self.sensor_overrides.values())
-        return list(dict.fromkeys(
-            lamp for looks in (self.motion_light_overrides, base, *sensors) for lamp in looks
-        ))
+        own = (self.motion_light_overrides, base, self.brightness_overrides, *sensors)
+        return list(dict.fromkeys(lamp for lamps in own for lamp in lamps))
 
     @property
     def has_base_light(self) -> bool:
@@ -1547,6 +1555,7 @@ class ModeRoomSettings:
         for device in self.device_lights:
             device.lights = _replace_ids(device.lights, old, new)
         _replace_keys(self.base_light_overrides, old, new)
+        _replace_keys(self.brightness_overrides, old, new)
         parked = self.parked.get("use_global_motion", {}).get("motion_light_overrides")
         if isinstance(parked, dict):
             _replace_keys(parked, old, new)
@@ -1597,6 +1606,7 @@ class ModeRoomSettings:
             "device_lights": [d.to_dict() for d in self.device_lights],
             "device_targets": _dump_targets(self.device_targets),
             "base_light_overrides": {k: v.to_dict() for k, v in self.base_light_overrides.items()},
+            "brightness_overrides": dict(self.brightness_overrides),
         }
 
     @classmethod
@@ -1706,6 +1716,12 @@ class ModeRoomSettings:
                 raw.get("base_light_overrides"), LightChoice(brightness_pct=1),
                 BASE_LAMP_CHOICE_MODES,
             ),
+            brightness_overrides={
+                lamp: choice for lamp, choice in _overrides(
+                    raw.get("brightness_overrides"), CONTROL_DOMAINS,
+                    lambda choice: _optional_choice(choice, BRIGHTNESS_CHOICES),
+                ).items() if choice is not None
+            },
             # A category on "Eigene" uses its live values; a parked copy is stale then.
             parked=_parked(raw.get("parked"), use_global),
         )

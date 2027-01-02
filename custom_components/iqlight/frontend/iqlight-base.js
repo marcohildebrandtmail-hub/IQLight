@@ -1,5 +1,5 @@
-/* IQLight 0.65.0 · Grundlicht: weak light instead of "off", per room and mode */
-import { escapeHtml } from "./iqlight-utils.js?v=0.65.0";
+/* IQLight 0.66.0 · Grundlicht: weak light instead of "off", per room and mode */
+import { escapeHtml } from "./iqlight-utils.js?v=0.66.0";
 import {
   CONDITION_STATES,
   automationOptionsHtml,
@@ -25,8 +25,8 @@ import {
   slotOptionsScenes,
   switchedOffHint,
   targetLights,
-} from "./iqlight-rooms.js?v=0.65.0";
-import { renderColorWay } from "./iqlight-match.js?v=0.65.0";
+} from "./iqlight-rooms.js?v=0.66.0";
+import { renderColorWay } from "./iqlight-match.js?v=0.66.0";
 
 export const EMPTY_BASE_LIGHT = {
   enabled: false,
@@ -76,7 +76,13 @@ const EXCEPTIONS = {
     modes: [["off", "Kein Grundlicht"], ...BASE_OWN_LOOKS],
     off: "Wenn die anderen Grundlicht haben, ist diese Leuchte aus.",
   },
+  // Nothing to choose: the lamp has the exception or not, stored as ALWAYS_ON.
+  bright: {
+    field: "brightness_overrides",
+    effect: "Geht bei Bewegung immer an und bleibt an, egal wie hell es ist.",
+  },
 };
+const ALWAYS_ON = "always";
 
 /** The room's base light with every field filled in; a copy, safe to edit. */
 export function baseLight(rs) {
@@ -366,6 +372,11 @@ export function motionExceptions(room, rs, cat) {
   return withGroupLamps(room, cat, motionLamps(room, rs)).filter((id) => rs?.motion_light_overrides?.[id]);
 }
 
+/** Lamps the brightness has no say about, when motion switches them. */
+export function brightnessExceptions(room, rs, cat) {
+  return withGroupLamps(room, cat, motionLamps(room, rs)).filter((id) => rs?.brightness_overrides?.[id]);
+}
+
 /** Lamps that have no Grundlicht or another one, in a room that follows the mode's. */
 export function baseExceptions(profile, room, rs, cat) {
   const counts = usesGlobalBase(rs) && activeBaseLight(profile, rs, roomOnlyRelays(room, cat));
@@ -481,7 +492,7 @@ export function renderSensorLamps(room, cat, sensor, lamps, own, global, scenesF
  *  card switches, `free`: those that can still get an exception, `rest`: what holds besides,
  *  `test`: a button that is always there. */
 function renderExceptions(room, rs, cat, part, openSubPanels, { lamps, free, rest, test = "" }) {
-  const { field, label, modes, off } = EXCEPTIONS[part];
+  const { field, label, modes, off, effect } = EXCEPTIONS[part];
   const own = rs[field] || {};
   const all = withGroupLamps(room, cat, lamps);
   const chosen = all.filter((id) => own[id]);
@@ -495,17 +506,16 @@ function renderExceptions(room, rs, cat, part, openSubPanels, { lamps, free, res
   const box = (id) => {
     const name = escapeHtml(lampName(cat, id, all));
     const look = own[id];
-    const hint =
-      look.mode === "off"
-        ? off
-        : look.mode === "light" && !scenesOfLamp(cat, id).length && !isRelayTarget(cat, id)
-          ? "Eigene Szenen gibt es für diese Leuchte nicht."
-          : "";
+    let hint = effect || "";
+    if (!effect && look.mode === "off") hint = off;
+    else if (!effect && look.mode === "light" && !scenesOfLamp(cat, id).length && !isRelayTarget(cat, id)) {
+      hint = "Eigene Szenen gibt es für diese Leuchte nicht.";
+    }
     return `<div class="room-box" style="margin-top:8px;padding:10px 12px;">
       <div class="exception-head"><span><b>${name}</b> ${groupNote(room, cat, id)}</span>
         <button type="button" class="device-remove" aria-label="Ausnahme für ${name} entfernen" data-bl-exc-rm="${rid}|${part}|${escapeHtml(id)}"><ha-icon icon="mdi:close"></ha-icon></button>
       </div>
-      ${renderLampLook(room, cat, id, look, { path: `${part}_own|${id}`, label, modes, colors: EXCEPTION_COLORS })}
+      ${modes ? renderLampLook(room, cat, id, look, { path: `${part}_own|${id}`, label, modes, colors: EXCEPTION_COLORS }) : ""}
       ${hint ? `<div class="item-meta" style="margin-top:4px;">${hint}</div>` : ""}
     </div>`;
   };
@@ -572,6 +582,25 @@ export function renderMotionLamps(room, rs, cat, openSubPanels = null, { scene =
     free: lamps.filter((id) => !own[id] && (lamps.length > 1 || !isRelayTarget(cat, id))),
     rest: `${global ? "Zeit und alles andere kommen weiter aus „Global“." : "Alles andere gilt wie für den ganzen Raum."}${day}`,
     test: chosen.length ? testButton(escapeHtml(room.id), "motion", "Licht bei Bewegung testen") : "",
+  });
+}
+
+/** „Ausnahme für eine Leuchte“ in the card „Helligkeit“ of a room, on "Global" too.
+ *  `limit`: does anything there depend on the brightness? */
+export function renderBrightnessLamps(room, rs, cat, openSubPanels = null, { limit = true, global = false } = {}) {
+  const lamps = motionLamps(room, rs);
+  const chosen = brightnessExceptions(room, rs, cat);
+  if (!limit) {
+    return chosen.length
+      ? `<div class="item-meta" style="margin-top:10px;">Ausnahmen für einzelne Leuchten gelten erst wieder, wenn hier eine Helligkeitsgrenze eingestellt ist.</div>`
+      : "";
+  }
+  // For the only lamp of a room „Aus“ says the same.
+  if (!chosen.length && withGroupLamps(room, cat, lamps).length < 2) return "";
+  return renderExceptions(room, rs, cat, "bright", openSubPanels, {
+    lamps,
+    free: lamps.filter((id) => !rs.brightness_overrides?.[id]),
+    rest: `Alle anderen Leuchten richten sich weiter nach ${global ? "„Global“" : "der Helligkeit"}.`,
   });
 }
 
@@ -852,7 +881,8 @@ export function newMotionLook(profile, rs, daylight = null, relay = false) {
 
 /** Bind the cards in `root`. `settingsFor(scope)` returns the object that holds `base_light`:
  *  a room's settings, or for the scope "default" the mode itself. The exceptions of the cards
- *  (parts "motion_own" and "base_own") are stored next to it, see EXCEPTIONS. */
+ *  (parts "motion_own" and "base_own", without fields „Helligkeit“) are stored next to it,
+ *  see EXCEPTIONS. */
 export function bindBaseLight(root, panel, { settingsFor, markDirty, profile = null }) {
   const edit = (rid, change) => {
     const rs = settingsFor(rid);
@@ -954,6 +984,10 @@ export function bindBaseLight(root, panel, { settingsFor, markDirty, profile = n
   });
   on("data-bl-exc-add", "click", (_el, [rid, part, eid]) => {
     editExceptions(rid, part, (own, rs) => {
+      if (part === "bright") {
+        own[eid] = ALWAYS_ON;
+        return;
+      }
       if (part === "base") {
         own[eid] = newBaseLook(profile);
         return;

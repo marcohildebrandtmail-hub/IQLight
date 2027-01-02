@@ -1,4 +1,4 @@
-/* IQLight 0.65.0 · combined CCT lights tab · zero dependencies */
+/* IQLight 0.66.0 · combined CCT lights tab · zero dependencies */
 import {
   HIGH_POINT,
   LOW_POINT,
@@ -7,7 +7,7 @@ import {
   escapeHtml,
   itemSwatchColor,
   lampPercent,
-} from "./iqlight-utils.js?v=0.65.0";
+} from "./iqlight-utils.js?v=0.66.0";
 
 const CAL_TEST_KELVINS = [2700, 3500, 4000, 5000, 6500];
 
