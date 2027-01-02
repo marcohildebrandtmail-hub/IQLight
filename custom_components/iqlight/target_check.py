@@ -18,6 +18,8 @@ later change only counts as "did not follow" when nobody else can have caused it
   once, because a lamp that is on follows. A lamp that was on before is left alone.
 - Bridges notice this lamp by lamp. If a whole group goes back at once, or a lamp changes
   to anything else, on and off included, it was someone, e.g. in the Hue app.
+
+WLED presets are checked the same way in preset_check.py.
 """
 
 from __future__ import annotations
@@ -35,6 +37,8 @@ from homeassistant.core import HomeAssistant
 from .activity_log import Action, async_switch, follow_up, record_failure
 from .const import DOMAIN
 from .group_members import group_members
+from .preset_check import PresetCheck, PresetTarget
+from .wled_devices import WLED_DEVICE_PREFIX, device_light, strip_of
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -330,6 +334,16 @@ class TargetCheck:
         # Lamp -> (wanted, shown) for lamps that answer with their own values, e.g. because
         # they cannot dim that low. Asking again would not change that.
         self._accepted: dict[str, deque[tuple[Look, Look]]] = {}
+        self.presets = PresetCheck(
+            hass,
+            now=now,
+            call_later=call_later,
+            retry=self._retry_preset,
+            settle=SETTLE_SECONDS,
+            report=REPORT_SECONDS,
+            watch=WATCH_SECONDS,
+            tries=MAX_TRIES,
+        )
 
     # ----------------------------------------------------------------- commands
     def sending(
@@ -344,6 +358,13 @@ class TargetCheck:
             want = wanted_look(service, data)
         elif domain == "scene" and service == "turn_on":
             lamps = self._scene_lamps(ids) or []
+        # A strip follows the last command, no matter whether it was a preset or a light.
+        strips = {strip_of(self.hass, eid) for eid in [*ids, *lamps]}
+        self.presets.release(strips)
+        if domain == "select" and service == "select_option":
+            self._release_strips(strips)
+            for eid in ids:
+                self.presets.sending(eid, data, origin)
         if lamps:
             rest = {key: value for key, value in data.items() if key != "entity_id"}
             if domain == "scene":
@@ -358,6 +379,17 @@ class TargetCheck:
                 )
             )
         return self._own_context()
+
+    def _release_strips(self, strips: set[str | None]) -> None:
+        """Somebody else decides about these WLED devices, by a preset or a light."""
+        if strips := strips - {None}:
+            self.presets.release(strips)
+            for eid in [eid for eid in self._commands if strip_of(self.hass, eid) in strips]:
+                self._release(eid)
+
+    def is_own(self, context: Any) -> bool:
+        """Did IQLight call this service itself?"""
+        return getattr(context, "id", None) in self._own_contexts
 
     def _own_context(self) -> Any:
         context = self._new_context()
@@ -411,6 +443,9 @@ class TargetCheck:
 
     def release(self, entities: Iterable[str] | None = None) -> None:
         """Stop checking these lamps (default: all)."""
+        self.presets.release(
+            None if entities is None else {strip_of(self.hass, eid) for eid in entities}
+        )
         for eid in list(self._commands) if entities is None else self.lamps(entities):
             self._release(eid)
 
@@ -419,6 +454,7 @@ class TargetCheck:
         for eid, command in list(self._commands.items()):
             if command.from_mode:
                 self._release(eid)
+        self.presets.release_mode_commands()
 
     # ------------------------------------------------------------------- lookup
     def lamps(self, entities: Iterable[str]) -> list[str]:
@@ -434,13 +470,14 @@ class TargetCheck:
     # ------------------------------------------------------------------- events
     def wants_state(self, entity_id: str, old: Any, new: Any) -> bool:
         """Cheap filter for the state changes of the whole house."""
-        return entity_id in self._commands or (
+        return entity_id in self._commands or entity_id in self.presets or (
             entity_id.startswith("light.")
             and getattr(old, "state", None) == "on"
             and getattr(new, "state", None) == "off"
         )
 
     def state_changed(self, entity_id: str, old: Any, new: Any) -> None:
+        self.presets.state_changed(entity_id)
         look, last = look_of(new), look_of(old)
         command = self._commands.get(entity_id)
         target = command.targets.get(entity_id) if command is not None else None
@@ -465,8 +502,8 @@ class TargetCheck:
     def service_called(self, domain: str, service: str, data: dict[str, Any], context: Any) -> None:
         """Any service call in Home Assistant. Others may switch our lamps as they like."""
         if (
-            not self._commands
-            or getattr(context, "id", None) in self._own_contexts
+            not (self._commands or self.presets)
+            or self.is_own(context)
             or domain == DOMAIN
             or (domain, service) in _HARMLESS
         ):
@@ -479,10 +516,15 @@ class TargetCheck:
         if scenes:
             members = self._scene_lamps(scenes)
             self.release(members)  # None: this scene could switch any lamp
+        devices = [WLED_DEVICE_PREFIX + device for device in _as_list(data.get("device_id"))]
+        self._release_strips({*devices, *(strip_of(self.hass, eid) for eid in ids)})
         lamps = set(self.lamps(ids))
+        if domain == "select" and any(data.get(key) for key in _TARGET_KEYS):
+            self.presets.release()
         if any(data.get(key) for key in _TARGET_KEYS) and domain in (
             "light", "switch", "scene", "homeassistant",
         ):
+            self.presets.release()
             areas = set(_as_list(data.get("area_id")))
             if any(data.get(key) for key in _TARGET_KEYS if key != "area_id"):
                 self.release()  # devices, floors and labels: better too many than too few
@@ -493,6 +535,25 @@ class TargetCheck:
             # The two white channels behind a Kombi-Leuchte belong to it.
             if eid in lamps or lamps & {attrs.get("warm_entity_id"), attrs.get("cold_entity_id")}:
                 self._release(eid)
+
+    async def _retry_preset(self, target: PresetTarget, shown: str, again: bool) -> None:
+        """The strip did not load its preset: once more, or tell that it does not react."""
+        name = self._name(device_light(self.hass, target.strip) or target.data["entity_id"])
+        showing = "kein Preset" if shown == "unknown" else f"Preset {shown}"
+        text = (
+            f"Abgleich: {name} zeigt {showing} statt Preset {target.option} → "
+            f"{'erneut gesendet' if again else 'reagiert nicht'}"
+        )
+        _LOGGER.info("IQLight %s", text)
+        with follow_up(target.origin) as action:
+            if action is not None:
+                action.note(text)
+                if action.room_id:
+                    self._on_note(action.room_id, text)
+            if again:
+                await self._retry("select", "select_option", target.data)
+            else:
+                record_failure(target.data["entity_id"], "reagiert nicht")
 
     # --------------------------------------------------------------- comparison
     async def _compare(self, command: Command) -> None:

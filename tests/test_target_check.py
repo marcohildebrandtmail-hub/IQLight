@@ -51,6 +51,7 @@ class Home:
             area_of=self.areas.get,
         )
         self.data = {"iqlight": {"target_check": self.check}}
+        self._ent_reg = SimpleNamespace(entities={})
         self.log = activity_log.ActivityLog(now=self.clock.now)
         for eid, name in ((SPOT, "Deckenlampe"), (CORNER, "Stehlampe")):
             self.states.set(eid, "off", friendly_name=name)
@@ -561,6 +562,146 @@ class PowerOnCheckTests(unittest.TestCase):
         self.assertTrue(delivery_mod._item_matches_state(item, state))
         attrs["color_temp_kelvin"] = 4000
         self.assertFalse(delivery_mod._item_matches_state(item, state))
+
+
+STRIP, PRESET, DEVICE = "light.streifen", "select.streifen_preset", "wled_device.strip"
+
+
+class PresetTests(unittest.IsolatedAsyncioTestCase):
+    """A preset counts as loaded once the strip has shown it, later changes stay."""
+
+    def setUp(self) -> None:
+        home = self.home = Home()
+        home._ent_reg.entities.update(
+            (eid, SimpleNamespace(entity_id=eid, device_id="strip", platform="wled", unique_id=uid))
+            for eid, uid in ((STRIP, "mac_0"), (PRESET, "mac_preset"))
+        )
+        home.states.set(STRIP, "off", friendly_name="Streifen")
+        home.states.set(PRESET, "unknown")
+
+    async def _load(self, option: str = "Kino") -> None:
+        await self.home.send("select_option", "select", entity_id=PRESET, option=option)
+
+    async def test_loaded(self) -> None:
+        home = self.home
+        await self._load()
+        home.report(PRESET, "Kino")
+        home.report(STRIP, brightness=200, rgb_color=(255, 0, 0))
+        self.assertFalse(home.check.presets)
+        await home.wait(5)
+        home.report(PRESET, "Balken")  # somebody else
+        await home.wait(300)
+        self.assertEqual(home.repeats, [])
+        self.assertEqual(home.notes, [])
+
+    async def test_command_got_lost(self) -> None:
+        home = self.home
+        await self._load()
+        await home.wait(5)
+        self.assertEqual(home.repeats, [])
+        await home.wait(2)
+        again = ("select", "select_option", {"entity_id": PRESET, "option": "Kino"})
+        self.assertEqual(home.repeats, [again])
+        self.assertEqual(
+            home.notes,
+            [("wohnzimmer", "Abgleich: Streifen zeigt kein Preset statt Preset Kino → "
+              "erneut gesendet")],
+        )
+        home.report(PRESET, "Kino")
+        await home.wait(300)
+        self.assertEqual(home.repeats, [again])
+
+    async def test_strip_falls_back(self) -> None:
+        """It keeps the preset it had before the command."""
+        home = self.home
+        home.report(PRESET, "Abend")
+        await self._load()
+        await home.wait(60)
+        self.assertEqual(len(home.repeats), 3)
+        self.assertEqual(
+            home.notes[-1],
+            ("wohnzimmer", "Abgleich: Streifen zeigt Preset Abend statt Preset Kino → "
+             "reagiert nicht"),
+        )
+        await home.wait(600)
+        self.assertEqual(len(home.repeats), 3)
+
+    async def test_something_else_happened(self) -> None:
+        """Another preset, or a light that reports no preset: not the old state, so the
+        command has arrived and somebody came afterwards."""
+        for preset, light in (("Balken", {}), ("unknown", {"brightness": 90})):
+            with self.subTest(preset=preset):
+                self.setUp()
+                home = self.home
+                await self._load()
+                home.report(PRESET, preset)
+                home.report(STRIP, **light)
+                await home.wait(300)
+                self.assertEqual(home.repeats, [])
+
+    async def test_strip_is_away(self) -> None:
+        """It gets the preset as soon as it is there again, for four minutes."""
+        for seconds, again in ((100, 1), (300, 0)):
+            with self.subTest(seconds=seconds):
+                self.setUp()
+                home = self.home
+                await self._load()
+                home.report(PRESET, "unavailable")
+                home.report(STRIP, "unavailable")
+                await home.wait(seconds)
+                self.assertEqual(home.repeats, [])
+                home.report(STRIP, "off")
+                home.report(PRESET, "unknown")
+                await home.wait(5)
+                self.assertEqual(len(home.repeats), again)
+
+    async def test_others_decide(self) -> None:
+        """Whoever switches the strip in Home Assistant ends the check, at once."""
+        for domain, service, data in (
+            ("select", "select_option", {"entity_id": PRESET, "option": "Balken"}),
+            ("select", "select_option", {"device_id": "strip", "option": "Balken"}),
+            ("light", "turn_off", {"entity_id": STRIP}),
+            ("light", "turn_off", {"area_id": "wohnzimmer"}),
+            ("light", "turn_on", {"device_id": ["strip"]}),
+        ):
+            with self.subTest(service=service, data=data):
+                self.setUp()
+                home = self.home
+                await self._load()
+                await home.someone(domain, service, **data)
+                await home.wait(300)
+                self.assertEqual(home.repeats, [])
+
+    async def test_last_command_counts(self) -> None:
+        """Preset and light switch the same strip, IQLight only checks the last one."""
+        home = self.home
+        await self._load()
+        await home.send(entity_id=STRIP, brightness=100)
+        self.assertFalse(home.check.presets)
+        home.report(STRIP, brightness=100)
+        await home.wait(10)
+        await self._load()
+        home.report(PRESET, "Kino")
+        home.report(STRIP, brightness=255)
+        await home.wait(300)
+        self.assertEqual(len(home.calls), 3)
+
+    async def test_mode_is_over(self) -> None:
+        home = self.home
+        for source, left in (("mode", False), ("motion", True)):
+            with home.log.action(source, mode="Abend"):
+                await activity_log.async_switch(
+                    home, "select", "select_option", {"entity_id": PRESET, "option": "Kino"}
+                )
+            home.check.release_mode_commands()
+            self.assertEqual(bool(home.check.presets), left)
+
+    async def test_other_selectors(self) -> None:
+        """Only WLED presets are checked."""
+        home = self.home
+        home.states.set("select.modus", "a")
+        await home.send("select_option", "select", entity_id="select.modus", option="b")
+        self.assertFalse(home.check.presets)
 
 
 if __name__ == "__main__":

@@ -3757,6 +3757,7 @@ class RoomEngine:
                     if (look := settings.motion_light_overrides.get(target)) is not None
                 } | sensor_looks
                 with self._action("daylight", room) as action:
+                    action.adjusts = True
                     if values_only:
                         action.note(
                             f"Tagesverlauf nachgeführt → {moment.phase.name} "

@@ -1231,7 +1231,7 @@ class BaseLight:
 
 
 DEVICE_TRIGGER_KINDS = ("contact", "state", "power")
-DEVICE_LIGHT_AFTER = ("room", "before")
+DEVICE_LIGHT_AFTER = ("room", "before", "off")
 DEVICE_LIGHT_SUN = ("down", "up")
 DEVICE_LIGHT_KELVIN = 6500  # white working light
 
@@ -1330,11 +1330,13 @@ class DeviceLight:
     lights: list[str] = field(default_factory=list)
     brightness_pct: int = 100
     kelvin: int | None = DEVICE_LIGHT_KELVIN  # None: the lamps keep their colour
+    # WLED strips load this preset once instead, other lamps get the light above.
+    preset: str | None = None
     # The light stays on this long after the device. A short impulse is enough to see it.
     follow_seconds: float = 2.0
     max_minutes: float | None = None
     # What comes next: "room" = what the lamps would show without the device by now,
-    # "before" = what they showed when it began.
+    # "before" = what they showed when it began, "off" = dark until the room needs light.
     after: str = "room"
     time_from: str | None = None
     time_to: str | None = None
@@ -1356,6 +1358,7 @@ class DeviceLight:
             **({"room_device": True} if self.room_device else {"lights": list(self.lights)}),
             "brightness_pct": self.brightness_pct,
             "kelvin": self.kelvin,
+            "preset": self.preset,
             "follow_seconds": self.follow_seconds,
             "max_minutes": self.max_minutes,
             "after": self.after,
@@ -1374,6 +1377,7 @@ class DeviceLight:
         time_to = _optional_hhmm(raw.get("time_to"))
         if not (time_from and time_to) or time_from == time_to:
             time_from = time_to = None
+        preset = raw.get("preset")
         return cls(
             id=_slug(str(raw.get("id") or ""), fallback_id),
             name=str(raw.get("name") or "").strip()[:60],
@@ -1386,6 +1390,7 @@ class DeviceLight:
                 if "kelvin" in raw
                 else DEVICE_LIGHT_KELVIN
             ),
+            preset=preset if isinstance(preset, str) and preset.strip() else None,
             follow_seconds=_float(raw.get("follow_seconds"), cls.follow_seconds, 0.0, 3600.0),
             max_minutes=_optional_float(raw.get("max_minutes"), 0.5, 1440.0),
             after=_choice(raw.get("after"), DEVICE_LIGHT_AFTER, "room"),

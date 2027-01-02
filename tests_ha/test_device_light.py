@@ -6,10 +6,17 @@ import asyncio
 from typing import Any
 
 import pytest
-from homeassistant.core import Context, HomeAssistant
+from homeassistant.core import Context, HomeAssistant, ServiceCall
+from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import entity_registry as er
 from homeassistant.setup import async_setup_component
 
 from custom_components.iqlight import device_light
+
+try:
+    from pytest_homeassistant.common import MockConfigEntry
+except ImportError:  # Home Assistant before 2026.12
+    from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 DOOR, POWER = "binary_sensor.backofen_tuer", "sensor.kochfeld_leistung"
 OVEN = {
@@ -39,7 +46,6 @@ def config(*devices: dict[str, Any], **more: Any) -> dict[str, Any]:
 async def home(hass: HomeAssistant, add_lights, add_iqlight, monkeypatch) -> Any:
     """Start IQLight with these devices; a report of a device is `await home(DOOR, "on")`."""
     monkeypatch.setattr(device_light, "RECHECK_SECONDS", 0.05)
-    monkeypatch.setattr(device_light, "TOGETHER_SECONDS", 0.05)
     hass.states.async_set(DOOR, "off", {"device_class": "door"})
     hass.states.async_set(POWER, "0", {"unit_of_measurement": "W", "device_class": "power"})
 
@@ -185,7 +191,7 @@ async def test_restart_while_the_stove_is_on(hass: HomeAssistant, home) -> None:
     assert home.light("a") == (3, 2200)
 
 
-async def test_other_automation_does_not_win(
+async def test_other_automation_is_left_alone(
     hass: HomeAssistant, home, monkeypatch, tmp_path
 ) -> None:
     automation = {
@@ -202,16 +208,20 @@ async def test_other_automation_does_not_win(
         assert await async_setup_component(hass, "automation", {"automation": automation})
     await home.start(OVEN)
     await home(DOOR, "on")
+    home.rt.rooms.devices.holds["light.a"].sent_at -= 60
     hass.bus.async_fire("nachts")
     await home.settle()
     await asyncio.sleep(0.1)
+    await home.rt.rooms.devices.async_tick()
     await home.settle()
+    assert home.light("a") is home.light("b") is None
+    await home(DOOR, "off")
+    await home(DOOR, "on")
     assert home.light("a") == (255, 6500)
 
 
 async def test_switched_off_by_a_person(hass: HomeAssistant, home, hass_admin_user) -> None:
     await home.start(OVEN)
-    # The other lamp of the room stays on, so nobody switched off the whole room.
     await hass.services.async_call("light", "turn_on", {"entity_id": "light.b"}, blocking=True)
     await home(DOOR, "on")
     home.rt.rooms.devices.holds["light.a"].sent_at -= 60
@@ -230,6 +240,85 @@ async def test_switched_off_by_a_person(hass: HomeAssistant, home, hass_admin_us
     await home(DOOR, "off")
     await home(DOOR, "on")
     assert home.light("a") == (255, 6500)
+
+
+async def test_wled_preset_and_progress_bar(hass: HomeAssistant, add_iqlight) -> None:
+    """Loaded once. An automation turns the strip into something else, which also survives a
+    restart of IQLight. It goes off with the TV, although the room has Grundlicht."""
+    wled = MockConfigEntry(domain="wled", title="Streifen")
+    wled.add_to_hass(hass)
+    device = dr.async_get(hass).async_get_or_create(
+        config_entry_id=wled.entry_id, identifiers={("wled", "mac")}, name="Streifen"
+    )
+    strip, preset = (
+        er.async_get(hass).async_get_or_create(
+            domain, "wled", unique_id, config_entry=wled, device_id=device.id,
+            suggested_object_id="streifen",
+        ).entity_id
+        for domain, unique_id in (("light", "mac_0"), ("select", "mac_preset"))
+    )
+    colours = {"supported_color_modes": ["rgb"]}
+    lit = {**colours, "color_mode": "rgb", "rgb_color": (255, 120, 0)}
+    tv = "media_player.fernseher"
+    hass.states.async_set(strip, "off", colours)
+    hass.states.async_set(preset, "unknown", {"options": ["TV an", "Balken"]})
+    hass.states.async_set(tv, "off")
+    rule = {
+        "id": "tv", "name": "TV", "lights": [strip], "preset": "TV an", "after": "off",
+        "triggers": [{"kind": "state", "entity_id": tv, "state": "on"}], "follow_seconds": 0,
+    }
+    base = {"enabled": True, "always": True, "light": {"brightness_pct": 1, "kelvin": 2200}}
+    room = {"id": "stube", "name": "Stube", "lights": [strip]}
+    rules = {"stube": {
+        "device_lights": [rule], "use_global_base_light": False, "base_light": base,
+    }}
+    entry = await add_iqlight({
+        "rooms": {"stube": room},
+        "profiles": {"normal": {"id": "normal", "name": "Natürliches Licht", "rooms": rules}},
+    })
+    sent: list[str] = []
+
+    async def switch(call: ServiceCall) -> None:
+        sent.append(call.data.get("option") or call.service)
+        if call.service == "turn_off":
+            hass.states.async_set(strip, "off", colours)
+            return
+        if call.service == "select_option":
+            hass.states.async_set(preset, call.data["option"], {"options": ["TV an", "Balken"]})
+        brightness = call.data.get("brightness", 200)
+        hass.states.async_set(strip, "on", {**lit, "brightness": brightness})
+
+    for domain, service in (
+        ("light", "turn_on"), ("light", "turn_off"), ("select", "select_option"),
+    ):
+        hass.services.async_register(domain, service, switch)
+
+    async def settle() -> None:
+        await hass.async_block_till_done()
+        await entry.runtime_data.rooms.devices.async_tick()
+        await entry.runtime_data.rooms.base.async_tick()
+        await asyncio.sleep(0.02)
+        await hass.async_block_till_done()
+
+    hass.states.async_set(tv, "on")
+    await settle()
+    assert hass.states.get(preset).state == "TV an"
+    await hass.services.async_call(
+        "select", "select_option", {"entity_id": preset, "option": "Balken"}, blocking=True
+    )
+    sent.clear()
+    await settle()
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await settle()
+    assert hass.states.get(preset).state == "Balken"
+    assert sent == []
+    assert entry.runtime_data.rooms.devices.holds
+    hass.states.async_set(tv, "off")
+    await settle()
+    await settle()
+    assert hass.states.get(strip).state == "off"
+    assert sent == ["turn_off"]
 
 
 async def test_page(hass: HomeAssistant, home, hass_ws_client, monkeypatch) -> None:

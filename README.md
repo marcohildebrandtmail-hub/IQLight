@@ -21,14 +21,15 @@ Bereits in IQLight angelegte Geräte und abweichende Zuordnungen bleiben erhalte
 | Einstellung | Bedeutung |
 | --- | --- |
 | Auslöser | Bei einer Tür geht das Licht beim Öffnen an. Beim Gerätestatus wählst du einen oder mehrere Zustände. Beim Stromverbrauch gibt es zwei Grenzen, zum Beispiel an ab 15 W und aus unter 10 W. Bei mehreren Sensoren reicht eine erfüllte Bedingung. |
-| Licht | Helligkeit und Weißton, am Anfang 100 % und 6500 K. |
+| Licht | Helligkeit und Weißton, am Anfang 100 % und 6500 K. Ein WLED-Streifen kann stattdessen ein **Preset** laden. |
 | Nachlaufzeit | So lange bleibt es nach dem Gerät hell, am Anfang 2 Sekunden. Macht ein Gerät Pausen, zum Beispiel ein Kochfeld, passen 60 Sekunden besser. |
 | Maximale Laufzeit | Danach geht das Gerätelicht aus, auch wenn das Gerät weiterläuft. Leer heißt ohne Grenze. |
-| Danach | **Aktuelles Raumlicht**: was im Raum inzwischen gilt, zum Beispiel Grundlicht, Licht durch Bewegung oder aus. **Vorheriger Zustand**: was die Leuchte vor dem Gerät gezeigt hat. |
+| Danach | **Aktuelles Raumlicht**: was im Raum inzwischen gilt, zum Beispiel Grundlicht, Licht durch Bewegung oder aus. **Vorheriger Zustand**: was die Leuchte vor dem Gerät gezeigt hat. **Ausschalten**: Die Leuchte geht aus, auch wenn im Raum Grundlicht gilt, und bleibt aus, bis Bewegung oder der Lichtschalter das Licht im Raum wieder einschaltet. |
 | Zeitraum oder Sonne | **Zeitraum**: auf Wunsch nur zu bestimmten Uhrzeiten, auch über Mitternacht. Leer heißt immer. **Sonne**: nur wenn die Sonne untergegangen ist oder nur wenn sie aufgegangen ist. |
 
-- **Vorrang:** Das Gerätelicht geht vor Grundlicht, Bewegung, Lichtschalter und anderen Automatisierungen, aber nur für seine eigenen Leuchten. Alle anderen Leuchten im Raum schalten ganz normal weiter. Machst du den Raum beim Kochen am Schalter aus, bleibt nur der Spot über dem Herd hell.
-- **Alles aus:** Schaltest du oben im Banner **Alle Leuchten** aus, geht auch das Gerätelicht aus. Es kommt erst wieder, nachdem das Gerät einmal aus war. Dasselbe gilt, wenn du in einer App genau diese eine Leuchte ausschaltest.
+- **Vorrang:** Das Gerätelicht geht vor Grundlicht, Bewegung und Lichtschalter von IQLight, aber nur für seine eigenen Leuchten. Alle anderen Leuchten im Raum schalten ganz normal weiter. Machst du den Raum beim Kochen am Schalter aus, bleibt nur der Spot über dem Herd hell.
+- **Einmal schalten, prüfen, in Ruhe lassen:** IQLight schaltet die Leuchte, wenn das Gerät startet, und prüft danach rund 4 Minuten lang, ob sie gefolgt ist. Nur wenn nicht, sendet es noch einmal. Was du selbst, die Hue-App oder eine Automatisierung danach ändert, bleibt so. Schaltet jemand anderes die Leuchte aus, gehört sie wieder normal zum Raum, bis das Gerät einmal aus war.
+- **Alles aus:** Schaltest du oben im Banner **Alle Leuchten** aus, geht auch das Gerätelicht aus. Es kommt erst wieder, nachdem das Gerät einmal aus war.
 - **Mehrere Geräte** dürfen dieselbe Leuchte haben. Das zuletzt gestartete bestimmt das Licht, zurückgeschaltet wird erst, wenn das letzte fertig ist.
 - **Neustart:** Nach einem Neustart von Home Assistant erkennt IQLight laufende Geräte wieder. Der Spot über dem Herd fällt nicht mehr auf das Grundlicht zurück.
 - Mit **Aus** in der Kopfzeile sperrst du das Gerätelicht für diesen Modus. Die Geräte bleiben gespeichert. **In andere Modi kopieren → Nur das Gerätelicht** kopiert das Verhalten und lässt die Leuchtenzuordnungen der Zielmodi bestehen.
@@ -36,6 +37,16 @@ Bereits in IQLight angelegte Geräte und abweichende Zuordnungen bleiben erhalte
 - **Übersicht** und Raumkarte zeigen, welches Gerät gerade Licht hat, im **Protokoll** steht als Auslöser „Gerätelicht“.
 
 IQLight übernimmt keine vorhandenen Home-Assistant-Automatisierungen für das Gerät. Falls eine Automatisierung bereits dieselbe Leuchte für dasselbe Gerät schaltet, deaktiviere sie vor dem Aktivieren der entsprechenden Regel, damit beide Steuerungen einander nicht stören.
+
+## WLED-Preset beim Gerätelicht und „Ausschalten“ (v0.65.0)
+
+**Ein WLED-Streifen kann beim Gerätelicht jetzt ein Preset laden**, zum Beispiel sobald der Fernseher läuft. Die Auswahl steht beim Gerät unter **Licht**. Andere Leuchten desselben Geräts bekommen weiter Helligkeit und Weißton.
+
+- **Einmal geladen, dann in Ruhe:** IQLight lädt das Preset beim Start des Geräts und prüft nur, ob der Streifen es übernommen hat. Danach darf eine Automatisierung daraus zum Beispiel einen Fortschrittsbalken machen. Weder Bewegung noch Grundlicht oder Lichtschalter ändern den Streifen, bis das Gerät fertig ist. Er zählt dabei als Ganzes, auch wenn ein Preset ihn in Segmente teilt.
+- **Neustart:** Startet Home Assistant neu, während das Gerät läuft, lässt IQLight einen leuchtenden Streifen, wie er ist.
+- **Danach: Ausschalten** ist neu, auch für normale Leuchten. Die Leuchte geht am Ende aus, auch wenn im Raum Grundlicht gilt. Sie bleibt aus, bis Bewegung oder der Lichtschalter das Licht im Raum wieder einschaltet. Beginnt das Grundlicht erst später am Abend, ist sie dann wieder dabei.
+- **Kein Zurückstellen mehr:** Bisher holte IQLight eine Leuchte mit Gerätelicht bis zu fünfmal zurück, wenn eine Automatisierung oder eine App sie geändert hatte. Jetzt gilt dasselbe wie überall: einmal schalten, rund 4 Minuten prüfen, ob sie gefolgt ist, und danach jede Änderung von anderen stehen lassen. Der Lichtschalter über IQLight lässt das Licht über dem Herd weiter an.
+- **WLED-Presets werden jetzt überall geprüft**, also auch bei Bewegung, Grundlicht und Modi. Zeigt der Streifen nach dem Schalten weiter das alte Preset, lädt IQLight es noch einmal.
 
 ## Gerätelicht nach Sonnenstand (v0.64.0)
 
@@ -270,7 +281,7 @@ Nach jedem Schalten vergleicht IQLight, was die Lampen zeigen sollen, mit dem, w
 - **Von Hand gewinnt:** Schaltet jemand anderes die Lampe, zum Beispiel per App, Sprache, Schalter oder eine andere Automatisierung, lässt IQLight sie in Ruhe. Das gilt auch für die Hue-App und Schalter direkt an der Bridge.
 - **Eine Ausnahme:** Hue-Lampen gehen manchmal mit ihrem alten Licht an. Stellt jemand in den ersten 4 Minuten nach dem Einschalten an Home Assistant vorbei bei einer einzelnen Lampe genau dieses alte Licht ein, sieht das genauso aus. Dann sendet IQLight einmal erneut und danach nicht mehr. Nach einem Neustart von Home Assistant kennt es das alte Licht noch nicht, dann gilt das einmal für jedes andere Licht.
 - **Hue meldet spät:** Die Hue-Bridge meldet zuerst, was die Lampe zeigen sollte, und bemerkt einen Fehler oft erst nach bis zu 2 Minuten. So lange kann auch die Korrektur dauern.
-- **Grenzen:** Szenen verraten ihre Werte nicht. IQLight wiederholt sie deshalb nur, wenn eine Lampe auf ihr altes Licht zurückfällt. WLED-Presets werden nicht geprüft.
+- **Grenzen:** Szenen verraten ihre Werte nicht. IQLight wiederholt sie deshalb nur, wenn eine Lampe auf ihr altes Licht zurückfällt. Bei WLED-Presets prüft es seit v0.65.0, ob der Streifen das Preset geladen hat.
 - Kombi-Leuchten hinter einem Vorschalt-Schalter bekamen warmes Licht bisher mehrfach hintereinander gesendet, wenn sie so warm gar nicht leuchten können. Das ist behoben.
 
 ## Helligkeit je Lampe angleichen (v0.41.0)
@@ -678,7 +689,7 @@ Hilft das nicht, lade unter **Einstellungen → Geräte & Dienste → IQLight** 
 - Schalter, die direkt mit ihrer Lampe verbunden sind, zum Beispiel ein Hue-Dimmer in der Hue-App, kann IQLight nicht sperren.
 - Die Helligkeit je Lampe gilt nicht für Hue-Szenen und WLED-Voreinstellungen, weil dort die Lampe selbst die Werte kennt.
 - Ist eine Lampe schon an, wenn Home Assistant neu startet, geht sie erst nach der nächsten Bewegung wieder von selbst aus.
-- Wählt eine Regel ein WLED-Preset, ändert es auch einen Streifen, der gerade Gerätelicht zeigt.
+- Eine Szene für den ganzen Raum schaltet auch einen Streifen, der gerade das Preset eines Geräts zeigt. IQLight lädt danach wieder das Preset, das er vorher gezeigt hat. Hatte eine Automatisierung ihn ohne Preset verändert, ist es das Preset des Geräts.
 - IQLight lässt sich nur einmal hinzufügen.
 
 ## IQLight entfernen
